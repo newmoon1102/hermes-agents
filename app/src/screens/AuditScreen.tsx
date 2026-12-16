@@ -8,6 +8,21 @@ import { t, toCommandError } from "../i18n/vi";
 
 const PAGE = 50;
 
+/**
+ * Undo is offered for a successful `apply`, and for a successful `apply_intent` whose outcome was
+ * never recorded (audit write failed after the file was written). `items` is newest first, so
+ * "later" entries for the same block are the ones before `index`.
+ */
+export function canUndoEntry(items: AuditEntry[], index: number): boolean {
+  const a = items[index];
+  if (a.result !== "ok") return false;
+  if (a.action === "apply") return true;
+  if (a.action !== "apply_intent" || !a.blockRef) return false;
+  return !items.slice(0, index).some(
+    (e) => e.blockRef === a.blockRef && ["apply", "apply_failed", "apply_intent", "undo"].includes(e.action),
+  );
+}
+
 export function AuditScreen() {
   const [items, setItems] = useState<AuditEntry[]>([]);
   const [total, setTotal] = useState(0);
@@ -90,7 +105,7 @@ export function AuditScreen() {
                       </td>
                       <td>
                         <button type="button" className="btn" onClick={() => setSel(a)}>{t("audit.view")}</button>
-                        {a.action === "apply" && a.result === "ok" && (
+                        {canUndoEntry(items, items.indexOf(a)) && (
                           <button type="button" className="btn" onClick={() => void undo(a)}>{t("audit.undo")}</button>
                         )}
                       </td>

@@ -24,8 +24,10 @@ export function ChatScreen({ status, sendFullHistory = true, initialSessionId = 
   const inputId = useId();
   const sessionId = useId();
   const listRef = useRef<HTMLDivElement>(null);
-  /** Set when Stop is pressed before chat_send has returned a stream id. */
-  const stopPending = useRef(false);
+  /** Each chat_send gets a number; the attempt in flight is `attempt.current`. */
+  const attempt = useRef(0);
+  /** Attempts whose Stop was pressed before chat_send returned a stream id. */
+  const stoppedAttempts = useRef(new Set<number>());
   const offline = status === "offline";
   const busy = isBusy(state);
   const sessions = useLoad(() => sessionsList(null), []);
@@ -77,15 +79,14 @@ export function ChatScreen({ status, sendFullHistory = true, initialSessionId = 
   }, [initialSessionId, pickSession]);
 
   const start = async (history: { role: ChatRole; content: string }[]) => {
-    stopPending.current = false;
+    const mine = ++attempt.current;
     try {
       const { streamId } = await chatSend({
         messages: toRequestMessages(history.map((m, i) => ({ id: String(i), ...m })), sendFullHistory),
         sessionId: state.sessionId,
         model: null,
       });
-      if (stopPending.current) {
-        stopPending.current = false;
+      if (stoppedAttempts.current.delete(mine)) {
         try {
           await chatStop(streamId);
         } catch {
@@ -95,6 +96,8 @@ export function ChatScreen({ status, sendFullHistory = true, initialSessionId = 
       }
       dispatch({ type: "started", streamId });
     } catch (e) {
+      // A stopped or superseded attempt must not fail the newer one.
+      if (stoppedAttempts.current.delete(mine) || attempt.current !== mine) return;
       dispatch({ type: "error", streamId: null, error: toCommandError(e) });
     }
   };
@@ -116,7 +119,8 @@ export function ChatScreen({ status, sendFullHistory = true, initialSessionId = 
     const id = state.streamId;
     dispatch({ type: "stop" });
     if (!id) {
-      stopPending.current = true;
+      // chat_send for the current attempt has not returned yet: stop that stream when it does.
+      stoppedAttempts.current.add(attempt.current);
       return;
     }
     {

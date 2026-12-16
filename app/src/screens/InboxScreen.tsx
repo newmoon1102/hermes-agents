@@ -222,7 +222,13 @@ export function InboxScreen({ status }: { status: ConnStatus }) {
       let auditId = state.applyAudit[block.blockRef];
       if (!auditId) {
         const page = await auditList(200, null);
-        auditId = page.items.find((a) => a.action === "apply" && a.result === "ok" && a.blockRef === block.blockRef)?.id ?? "";
+        const mine = page.items.filter((a) => a.blockRef === block.blockRef);
+        // Newest first: a live `apply`, else an orphan `apply_intent` (apply entry could not be written).
+        const latest = mine.find((a) => ["apply", "apply_failed", "apply_intent", "undo"].includes(a.action));
+        const orphan = mine.find((a) => a.action === "apply_intent" && a.result === "ok");
+        auditId =
+          mine.find((a) => a.action === "apply" && a.result === "ok")?.id ??
+          (latest && latest === orphan ? orphan.id : "");
       }
       if (!auditId) {
         setMessage(t("inbox.undoNotFound"));
