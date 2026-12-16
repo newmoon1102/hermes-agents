@@ -1,0 +1,31 @@
+fn main() {
+    tauri_build::try_build(
+        tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(&[
+            "app_info",
+            "settings_get",
+            "settings_save",
+            "secret_status",
+            "secret_set",
+            "secret_clear",
+            "connection_test",
+            "chat_send",
+            "chat_stop",
+            "sessions_list",
+            "session_messages",
+            "skills_list",
+            "memory_read",
+            "cron_list",
+            "cron_outputs",
+            "hermes_file_read",
+            "proposals_import",
+            "proposals_list",
+            "proposal_doc_get",
+            "proposal_preview",
+            "proposal_approve",
+            "proposal_reject",
+            "apply_undo",
+            "audit_list",
+        ])),
+    )
+    .expect("failed to run tauri-build");
+}

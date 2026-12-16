@@ -1,0 +1,69 @@
+﻿{
+    "scanned_at":  "2026-12-16 00:13",
+    "total_files":  7,
+    "by_ext":  {
+                   ".md":  {
+                               "count":  5,
+                               "bytes":  21824
+                           },
+                   ".py":  {
+                               "count":  1,
+                               "bytes":  3108
+                           },
+                   ".json":  {
+                                 "count":  1,
+                                 "bytes":  189
+                             }
+               },
+    "files":  [
+                  {
+                      "path":  "README.md",
+                      "ext":  ".md",
+                      "size":  1586,
+                      "mtime":  1797343318,
+                      "md5":  "921863d29b8a5938b05d5d5abe08d973"
+                  },
+                  {
+                      "path":  "WORK-LANES.md",
+                      "ext":  ".md",
+                      "size":  3533,
+                      "mtime":  1797343318,
+                      "md5":  "d940243d92387a6be143a4d74abce48d"
+                  },
+                  {
+                      "path":  ".omc/sessions/49cead8c-843d-4c75-8bc5-72a6530e95a3.json",
+                      "ext":  ".json",
+                      "size":  189,
+                      "mtime":  1797347575,
+                      "md5":  "9d61a2bda3f873f007277cfe86d7830d"
+                  },
+                  {
+                      "path":  "agents/learning-reviewer.md",
+                      "ext":  ".md",
+                      "size":  6329,
+                      "mtime":  1797343318,
+                      "md5":  "6eac56d1e0e2856899b9b3c761143274"
+                  },
+                  {
+                      "path":  "agents/session-recall.md",
+                      "ext":  ".md",
+                      "size":  3921,
+                      "mtime":  1797343318,
+                      "md5":  "e539c9198bfddf5cbd5c80f58e7a8b3a"
+                  },
+                  {
+                      "path":  "agents/skill-curator.md",
+                      "ext":  ".md",
+                      "size":  6455,
+                      "mtime":  1797343318,
+                      "md5":  "a1d686aa6fcb5530f0b083f9451634ed"
+                  },
+                  {
+                      "path":  "tools/lint_agents.py",
+                      "ext":  ".py",
+                      "size":  3108,
+                      "mtime":  1797343318,
+                      "md5":  "ab0433b83ec4563f09bd42970859f5b0"
+                  }
+              ]
+}

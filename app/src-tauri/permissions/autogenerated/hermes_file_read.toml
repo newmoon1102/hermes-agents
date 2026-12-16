@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-hermes-file-read"
+description = "Enables the hermes_file_read command without any pre-configured scope."
+commands.allow = ["hermes_file_read"]
+
+[[permission]]
+identifier = "deny-hermes-file-read"
+description = "Denies the hermes_file_read command without any pre-configured scope."
+commands.deny = ["hermes_file_read"]

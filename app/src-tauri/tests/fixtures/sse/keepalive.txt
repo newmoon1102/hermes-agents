@@ -1,0 +1,19 @@
+: keepalive
+
+event: hermes.tool.progress
+data: {"tool":"terminal","status":"running"}
+
+data: {"id":"c1","object":"chat.completion.chunk","model":"hermes-agent","choices":[{"index":0,"delta":{"content":"Xin"},"finish_reason":null}]}
+
+: keepalive
+
+data: {"id":"c1","object":"chat.completion.chunk","model":"hermes-agent","choices":[{"index":0,"delta":{"content":" chào"},"finish_reason":null}]}
+
+: keepalive
+
+data: {"id":"c1","object":"chat.completion.chunk","model":"hermes-agent","choices":[{"index":0,"delta":{"content":"!"},"finish_reason":null}]}
+
+data: {"id":"c1","object":"chat.completion.chunk","model":"hermes-agent","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":3}}
+
+data: [DONE]
+

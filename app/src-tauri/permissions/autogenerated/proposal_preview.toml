@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-proposal-preview"
+description = "Enables the proposal_preview command without any pre-configured scope."
+commands.allow = ["proposal_preview"]
+
+[[permission]]
+identifier = "deny-proposal-preview"
+description = "Denies the proposal_preview command without any pre-configured scope."
+commands.deny = ["proposal_preview"]

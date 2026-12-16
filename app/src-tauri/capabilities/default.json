@@ -1,0 +1,15 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Main window: own commands + event listen only",
+  "windows": ["main"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-app-info", "allow-settings-get", "allow-settings-save", "allow-secret-status", "allow-secret-set",
+    "allow-secret-clear", "allow-connection-test", "allow-chat-send", "allow-chat-stop", "allow-sessions-list",
+    "allow-session-messages", "allow-skills-list", "allow-memory-read", "allow-cron-list", "allow-cron-outputs",
+    "allow-hermes-file-read", "allow-proposals-import", "allow-proposals-list", "allow-proposal-doc-get",
+    "allow-proposal-preview", "allow-proposal-approve", "allow-proposal-reject", "allow-apply-undo", "allow-audit-list"
+  ]
+}

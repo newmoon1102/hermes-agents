@@ -1,0 +1,476 @@
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import {
+  applyUndo, auditList, proposalApprove, proposalDocGet, proposalPreview,
+  proposalReject, proposalsImport, proposalsList,
+} from "../api/commands";
+import type { CommandError, OldSpec, ProposalBlock } from "../api/types";
+import { DiffView } from "../components/DiffView";
+import { EmptyState } from "../components/EmptyState";
+import { ErrorPanel } from "../components/ErrorPanel";
+import { Loading } from "../components/Loading";
+import { PlainText } from "../components/PlainText";
+import { errorText, t, toCommandError, type ViKey } from "../i18n/vi";
+import type { ConnStatus } from "../state/connection";
+import {
+  approveDecision, approveLabelKey, backupNamePattern, canApproveStatus, canRejectStatus,
+  initialInbox, inboxReducer, isCurator,
+} from "../state/inbox";
+
+const STATUS_ICON: Record<string, string> = {
+  pending: "○", invalid: "✕", applied: "✓", acknowledged: "✓", rejected: "–", failed: "✕", undone: "↺",
+};
+
+function oldText(old: OldSpec | null): string | null {
+  if (!old) return null;
+  switch (old.kind) {
+    case "exact": return old.text;
+    case "sectionAfter": return t("inbox.old.sectionAfter", { heading: old.heading });
+    case "newEntry": return t("inbox.old.newEntry");
+    case "newFile": return t("inbox.old.newFile");
+  }
+}
+
+function Field({ label, value }: { label: string; value: string | null }) {
+  if (value === null || value === "") return null;
+  return (
+    <div className="field-block">
+      <h4>{label}</h4>
+      <PlainText text={value} />
+    </div>
+  );
+}
+
+export function InboxScreen({ status }: { status: ConnStatus }) {
+  const [state, dispatch] = useReducer(inboxReducer, initialInbox);
+  const [listLoading, setListLoading] = useState(true);
+  const [listError, setListError] = useState<CommandError | null>(null);
+  const [error, setError] = useState<CommandError | null>(null);
+  const [docLoading, setDocLoading] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState<CommandError | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const [working, setWorking] = useState(false);
+  const [reason, setReason] = useState("");
+  const [message, setMessage] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const bgRef = useRef<HTMLElement>(null);
+  const triggerRef = useRef<HTMLElement | null>(null);
+  const wasOpen = useRef(false);
+
+  const block: ProposalBlock | null =
+    state.doc?.blocks.find((b) => b.blockRef === state.selectedRef) ?? null;
+
+  const loadList = useCallback(async () => {
+    setListLoading(true);
+    setListError(null);
+    try {
+      dispatch({ type: "setDocs", docs: await proposalsList() });
+    } catch (e) {
+      setListError(toCommandError(e));
+    } finally {
+      setListLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadList();
+  }, [loadList]);
+
+  // Modal behaviour: background is inert while open, focus moves into the dialog
+  // and returns to the trigger on close.
+  useEffect(() => {
+    const bg = bgRef.current;
+    if (confirming) {
+      wasOpen.current = true;
+      bg?.setAttribute("inert", "");
+      bg?.setAttribute("aria-hidden", "true");
+      dialogRef.current?.focus();
+    } else if (wasOpen.current) {
+      wasOpen.current = false;
+      bg?.removeAttribute("inert");
+      bg?.removeAttribute("aria-hidden");
+      const trigger = triggerRef.current;
+      if (trigger && trigger.isConnected) trigger.focus();
+    }
+  }, [confirming]);
+
+  const onDialogKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === "Escape") {
+      e.stopPropagation();
+      setConfirming(false);
+      return;
+    }
+    if (e.key !== "Tab") return;
+    const root = dialogRef.current;
+    if (!root) return;
+    const items = Array.from(root.querySelectorAll<HTMLElement>("button:not([disabled]), input:not([disabled]), [href]"));
+    if (items.length === 0) {
+      e.preventDefault();
+      root.focus();
+      return;
+    }
+    const first = items[0];
+    const last = items[items.length - 1];
+    const active = document.activeElement;
+    if (e.shiftKey && (active === first || active === root || !root.contains(active))) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && (active === last || !root.contains(active))) {
+      e.preventDefault();
+      first.focus();
+    }
+  };
+
+  const loadPreview = useCallback(async (b: ProposalBlock) => {
+    setPreviewLoading(true);
+    setPreviewError(null);
+    try {
+      dispatch({ type: "previewLoaded", preview: await proposalPreview(b.blockRef) });
+    } catch (e) {
+      setPreviewError(toCommandError(e));
+    } finally {
+      setPreviewLoading(false);
+    }
+  }, []);
+
+  const doImport = async () => {
+    setImporting(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const doc = await proposalsImport(null);
+      if (doc) dispatch({ type: "imported", doc });
+    } catch (e) {
+      setError(toCommandError(e));
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const openDoc = async (docId: string) => {
+    setDocLoading(true);
+    setError(null);
+    setMessage(null);
+    try {
+      dispatch({ type: "openDoc", doc: await proposalDocGet(docId) });
+    } catch (e) {
+      setError(toCommandError(e));
+    } finally {
+      setDocLoading(false);
+    }
+  };
+
+  const selectBlock = (b: ProposalBlock) => {
+    setConfirming(false);
+    setMessage(null);
+    setError(null);
+    setPreviewError(null);
+    setReason("");
+    dispatch({ type: "select", blockRef: b.blockRef });
+    if (!isCurator(b) && canApproveStatus(b.status) && b.applicable) void loadPreview(b);
+  };
+
+  const decision = block ? approveDecision(block, state.preview) : null;
+
+  const doApprove = async () => {
+    if (!block || !decision?.allowed) return;
+    setWorking(true);
+    setError(null);
+    try {
+      const result = await proposalApprove(block.blockRef, state.preview?.hashBefore ?? null);
+      dispatch({ type: "approved", result });
+      setConfirming(false);
+      setMessage(
+        result.status === "acknowledged"
+          ? t("inbox.result.acknowledged")
+          : t("inbox.result.applied", { backup: result.backupPath ?? t("inbox.result.noBackup") }),
+      );
+    } catch (e) {
+      const err = toCommandError(e);
+      setConfirming(false);
+      setError(err);
+      if (err.code === "E_STALE") {
+        setMessage(t("inbox.stalePreview"));
+        void loadPreview(block);
+      }
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  const doReject = async () => {
+    if (!block) return;
+    setWorking(true);
+    setError(null);
+    try {
+      const result = await proposalReject(block.blockRef, reason.trim() === "" ? null : reason.trim());
+      dispatch({ type: "rejected", result });
+      setMessage(t("inbox.result.rejected"));
+    } catch (e) {
+      setError(toCommandError(e));
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  const doUndo = async () => {
+    if (!block) return;
+    setWorking(true);
+    setError(null);
+    try {
+      let auditId = state.applyAudit[block.blockRef];
+      if (!auditId) {
+        const page = await auditList(200, null);
+        auditId = page.items.find((a) => a.action === "apply" && a.result === "ok" && a.blockRef === block.blockRef)?.id ?? "";
+      }
+      if (!auditId) {
+        setMessage(t("inbox.undoNotFound"));
+        return;
+      }
+      const result = await applyUndo(auditId);
+      dispatch({ type: "undone", blockRef: block.blockRef, result });
+      setMessage(t("inbox.result.undone"));
+    } catch (e) {
+      setError(toCommandError(e));
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  const preview = state.preview && block && state.preview.blockRef === block.blockRef ? state.preview : null;
+  const ack = block ? isCurator(block) : false;
+  const showOnlineWarn = status === "online" && block !== null && !ack;
+
+  const content = (
+    <section className="screen" aria-labelledby="inbox-title" ref={bgRef}>
+      <header className="screen-head">
+        <h1 id="inbox-title">{t("inbox.title")}</h1>
+        <button type="button" className="btn btn-primary" disabled={importing} onClick={() => void doImport()}>
+          {importing ? t("inbox.importing") : t("inbox.import")}
+        </button>
+      </header>
+      {listLoading && state.docs.length === 0 && <Loading />}
+      {listError && <ErrorPanel error={listError} onRetry={() => void loadList()} />}
+      {!listLoading && !listError && state.docs.length === 0 && !state.doc && (
+        <EmptyState>{t("inbox.empty")}</EmptyState>
+      )}
+
+      {state.docs.length > 0 && (
+        <div className="inbox-grid">
+          <div className="inbox-col" aria-label={t("inbox.docs")}>
+            <h2>{t("inbox.docs")}</h2>
+            <ul className="list">
+              {state.docs.map((d) => (
+                <li key={d.docId}>
+                  <button
+                    type="button"
+                    className="list-item"
+                    aria-current={state.doc?.docId === d.docId ? "true" : undefined}
+                    onClick={() => void openDoc(d.docId)}
+                  >
+                    <strong>{d.title}</strong>
+                    <span className="muted">{t(`inbox.format.${d.format}`)}</span>
+                    <span className="muted">
+                      {t("inbox.counts", { total: d.total, pending: d.pending, invalid: d.invalid, done: d.done })}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+
+            <h2>{t("inbox.blocks")}</h2>
+            {docLoading && <Loading rows={2} />}
+            {!state.doc && !docLoading && <p className="muted">{t("inbox.selectDoc")}</p>}
+            {state.doc && state.doc.blocks.length === 0 && <p className="muted">{t("inbox.blocksEmpty")}</p>}
+            {state.doc && state.doc.issues.length > 0 && (
+              <ul className="issues">
+                {state.doc.issues.map((i, n) => (
+                  <li key={n}>{t("inbox.issue.line", { line: i.line })}: {i.code} {i.message}</li>
+                ))}
+              </ul>
+            )}
+            <ul className="list">
+              {state.doc?.blocks.map((b) => (
+                <li key={b.blockRef}>
+                  <button
+                    type="button"
+                    className="list-item"
+                    aria-current={state.selectedRef === b.blockRef ? "true" : undefined}
+                    onClick={() => selectBlock(b)}
+                  >
+                    <strong>{b.blockId} · {b.kind ? t(`inbox.kind.${b.kind}` as ViKey) : t("inbox.kind.unknown")}</strong>
+                    <span className="muted">{b.target ?? b.qualifier ?? ""}</span>
+                    <span className={`chip chip-${b.status}`}>
+                      <span aria-hidden="true">{STATUS_ICON[b.status]} </span>
+                      {t(`inbox.status.${b.status}`)}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          <div className="inbox-detail">
+            {error && <ErrorPanel error={error} />}
+            {message && <p className="notice" role="status">{message}</p>}
+            {!block && <EmptyState>{t("inbox.selectBlock")}</EmptyState>}
+            {block && decision && (
+              <article aria-label={block.blockId}>
+                <h2>
+                  {block.blockId} · {block.kind ? t(`inbox.kind.${block.kind}` as ViKey) : block.kindRaw}
+                  <span className={`chip chip-${block.status}`}>
+                    <span aria-hidden="true">{STATUS_ICON[block.status]} </span>
+                    {t(`inbox.status.${block.status}`)}
+                  </span>
+                  {ack && <span className="badge">{t("inbox.advisoryOnly")}</span>}
+                </h2>
+                {ack && <p className="muted">{t("inbox.advisoryHint")}</p>}
+
+                {block.issues.length > 0 && (
+                  <div className="panel">
+                    <h3>{t("inbox.issues")}</h3>
+                    <ul className="issues">
+                      {block.issues.map((i, n) => (
+                        <li key={n}>
+                          <strong>{t(i.severity === "error" ? "inbox.issue.error" : "inbox.issue.warning")}</strong>{" "}
+                          ({t("inbox.issue.line", { line: i.line })}) {i.code}: {i.message}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {block.format === "learningReviewer" ? (
+                  <>
+                    <Field label={t("inbox.field.target")} value={block.target} />
+                    <Field label={t("inbox.field.signal")} value={block.signal} />
+                    <Field label={t("inbox.field.evidence")} value={block.evidence} />
+                    <Field label={t("inbox.field.old")} value={oldText(block.old)} />
+                    <Field label={t("inbox.field.new")} value={block.newText} />
+                  </>
+                ) : (
+                  block.fields.map((f, i) => (
+                    <Field key={i} label={f.labelNote ? `${f.label} (${f.labelNote})` : f.label} value={f.value} />
+                  ))
+                )}
+
+                {block.status === "invalid" && <Field label={t("inbox.raw")} value={block.raw} />}
+
+                {!ack && canApproveStatus(block.status) && block.applicable && (
+                  <div className="preview">
+                    <h3>{t("inbox.preview")}</h3>
+                    {previewLoading && <div role="status"><Loading rows={2} /><span className="visually-hidden">{t("inbox.previewLoading")}</span></div>}
+                    {previewError && <ErrorPanel error={previewError} onRetry={() => void loadPreview(block)} />}
+                    {preview && (
+                      <>
+                        <p className="path">{preview.targetPath ? t("inbox.targetPath", { path: preview.targetPath }) : t("inbox.noTarget")}</p>
+                        {preview.matchCount !== null && <p className="muted">{t("inbox.matchCount", { n: preview.matchCount })}</p>}
+                        {preview.warnings.map((w, i) => <p key={i} className="notice notice-warn">{w}</p>)}
+                        {preview.hunks.length === 0 ? <p className="muted">{t("inbox.noChanges")}</p> : <DiffView hunks={preview.hunks} />}
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {decision.reasons.length > 0 && (
+                  <div className="panel panel-error" role="alert">
+                    <p className="panel-title">{t("inbox.denyTitle")}</p>
+                    <ul>
+                      {decision.reasons.map((r, i) => (
+                        <li key={i}>
+                          <strong>{r.code}</strong>: {errorText(r.code)}{r.message ? ` ${r.message}` : ""}
+                          {r.detail ? ` (${r.detail})` : ""}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {showOnlineWarn && canApproveStatus(block.status) && (
+                  <p className="notice notice-warn" role="status">{t("inbox.onlineWarn")}</p>
+                )}
+
+                {(canApproveStatus(block.status) || canRejectStatus(block.status)) && (
+                  <div className="actions">
+                    {canApproveStatus(block.status) && (
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        disabled={!decision.allowed || working || previewLoading}
+                        onClick={(e) => {
+                          triggerRef.current = e.currentTarget;
+                          setConfirming(true);
+                        }}
+                      >
+                        {t(approveLabelKey(block))}
+                      </button>
+                    )}
+                    {canRejectStatus(block.status) && (
+                      <>
+                        <label className="field-inline">
+                          <span>{t("inbox.rejectReason")}</span>
+                          <input type="text" value={reason} onChange={(e) => setReason(e.target.value)} />
+                        </label>
+                        <button type="button" className="btn" disabled={working} onClick={() => void doReject()}>
+                          {t("inbox.reject")}
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
+                {block.status === "applied" && (
+                  <div className="actions">
+                    <button type="button" className="btn" disabled={working} onClick={() => void doUndo()}>
+                      {t("inbox.undo")}
+                    </button>
+                  </div>
+                )}
+
+              </article>
+            )}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+  const dialog = confirming && block && (
+    <div className="dialog-backdrop">
+      <div
+        className="dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="confirm-title"
+        tabIndex={-1}
+        ref={dialogRef}
+        onKeyDown={onDialogKeyDown}
+      >
+        <h3 id="confirm-title">{ack ? t("inbox.confirm.titleAck") : t("inbox.confirm.title")}</h3>
+        {ack ? (
+          <p>{t("inbox.confirm.ackBody")}</p>
+        ) : (
+          <>
+            <p className="path">{t("inbox.confirm.target", { path: preview?.targetPath ?? "" })}</p>
+            <p className="path">{t("inbox.confirm.backup", { name: backupNamePattern(preview?.targetPath ?? null) })}</p>
+            <p>{t("inbox.confirm.match", { n: preview?.matchCount ?? 0 })}</p>
+            {showOnlineWarn && <p className="notice notice-warn">{t("inbox.onlineWarn")}</p>}
+          </>
+        )}
+        <div className="actions">
+          <button type="button" className="btn btn-primary" disabled={working} onClick={() => void doApprove()}>
+            {ack ? t("inbox.confirm.yesAck") : t("inbox.confirm.yes")}
+          </button>
+          <button type="button" className="btn" onClick={() => setConfirming(false)}>
+            {t("common.cancel")}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+  return (
+    <>
+      {content}
+      {dialog}
+    </>
+  );
+}
