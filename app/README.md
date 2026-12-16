@@ -38,6 +38,5 @@ npm run check:rust
 - `secret_*` commands (OS keychain) have no automated test; check manually.
 - Real Hermes server not tested; only the in-repo mock. Hermes field names come from third-party-summarised docs (see T1, items marked UNVERIFIED).
 
-## Known issues (deferred after review)
-- If the audit log cannot be written after a successful apply, the backend can still undo from the intent entry, but the UI offers Undo only for `apply` entries, so that undo is unreachable once you leave the Inbox screen.
-- Pressing Stop while `chat_send` is still pending and sending again very quickly can leave the first stream running (one shared stop flag in `ChatScreen.tsx`).
+## Known issues
+None recorded. The two issues deferred after review (undo of an apply whose audit entry was not written; Stop then a quick resend) are fixed.

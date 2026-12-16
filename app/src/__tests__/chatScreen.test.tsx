@@ -125,6 +125,26 @@ describe("ChatScreen", () => {
     expect(ipc.count("chat_stop")).toBe(1);
   });
 
+  it("stop then a quick resend: the first (late) stream is stopped, the second stays live", async () => {
+    const resolvers: Array<(v: { streamId: string }) => void> = [];
+    const ipc = installIpc((cmd) => {
+      if (cmd === "sessions_list") return emptySessions;
+      if (cmd === "chat_send") return new Promise<{ streamId: string }>((r) => { resolvers.push(r); });
+      if (cmd === "chat_stop") return true;
+      return null;
+    });
+    render(<ChatScreen status="online" />);
+    await send("một");
+    fireEvent.click(await screen.findByRole("button", { name: "Dừng" }));
+    await screen.findByText("Đã dừng");
+    await send("hai");
+    await waitFor(() => expect(resolvers.length).toBe(2));
+    await act(async () => { resolvers[0]({ streamId: "first" }); });
+    await act(async () => { resolvers[1]({ streamId: "second" }); });
+    await waitFor(() => expect(ipc.count("chat_stop")).toBe(1));
+    expect(ipc.last("chat_stop")?.args).toEqual({ streamId: "first" });
+  });
+
   it("loaded history drops tool-role messages and empty assistant stubs from the request", async () => {
     const ipc = installIpc((cmd) => {
       if (cmd === "sessions_list") return emptySessions;
