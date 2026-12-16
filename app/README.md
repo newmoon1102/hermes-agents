@@ -18,6 +18,13 @@ npx tauri build --debug --no-bundle   # standalone exe: src-tauri/target/debug/h
 ## Connect to Hermes
 Start Hermes' API server (`API_SERVER_ENABLED=true`, `API_SERVER_KEY=...`, default `http://127.0.0.1:8642`), then open Settings, enter the base URL and key, and press the connection test. The key is stored in the OS keychain, never in the repo. Set `HERMES_HOME` in Settings so the Skills, Memory and Cron screens can read files from disk (Hermes exposes no HTTP endpoint for those bodies).
 
+## Chat with Claude (Anthropic API)
+In Settings, under "Chat với Claude", set **Chat qua** to *Claude (api.anthropic.com)*, pick a model (default `claude-opus-5-5`) and store your Anthropic API key in the key field (OS keychain, or the `HERMES_COMPANION_ANTHROPIC_KEY` environment variable). Chat then goes straight to `https://api.anthropic.com/v1/messages` (streaming, `x-api-key`, `anthropic-version: 2023-06-01`); the endpoint is fixed in the code, so `allowRemote` is not needed and Hermes does not have to be running.
+- The full visible conversation is sent on every turn and billed to your Anthropic account. The app keeps no Claude session: closing it or switching provider starts fresh.
+- Sessions, Skills, Memory and Cron still depend on Hermes and are unaffected by this setting.
+- A `refusal` stop reason is shown as an error. The server-side `fallbacks` option is not used.
+- Not verified against the live API (tests use a local mock): the first real request is the check. A 401 means the key was rejected; a 400 usually means a wrong model id.
+
 ## Proposals
 Import a Markdown report in the `learning-reviewer` or `skill-curator` format into the Inbox.
 - `learning-reviewer` proposals: the app shows a diff and the target path; **Approve** needs an explicit confirm, creates `<file>.bak.<timestamp>`, writes atomically, and appends to the audit log. **Undo** restores from the backup. **Reject** changes nothing.
@@ -27,9 +34,9 @@ Import a Markdown report in the `learning-reviewer` or `skill-curator` format in
 
 ## Tests
 ```powershell
-npm test              # 70 frontend tests (vitest)
+npm test              # 77 frontend tests (vitest)
 npm run build         # type-check + vite build
-npm run test:rust     # 71 Rust tests (parser, apply, path guard, chat stream, audit, no-delete)
+npm run test:rust     # 79 Rust tests (parser, apply, path guard, chat stream, audit, no-delete)
 npm run check:rust
 ```
 

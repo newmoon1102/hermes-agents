@@ -1,3 +1,4 @@
+pub mod anthropic;
 pub mod audit;
 pub mod commands;
 pub mod error;

@@ -36,6 +36,8 @@ pub fn default_endpoints() -> EndpointPaths {
 pub fn default_settings() -> AppSettings {
     let home = default_hermes_home().to_string_lossy().to_string();
     AppSettings {
+        chat_provider: ChatProvider::Hermes,
+        anthropic_model: crate::anthropic::DEFAULT_MODEL.into(),
         api_base_url: "http://127.0.0.1:8642".into(),
         dashboard_base_url: None,
         dashboard_auth: DashboardAuth { kind: DashboardAuthKind::None, name: None },
@@ -69,6 +71,10 @@ pub fn validate(s: &AppSettings) -> CmdResult<()> {
         ("dashSkills", &e.dash_skills), ("dashMemory", &e.dash_memory),
     ] {
         endpoints::validate_endpoint_path(p).map_err(|x| x.with_detail(format!("endpoint {name}")))?;
+    }
+    let am = s.anthropic_model.trim();
+    if am.is_empty() || am.len() > 100 || !am.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':' | '@')) {
+        return Err(err(ErrorCode::EConfig, "anthropicModel is empty or has invalid characters"));
     }
     if s.hermes_home.trim().is_empty() {
         return Err(err(ErrorCode::EConfig, "hermesHome is empty"));

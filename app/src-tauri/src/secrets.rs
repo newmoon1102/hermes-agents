@@ -10,6 +10,7 @@ pub fn account(slot: SecretSlotName) -> &'static str {
     match slot {
         SecretSlotName::ApiKey => "api-key",
         SecretSlotName::DashboardToken => "dashboard-token",
+        SecretSlotName::AnthropicKey => "anthropic-key",
     }
 }
 
@@ -17,6 +18,7 @@ pub fn env_var(slot: SecretSlotName) -> &'static str {
     match slot {
         SecretSlotName::ApiKey => "HERMES_COMPANION_API_KEY",
         SecretSlotName::DashboardToken => "HERMES_COMPANION_DASHBOARD_TOKEN",
+        SecretSlotName::AnthropicKey => "HERMES_COMPANION_ANTHROPIC_KEY",
     }
 }
 
@@ -66,7 +68,7 @@ pub fn slot_status(slot: SecretSlotName) -> SecretSlot {
 }
 
 pub fn status() -> SecretStatus {
-    SecretStatus { api_key: slot_status(SecretSlotName::ApiKey), dashboard_token: slot_status(SecretSlotName::DashboardToken) }
+    SecretStatus { api_key: slot_status(SecretSlotName::ApiKey), dashboard_token: slot_status(SecretSlotName::DashboardToken), anthropic_key: slot_status(SecretSlotName::AnthropicKey) }
 }
 
 pub fn set(slot: SecretSlotName, value: &str) -> CmdResult<()> {

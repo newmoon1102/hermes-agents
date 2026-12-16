@@ -100,7 +100,7 @@ export function SettingsScreen({ status, onSaved, onRecheck }: Props) {
   const [newRoot, setNewRoot] = useState("");
   const [rootError, setRootError] = useState(false);
   const ids = { api: useId(), remote: useId(), dash: useId(), dauth: useId(), dname: useId(), home: useId(), profile: useId(),
-    root: useId(), model: useId(), ct: useId(), idle: useId(), theme: useId() };
+    provider: useId(), amodel: useId(), root: useId(), model: useId(), ct: useId(), idle: useId(), theme: useId() };
 
   const load = () => {
     setLoadError(null);
@@ -231,6 +231,20 @@ export function SettingsScreen({ status, onSaved, onRecheck }: Props) {
         </fieldset>
 
         <fieldset>
+          <legend>{t("settings.section.claude")}</legend>
+          <p className="muted">{t("settings.claudeHint")}</p>
+          <Field id={ids.provider} label={t("settings.chatProvider")}>
+            <select id={ids.provider} value={draft.chatProvider} onChange={(e) => set("chatProvider", e.target.value as AppSettings["chatProvider"])}>
+              <option value="hermes">{t("settings.provider.hermes")}</option>
+              <option value="anthropic">{t("settings.provider.anthropic")}</option>
+            </select>
+          </Field>
+          <Field id={ids.amodel} label={t("settings.anthropicModel")}>
+            <input id={ids.amodel} type="text" value={draft.anthropicModel} onChange={(e) => set("anthropicModel", e.target.value)} />
+          </Field>
+        </fieldset>
+
+        <fieldset>
           <legend>{t("settings.section.chat")}</legend>
           <Field id={ids.model} label={t("settings.model")}>
             <input id={ids.model} type="text" value={draft.model ?? ""} onChange={(e) => set("model", e.target.value || null)} />
@@ -281,6 +295,7 @@ export function SettingsScreen({ status, onSaved, onRecheck }: Props) {
         <legend>{t("settings.section.secrets")}</legend>
         <p className="muted">{t("settings.apiKeyHint")}</p>
         <SecretField slot="apiKey" label={t("settings.apiKey")} status={secrets} onChanged={setSecrets} onError={setSaveError} />
+        <SecretField slot="anthropicKey" label={t("settings.anthropicKey")} status={secrets} onChanged={setSecrets} onError={setSaveError} />
         <SecretField slot="dashboardToken" label={t("settings.dashboardToken")} status={secrets} onChanged={setSecrets} onError={setSaveError} />
       </fieldset>
 

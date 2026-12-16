@@ -28,20 +28,26 @@ pub struct DashboardAuth { pub kind: DashboardAuthKind, pub name: Option<String>
 pub struct EndpointPaths { pub health: String, pub models: String, pub chat_completions: String, pub sessions: String,
   pub session_messages: String, pub jobs: String, pub skills: String, pub dash_status: String, pub dash_sessions: String,
   pub dash_session_messages: String, pub dash_cron: String, pub dash_skills: String, pub dash_memory: String }
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)] #[serde(rename_all = "camelCase")]
+pub enum ChatProvider { #[default] Hermes, Anthropic }
+fn default_anthropic_model() -> String { "claude-opus-5-5".to_string() }
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
-pub struct AppSettings { pub api_base_url: String, pub dashboard_base_url: Option<String>, pub dashboard_auth: DashboardAuth,
+pub struct AppSettings {
+  /// Where chat goes: the Hermes API server, or the Anthropic Messages API (api.anthropic.com).
+  #[serde(default)] pub chat_provider: ChatProvider,
+  #[serde(default = "default_anthropic_model")] pub anthropic_model: String, pub api_base_url: String, pub dashboard_base_url: Option<String>, pub dashboard_auth: DashboardAuth,
   pub allow_remote: bool, pub hermes_home: String, pub profile: Option<String>, pub allowed_roots: Vec<String>,
   pub model: Option<String>, pub send_full_history: bool, pub connect_timeout_secs: u32, pub stream_idle_timeout_secs: u32,
   pub theme: Theme, pub endpoints: EndpointPaths }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]
-pub enum SecretSlotName { ApiKey, DashboardToken }
+pub enum SecretSlotName { ApiKey, DashboardToken, AnthropicKey }
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]
 pub enum SecretStorage { Keychain, Env, None }
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
 pub struct SecretSlot { pub present: bool, pub storage: SecretStorage }
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
-pub struct SecretStatus { pub api_key: SecretSlot, pub dashboard_token: SecretSlot }
+pub struct SecretStatus { pub api_key: SecretSlot, pub dashboard_token: SecretSlot, pub anthropic_key: SecretSlot }
 
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
 pub struct ProbeResult { pub ok: bool, pub status: Option<u16>, pub latency_ms: Option<u64>, pub error_code: Option<ErrorCode>, pub message: Option<String> }
