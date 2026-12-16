@@ -12,6 +12,8 @@ import { MemoryScreen } from "./screens/MemoryScreen";
 import { SessionsScreen } from "./screens/SessionsScreen";
 import { SettingsScreen } from "./screens/SettingsScreen";
 import { SkillsScreen } from "./screens/SkillsScreen";
+import { useTasks } from "./hooks/useTasks";
+import { TasksScreen } from "./screens/TasksScreen";
 import { connectionReducer, initialConnection } from "./state/connection";
 
 const POLL_MS = 30_000;
@@ -29,6 +31,7 @@ export default function App() {
   const [theme, setTheme] = useState<Theme>("system");
   const [chatSession, setChatSession] = useState<string | null>(null);
   const [chatKey, setChatKey] = useState(0);
+  const tasks = useTasks();
   const settingsRef = useRef<AppSettings | null>(null);
   settingsRef.current = settings;
 
@@ -100,6 +103,7 @@ export default function App() {
               initialSessionId={chatSession}
             />
           </div>
+          {screen === "tasks" && <TasksScreen tasks={tasks} hermesEnabled={!claude} offline={conn.status === "offline"} />}
           {screen === "sessions" && <SessionsScreen status={conn.status} onOpenInChat={openInChat} />}
           {screen === "skills" && <SkillsScreen hermesHome={settings?.hermesHome ?? ""} onOpenSettings={() => setScreen("settings")} />}
           {screen === "memory" && <MemoryScreen />}

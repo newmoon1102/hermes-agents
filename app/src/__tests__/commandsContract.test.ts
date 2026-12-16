@@ -33,12 +33,16 @@ const table: [string, () => Promise<unknown>, string, Record<string, unknown> | 
   ["proposalReject", () => api.proposalReject("d1#P1", "no"), "proposal_reject", { blockRef: "d1#P1", reason: "no" }],
   ["applyUndo", () => api.applyUndo("a1"), "apply_undo", { auditId: "a1" }],
   ["auditList", () => api.auditList(50, "b"), "audit_list", { limit: 50, beforeId: "b" }],
+  ["taskStart", () => api.taskStart("làm X", null), "task_start", { input: "làm X", model: null }],
+  ["taskStatus", () => api.taskStatus("r1"), "task_status", { runId: "r1" }],
+  ["taskStop", () => api.taskStop("r1"), "task_stop", { runId: "r1" }],
+  ["taskApprove", () => api.taskApprove("r1", "once", "q1"), "task_approve", { runId: "r1", choice: "once", requestId: "q1" }],
 ];
 
 describe("commands contract", () => {
-  it("covers_all_24_wrappers", () => {
+  it("covers_all_28_wrappers", () => {
     const wrappers = Object.keys(api).sort();
-    expect(table).toHaveLength(24);
+    expect(table).toHaveLength(28);
     expect(table.map((r) => r[0]).sort()).toEqual(wrappers);
   });
 

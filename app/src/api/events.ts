@@ -2,6 +2,7 @@
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   ChatDeltaEvent, ChatToolEvent, ChatDoneEvent, ChatErrorEvent, RunStatusEvent,
+  TaskEventPayload, TaskEndPayload,
 } from "./types";
 
 export const EVENT_NAMES = {
@@ -22,3 +23,8 @@ export const onChatError = (cb: (e: ChatErrorEvent) => void): Promise<UnlistenFn
   listen<ChatErrorEvent>(EVENT_NAMES.chatError, (ev) => cb(ev.payload));
 export const onRunStatus = (cb: (e: RunStatusEvent) => void): Promise<UnlistenFn> =>
   listen<RunStatusEvent>(EVENT_NAMES.runStatus, (ev) => cb(ev.payload));
+
+export const onTaskEvent = (cb: (e: TaskEventPayload) => void): Promise<UnlistenFn> =>
+  listen<TaskEventPayload>("task:event", (ev) => cb(ev.payload));
+export const onTaskEnd = (cb: (e: TaskEndPayload) => void): Promise<UnlistenFn> =>
+  listen<TaskEndPayload>("task:end", (ev) => cb(ev.payload));

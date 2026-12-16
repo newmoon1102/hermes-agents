@@ -7,6 +7,7 @@ pub mod proposals;
 pub mod secrets;
 pub mod sessions;
 pub mod settings;
+pub mod tasks;
 
 pub use app::*;
 pub use audit::*;
@@ -17,3 +18,4 @@ pub use proposals::*;
 pub use secrets::*;
 pub use sessions::*;
 pub use settings::*;
+pub use tasks::*;

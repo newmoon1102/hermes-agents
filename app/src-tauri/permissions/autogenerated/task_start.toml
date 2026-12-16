@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-task-start"
+description = "Enables the task_start command without any pre-configured scope."
+commands.allow = ["task_start"]
+
+[[permission]]
+identifier = "deny-task-start"
+description = "Denies the task_start command without any pre-configured scope."
+commands.deny = ["task_start"]
