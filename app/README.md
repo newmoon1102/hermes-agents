@@ -25,6 +25,12 @@ In Settings, under "Chat với Claude", set **Chat qua** to *Claude (api.anthrop
 - A `refusal` stop reason is shown as an error. The server-side `fallbacks` option is not used.
 - Not verified against the live API (tests use a local mock): the first real request is the check. A 401 means the key was rejected; a 400 usually means a wrong model id.
 
+## Tasks (Hermes agent runs)
+The **Giao việc** screen hands a job to the Hermes agent through its runs API and follows it live: `POST /v1/runs` (`{"input": ...}`), events from `GET /v1/runs/{id}/events` (resumed from the last `seq` if the connection drops), `POST /v1/runs/{id}/stop`, and `POST /v1/runs/{id}/approval` for actions Hermes asks permission for (once / session / always / deny). Hermes executes the work with its own tools; this app never reads, writes or runs anything for a task itself. Checked against the Hermes source (`gateway/platforms/api_server_runs.py`), not yet against a running Hermes.
+- Tasks are listed for the current app session only (no list endpoint is used); a stream lost mid-run offers "Làm mới trạng thái".
+- Not implemented: steering a running task (`/steer`) and answering clarify prompts (`/clarify`).
+- To use a Claude Pro/Max subscription, log in through Hermes (`hermes model`, option 1) and keep the provider on Hermes. The app does not hold subscription tokens.
+
 ## Proposals
 Import a Markdown report in the `learning-reviewer` or `skill-curator` format into the Inbox.
 - `learning-reviewer` proposals: the app shows a diff and the target path; **Approve** needs an explicit confirm, creates `<file>.bak.<timestamp>`, writes atomically, and appends to the audit log. **Undo** restores from the backup. **Reject** changes nothing.
@@ -34,9 +40,9 @@ Import a Markdown report in the `learning-reviewer` or `skill-curator` format in
 
 ## Tests
 ```powershell
-npm test              # 77 frontend tests (vitest)
+npm test              # 96 frontend tests (vitest)
 npm run build         # type-check + vite build
-npm run test:rust     # 79 Rust tests (parser, apply, path guard, chat stream, audit, no-delete)
+npm run test:rust     # 86 Rust tests (parser, apply, path guard, chat stream, audit, no-delete)
 npm run check:rust
 ```
 

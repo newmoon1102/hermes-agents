@@ -233,6 +233,7 @@ export function SettingsScreen({ status, onSaved, onRecheck }: Props) {
         <fieldset>
           <legend>{t("settings.section.claude")}</legend>
           <p className="muted">{t("settings.claudeHint")}</p>
+          <p className="muted">{t("settings.hermesLoginHint")}</p>
           <Field id={ids.provider} label={t("settings.chatProvider")}>
             <select id={ids.provider} value={draft.chatProvider} onChange={(e) => set("chatProvider", e.target.value as AppSettings["chatProvider"])}>
               <option value="hermes">{t("settings.provider.hermes")}</option>

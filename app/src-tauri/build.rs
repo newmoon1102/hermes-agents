@@ -25,6 +25,10 @@ fn main() {
             "proposal_reject",
             "apply_undo",
             "audit_list",
+            "task_start",
+            "task_status",
+            "task_stop",
+            "task_approve",
         ])),
     )
     .expect("failed to run tauri-build");

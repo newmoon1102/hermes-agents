@@ -6,6 +6,7 @@ import type {
   ChatSendRequest, ChatStarted, SessionList, SessionMessages, SkillList,
   MemoryView, CronList, FileEntry, TextFile, ProposalDocument,
   ProposalDocSummary, ApplyPreview, ApplyResult, DecisionResult, AuditPage,
+  TaskStarted, ApprovalChoice,
 } from "./types";
 
 export const appInfo = (): Promise<AppInfo> => invoke<AppInfo>("app_info");
@@ -53,3 +54,12 @@ export const applyUndo = (auditId: string): Promise<ApplyResult> =>
   invoke<ApplyResult>("apply_undo", { auditId });
 export const auditList = (limit: number, beforeId: string | null): Promise<AuditPage> =>
   invoke<AuditPage>("audit_list", { limit, beforeId });
+
+export const taskStart = (input: string, model: string | null): Promise<TaskStarted> =>
+  invoke<TaskStarted>("task_start", { input, model });
+export const taskStatus = (runId: string): Promise<Record<string, unknown>> =>
+  invoke<Record<string, unknown>>("task_status", { runId });
+export const taskStop = (runId: string): Promise<Record<string, unknown>> =>
+  invoke<Record<string, unknown>>("task_stop", { runId });
+export const taskApprove = (runId: string, choice: ApprovalChoice, requestId: string | null): Promise<Record<string, unknown>> =>
+  invoke<Record<string, unknown>>("task_approve", { runId, choice, requestId });

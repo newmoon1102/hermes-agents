@@ -137,3 +137,10 @@ export interface AuditEntry {
   reason: string | null; result: "ok" | "error"; errorCode: ErrorCode | null; message: string | null;
 }
 export interface AuditPage { items: AuditEntry[]; total: number; path: string; }
+
+// ---- Tasks (Hermes /v1/runs) ----
+export interface TaskStarted { runId: string; status: string; }
+/** One Hermes run event; `event` is e.g. "run.started", "tool.started", "message.delta"; `data` is the raw payload. */
+export interface TaskEventPayload { runId: string; seq: number | null; event: string; data: Record<string, unknown>; }
+export interface TaskEndPayload { runId: string; error: CommandError | null; }
+export type ApprovalChoice = "once" | "session" | "always" | "deny";

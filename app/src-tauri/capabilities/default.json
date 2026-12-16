@@ -10,6 +10,7 @@
     "allow-secret-clear", "allow-connection-test", "allow-chat-send", "allow-chat-stop", "allow-sessions-list",
     "allow-session-messages", "allow-skills-list", "allow-memory-read", "allow-cron-list", "allow-cron-outputs",
     "allow-hermes-file-read", "allow-proposals-import", "allow-proposals-list", "allow-proposal-doc-get",
-    "allow-proposal-preview", "allow-proposal-approve", "allow-proposal-reject", "allow-apply-undo", "allow-audit-list"
+    "allow-proposal-preview", "allow-proposal-approve", "allow-proposal-reject", "allow-apply-undo", "allow-audit-list",
+    "allow-task-start", "allow-task-status", "allow-task-stop", "allow-task-approve"
   ]
 }

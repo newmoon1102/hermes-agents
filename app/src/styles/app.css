@@ -134,3 +134,13 @@ legend { font-weight: 600; padding: 0 0.4rem; }
 .diff-mark { font-weight: 700; text-align: center; }
 .diff-num { color: var(--muted); text-align: right; user-select: none; }
 .diff-text { overflow-wrap: anywhere; }
+
+/* Tasks */
+.task { border: 1px solid var(--border); border-radius: 6px; padding: 0.75rem; margin: 0.75rem 0; background: var(--surface); }
+.task-head { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+.task-title { flex: 1; min-width: 12rem; overflow-wrap: anywhere; }
+.steps { margin: 0.4rem 0; padding-left: 1.2rem; }
+.step-error { color: var(--danger); }
+.badge-completed { border-color: var(--ok); color: var(--ok); }
+.badge-failed, .badge-interrupted { border-color: var(--danger); color: var(--danger); }
+.badge-waiting_for_approval { border-style: dashed; font-weight: 600; }

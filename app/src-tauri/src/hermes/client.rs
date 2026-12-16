@@ -77,7 +77,7 @@ fn sensitive(v: String) -> CmdResult<HeaderValue> {
     Ok(h)
 }
 
-fn auth_headers(auth: Auth<'_>) -> CmdResult<HeaderMap> {
+pub fn auth_headers(auth: Auth<'_>) -> CmdResult<HeaderMap> {
     let mut h = HeaderMap::new();
     match auth {
         Auth::None => {}

@@ -165,3 +165,14 @@ pub struct AuditEntry { pub id: String, pub ts: String, pub actor: String, pub a
   pub result: AuditResult, pub error_code: Option<ErrorCode>, pub message: Option<String> }
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
 pub struct AuditPage { pub items: Vec<AuditEntry>, pub total: u32, pub path: String }
+
+// ---- Tasks (Hermes /v1/runs) ----
+#[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
+pub struct TaskStarted { pub run_id: String, pub status: String }
+/// One run event: `event` is the Hermes event name (`run.started`, `tool.started`, `message.delta`, ...),
+/// `data` the raw JSON payload as received.
+#[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
+pub struct TaskEventPayload { pub run_id: String, pub seq: Option<u64>, pub event: String, pub data: Value }
+/// The event stream of a run ended; `error` is set when it ended abnormally (the run may still be going).
+#[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
+pub struct TaskEndPayload { pub run_id: String, pub error: Option<CommandError> }

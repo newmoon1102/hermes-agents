@@ -32,7 +32,7 @@ pub fn run() {
             connection_test, chat_send, chat_stop, sessions_list, session_messages, skills_list,
             memory_read, cron_list, cron_outputs, hermes_file_read, proposals_import,
             proposals_list, proposal_doc_get, proposal_preview, proposal_approve,
-            proposal_reject, apply_undo, audit_list
+            proposal_reject, apply_undo, audit_list, task_start, task_status, task_stop, task_approve
         ])
         .run(tauri::generate_context!())
         .expect("error while running Hermes Companion");

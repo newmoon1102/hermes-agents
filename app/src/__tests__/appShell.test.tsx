@@ -31,14 +31,15 @@ function handler(cmd: string) {
 }
 
 describe("App shell", () => {
-  it("reaches all 8 screens from the sidebar", async () => {
+  it("reaches all 9 screens from the sidebar", async () => {
     installIpc(handler);
     render(<App />);
     const nav = screen.getByRole("navigation", { name: "Điều hướng chính" });
     const items = within(nav).getAllByRole("button");
-    expect(items).toHaveLength(8);
+    expect(items).toHaveLength(9);
     const screens: [string, RegExp][] = [
       ["Trò chuyện", /Bắt đầu cuộc trò chuyện/],
+      ["Giao việc", /Chưa có việc nào trong phiên/],
       ["Phiên", /Chưa có phiên nào/],
       ["Kỹ năng", /Không tìm thấy skill/],
       ["Bộ nhớ", /Chưa có bộ nhớ/],

@@ -4,10 +4,11 @@ import { t, type ViKey } from "../i18n/vi";
 import { StatusPill } from "./StatusBanner";
 import { ThemeToggle } from "./ThemeToggle";
 
-export type ScreenId = "settings" | "chat" | "sessions" | "skills" | "memory" | "cron" | "inbox" | "audit";
+export type ScreenId = "settings" | "chat" | "tasks" | "sessions" | "skills" | "memory" | "cron" | "inbox" | "audit";
 
 export const SCREENS: { id: ScreenId; key: ViKey; icon: string }[] = [
   { id: "chat", key: "nav.chat", icon: "💬" },
+  { id: "tasks", key: "nav.tasks", icon: "🛠" },
   { id: "sessions", key: "nav.sessions", icon: "🗂" },
   { id: "skills", key: "nav.skills", icon: "🧩" },
   { id: "memory", key: "nav.memory", icon: "🧠" },
