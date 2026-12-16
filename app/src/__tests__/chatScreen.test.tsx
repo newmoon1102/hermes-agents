@@ -145,6 +145,20 @@ describe("ChatScreen", () => {
     expect(ipc.last("chat_stop")?.args).toEqual({ streamId: "first" });
   });
 
+  it("claude provider: no Hermes session lookup, chat enabled even while Hermes is offline", async () => {
+    const ipc = installIpc((cmd) => {
+      if (cmd === "chat_send") return { streamId: "c1" };
+      return null;
+    });
+    render(<ChatScreen status="online" provider="anthropic" />);
+    expect(screen.getByText("Đang chat trực tiếp với Claude (API Anthropic).")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Phiên")).toBeNull();
+    await send("chào Claude");
+    await waitFor(() => expect(ipc.count("chat_send")).toBe(1));
+    expect(ipc.count("sessions_list")).toBe(0);
+    expect(ipc.last("chat_send")?.args).toMatchObject({ req: { sessionId: null } });
+  });
+
   it("loaded history drops tool-role messages and empty assistant stubs from the request", async () => {
     const ipc = installIpc((cmd) => {
       if (cmd === "sessions_list") return emptySessions;

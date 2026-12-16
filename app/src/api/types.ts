@@ -27,7 +27,10 @@ export interface EndpointPaths {
   dashSkills: string;          // "/api/skills"                     (T1 §2.2)
   dashMemory: string;          // "/api/memory"                     (T1 §2.2)
 }
+export type ChatProvider = "hermes" | "anthropic";
 export interface AppSettings {
+  chatProvider: ChatProvider;       // default "hermes"; "anthropic" = api.anthropic.com Messages API
+  anthropicModel: string;           // default "claude-opus-5-5"
   apiBaseUrl: string;               // default "http://127.0.0.1:8642"
   dashboardBaseUrl: string | null;  // default null (suggest "http://127.0.0.1:9119")
   dashboardAuth: DashboardAuth;     // default { kind: "none", name: null }
@@ -42,9 +45,9 @@ export interface AppSettings {
   theme: Theme;                     // default "system"
   endpoints: EndpointPaths;
 }
-export type SecretSlotName = "apiKey" | "dashboardToken";
+export type SecretSlotName = "apiKey" | "dashboardToken" | "anthropicKey";
 export interface SecretSlot { present: boolean; storage: "keychain" | "env" | "none"; }
-export interface SecretStatus { apiKey: SecretSlot; dashboardToken: SecretSlot; }
+export interface SecretStatus { apiKey: SecretSlot; dashboardToken: SecretSlot; anthropicKey: SecretSlot; }
 
 export interface ProbeResult { ok: boolean; status: number | null; latencyMs: number | null; errorCode: ErrorCode | null; message: string | null; }
 export interface ConnectionReport {

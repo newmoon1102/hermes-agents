@@ -33,8 +33,15 @@ pub async fn chat_send(app: AppHandle, state: State<'_, AppState>, req: ChatSend
         return Err(err(ErrorCode::EConfig, "no messages to send"));
     }
     let s = state.settings();
-    let cfg = HermesConfig::api_from_settings(&s)?;
-    let key = secrets::get(SecretSlotName::ApiKey);
+    let provider = s.chat_provider;
+    let claude = provider == ChatProvider::Anthropic;
+    let cfg = if claude { None } else { Some(HermesConfig::api_from_settings(&s)?) };
+    let key = secrets::get(if claude { SecretSlotName::AnthropicKey } else { SecretSlotName::ApiKey });
+    if claude && key.is_none() {
+        return Err(err(ErrorCode::EConfig, "Anthropic API key is not set (Settings > Claude)"));
+    }
+    let claude_cfg = crate::anthropic::AnthropicConfig::from_settings(&s);
+    let claude_model = s.anthropic_model.trim().to_string();
     let stream_id = uuid::Uuid::new_v4().to_string();
     let sink: Arc<dyn ChatSink> = Arc::new(TauriSink { app: app.clone(), stream_id: stream_id.clone() });
     let task_sink = sink.clone();
@@ -48,6 +55,14 @@ pub async fn chat_send(app: AppHandle, state: State<'_, AppState>, req: ChatSend
         if registered_rx.await.is_err() {
             return;
         }
+        if claude {
+            let model = req.model.clone().filter(|m| m.starts_with("claude-")).unwrap_or(claude_model);
+            let _ = crate::anthropic::stream_chat(&claude_cfg, key.as_deref().unwrap_or_default(), &model, &req.messages, task_sink.as_ref()).await;
+            let st = app.state::<AppState>();
+            st.streams.lock().unwrap_or_else(|p| p.into_inner()).remove(&sid);
+            return;
+        }
+        let Some(cfg) = cfg else { return };
         let model = match explicit_model {
             Some(m) => m,
             None => {

@@ -10,6 +10,7 @@ const report = (health: ProbeResult, auth: ProbeResult): ConnectionReport => ({
 });
 const withKey: SecretStatus = {
   apiKey: { present: true, storage: "keychain" }, dashboardToken: { present: false, storage: "none" },
+  anthropicKey: { present: false, storage: "none" },
 };
 const noKey: SecretStatus = { ...withKey, apiKey: { present: false, storage: "none" } };
 

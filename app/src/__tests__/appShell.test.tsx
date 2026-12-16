@@ -18,7 +18,7 @@ const settings = {
 function handler(cmd: string) {
   switch (cmd) {
     case "settings_get": case "settings_save": return settings;
-    case "secret_status": return { apiKey: { present: true, storage: "keychain" }, dashboardToken: { present: false, storage: "none" } };
+    case "secret_status": return { apiKey: { present: true, storage: "keychain" }, dashboardToken: { present: false, storage: "none" }, anthropicKey: { present: false, storage: "none" } };
     case "connection_test": return { health: probe, auth: probe, models: ["m"], dashboard: null, hermesHome: { path: "C:\\h", exists: true, found: [] }, checkedAt: "t" };
     case "sessions_list": return { items: [], dataSource: "apiServer", warnings: [] };
     case "skills_list": return { root: "C:\\h\\skills", items: [], apiNames: null, warnings: [] };

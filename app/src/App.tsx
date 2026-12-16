@@ -79,19 +79,24 @@ export default function App() {
     setScreen("chat");
   };
 
+  const claude = settings?.chatProvider === "anthropic";
+
   return (
     <div className="app">
       <a className="skip-link" href="#main">{t("app.skipToContent")}</a>
       <Sidebar current={screen} onNavigate={setScreen} status={conn.status} theme={theme} onTheme={changeTheme} />
       <div className="content">
-        <StatusBanner status={conn.status} apiBaseUrl={settings?.apiBaseUrl ?? ""} onRecheck={() => void check()} />
+        {!(claude && screen === "chat") && (
+          <StatusBanner status={conn.status} apiBaseUrl={settings?.apiBaseUrl ?? ""} onRecheck={() => void check()} />
+        )}
         <main id="main" tabIndex={-1}>
           {/* Chat stays mounted so an active stream survives navigation. */}
           <div hidden={screen !== "chat"}>
             <ChatScreen
               key={chatKey}
-              status={conn.status}
-              sendFullHistory={settings?.sendFullHistory ?? true}
+              status={claude ? "online" : conn.status}
+              provider={claude ? "anthropic" : "hermes"}
+              sendFullHistory={claude ? true : (settings?.sendFullHistory ?? true)}
               initialSessionId={chatSession}
             />
           </div>

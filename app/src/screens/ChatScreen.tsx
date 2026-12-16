@@ -12,13 +12,16 @@ import type { ConnStatus } from "../state/connection";
 
 interface Props {
   status: ConnStatus;
+  /** "anthropic": chat goes to api.anthropic.com; Hermes sessions do not apply. */
+  provider?: "hermes" | "anthropic";
   sendFullHistory?: boolean;
   initialSessionId?: string | null;
 }
 
 const ROLES: ChatRole[] = ["system", "user", "assistant", "tool"];
 
-export function ChatScreen({ status, sendFullHistory = true, initialSessionId = null }: Props) {
+export function ChatScreen({ status, provider = "hermes", sendFullHistory = true, initialSessionId = null }: Props) {
+  const claude = provider === "anthropic";
   const [state, dispatch] = useReducer(chatReducer, { ...initialChat, sessionId: initialSessionId });
   const [input, setInput] = useState("");
   const inputId = useId();
@@ -30,7 +33,10 @@ export function ChatScreen({ status, sendFullHistory = true, initialSessionId = 
   const stoppedAttempts = useRef(new Set<number>());
   const offline = status === "offline";
   const busy = isBusy(state);
-  const sessions = useLoad(() => sessionsList(null), []);
+  const sessions = useLoad(
+    () => (claude ? Promise.resolve({ items: [], dataSource: "apiServer", warnings: [] } as unknown as Awaited<ReturnType<typeof sessionsList>>) : sessionsList(null)),
+    [claude],
+  );
   const streaming = streamingText(state);
 
   // Subscribe to stream events once.
@@ -139,7 +145,8 @@ export function ChatScreen({ status, sendFullHistory = true, initialSessionId = 
     <section className="screen chat" aria-labelledby="chat-title">
       <header className="screen-head">
         <h1 id="chat-title">{t("chat.title")}</h1>
-        <div className="field-inline">
+        {claude && <p className="muted">{t("chat.viaClaude")}</p>}
+        {!claude && <div className="field-inline">
           <label htmlFor={sessionId}>{t("chat.session")}</label>
           <select
             id={sessionId}
@@ -157,7 +164,7 @@ export function ChatScreen({ status, sendFullHistory = true, initialSessionId = 
               <option value={state.sessionId}>{state.sessionId}</option>
             )}
           </select>
-        </div>
+        </div>}
       </header>
       {sessions.status === "error" && <p className="muted">{t("chat.sessionsFailed")}</p>}
       {offline && <OfflineNotice />}
