@@ -1,89 +1,77 @@
-// Transcribed from T2 section 3.3. Authoritative contract for T4/T5.
+// Mirrors the Rust JSON (camelCase). Authoritative source: T1-contract.md sections 2 and 4.
 export type ErrorCode =
-  | "E_CONFIG" | "E_URL_NOT_ALLOWED" | "E_UNREACHABLE" | "E_TIMEOUT" | "E_AUTH"
-  | "E_SESSION_OWNED" | "E_BUSY" | "E_HTTP" | "E_PROTOCOL" | "E_KEYCHAIN"
-  | "E_NOT_FOUND" | "E_PATH_DENIED" | "E_READ_ONLY_TARGET" | "E_PARSE"
-  | "E_OLD_NOT_FOUND" | "E_OLD_NOT_UNIQUE" | "E_STALE" | "E_TARGET_EXISTS"
-  | "E_INVALID_STATE" | "E_LIMIT" | "E_IO" | "E_AUDIT";
+  | "E_CONFIG" | "E_UNREACHABLE" | "E_TIMEOUT" | "E_AUTH" | "E_BUSY" | "E_HTTP" | "E_PROTOCOL"
+  | "E_KEYCHAIN" | "E_NOT_FOUND" | "E_PATH_DENIED" | "E_PARSE" | "E_OLD_NOT_FOUND"
+  | "E_OLD_NOT_UNIQUE" | "E_STALE" | "E_TARGET_EXISTS" | "E_INVALID_STATE" | "E_LIMIT" | "E_IO"
+  | "E_AUDIT" | "E_READ_ONLY_TARGET" | "E_DENIED" | "E_CANCELLED" | "E_SHELL";
 export interface CommandError { code: ErrorCode; message: string; detail: string | null; }
 
-export interface AppInfo { version: string; configDir: string; dataDir: string; auditPath: string; inboxPath: string; }
+export interface AppInfo {
+  version: string; configDir: string; dataDir: string; agentHome: string; auditPath: string; inboxPath: string;
+}
 
 export type Theme = "system" | "light" | "dark";
-export type DashboardAuthKind = "none" | "bearer" | "header" | "cookie";
-export interface DashboardAuth { kind: DashboardAuthKind; name: string | null; } // UNVERIFIED transport (T1 §2.2, §5 Q2)
-export interface EndpointPaths {
-  health: string;              // "/health"                         (T1 §2.1)
-  models: string;              // "/v1/models"                      (T1 §2.1)
-  chatCompletions: string;     // "/v1/chat/completions"            (T1 §2.1)
-  sessions: string;            // "/api/sessions"                   (T1 §2.1)
-  sessionMessages: string;     // "/api/sessions/{id}/messages"     UNVERIFIED exact path (T1 §2.1 lists "/messages")
-  jobs: string;                // "/api/jobs"                       (T1 §2.1)
-  skills: string;              // "/v1/skills"                      (T1 §2.1)
-  dashStatus: string;          // "/api/status"                     (T1 §2.2)
-  dashSessions: string;        // "/api/sessions"                   (T1 §2.2)
-  dashSessionMessages: string; // "/api/sessions/{id}/messages"     (T1 §2.2)
-  dashCron: string;            // "/api/cron/jobs"                  (T1 §2.2)
-  dashSkills: string;          // "/api/skills"                     (T1 §2.2)
-  dashMemory: string;          // "/api/memory"                     (T1 §2.2)
-}
-export type ChatProvider = "hermes" | "anthropic";
 export interface AppSettings {
-  chatProvider: ChatProvider;       // default "hermes"; "anthropic" = api.anthropic.com Messages API
-  anthropicModel: string;           // default "claude-opus-5-5"
-  apiBaseUrl: string;               // default "http://127.0.0.1:8642"
-  dashboardBaseUrl: string | null;  // default null (suggest "http://127.0.0.1:9119")
-  dashboardAuth: DashboardAuth;     // default { kind: "none", name: null }
-  allowRemote: boolean;             // default false; when true, non-loopback hosts must use https
-  hermesHome: string;               // default: %LOCALAPPDATA%\hermes (Windows) / ~/.hermes (T1 §3)
-  profile: string | null;           // maps to HERMES_HOME/profiles/{name} for disk reads (T1 §3)
-  allowedRoots: string[];           // write allowlist; default [hermesHome]
-  model: string | null;             // null = first id from /v1/models
-  sendFullHistory: boolean;         // default true; UNVERIFIED interplay with X-Hermes-Session-Id
-  connectTimeoutSecs: number;       // default 10
-  streamIdleTimeoutSecs: number;    // default 120 (server keepalive every 10 s, T1 §2.1)
-  theme: Theme;                     // default "system"
-  endpoints: EndpointPaths;
+  anthropicModel: string;        // default "claude-opus-5-5"
+  allowedRoots: string[];        // user workspace folders, default []
+  shellEnabled: boolean;         // default true
+  shellTimeoutSecs: number;      // default 60, 1..=300
+  maxToolRounds: number;         // default 25, 1..=100
+  connectTimeoutSecs: number;    // default 10
+  streamIdleTimeoutSecs: number; // default 120
+  injectMemory: boolean;         // default true
+  schedulesEnabled: boolean;     // default true
+  theme: Theme;                  // default "system"
 }
-export type SecretSlotName = "apiKey" | "dashboardToken" | "anthropicKey";
+export type SecretSlotName = "anthropicKey";
 export interface SecretSlot { present: boolean; storage: "keychain" | "env" | "none"; }
-export interface SecretStatus { apiKey: SecretSlot; dashboardToken: SecretSlot; anthropicKey: SecretSlot; }
+export interface SecretStatus { anthropicKey: SecretSlot; }
 
-export interface ProbeResult { ok: boolean; status: number | null; latencyMs: number | null; errorCode: ErrorCode | null; message: string | null; }
-export interface ConnectionReport {
-  health: ProbeResult;          // GET health (public, T1 §2.1)
-  auth: ProbeResult;            // GET models with Bearer
-  models: string[];
-  dashboard: ProbeResult | null;
-  hermesHome: { path: string; exists: boolean; found: string[] }; // e.g. ["skills","memories","cron"]
-  checkedAt: string;
+// ---- Agent run ----
+export type RunState = "connecting" | "streaming" | "awaitingApproval" | "done" | "stopped" | "error";
+export type ApprovalDecision = "once" | "session" | "deny";
+export type ToolPhase = "requested" | "awaitingApproval" | "running" | "done" | "denied" | "error";
+export interface AgentSendRequest { sessionId: string | null; text: string; model: string | null; }
+export interface AgentStarted { runId: string; sessionId: string; }
+
+export interface AgentStatusEvent { runId: string; state: RunState; at: string; }
+export interface AgentDeltaEvent { runId: string; seq: number; text: string; }
+export interface AgentToolEvent {
+  runId: string; callId: string; name: string; phase: ToolPhase;
+  input: unknown; output: string | null; isError: boolean;
 }
+export interface AgentApprovalEvent {
+  runId: string; callId: string; name: string; summary: string; detail: string | null; sessionAllowKey: string;
+}
+export interface AgentDoneEvent {
+  runId: string; sessionId: string; stopReason: string; rounds: number; usage: unknown | null;
+}
+export interface AgentErrorEvent { runId: string; error: CommandError; }
 
-export type ChatRole = "system" | "user" | "assistant" | "tool";
-export interface ChatMessage { role: ChatRole; content: string; }
-export interface ChatSendRequest { messages: ChatMessage[]; sessionId: string | null; model: string | null; }
-export interface ChatStarted { streamId: string; }
-export interface ChatDeltaEvent { streamId: string; seq: number; text: string; }
-export interface ChatToolEvent { streamId: string; raw: unknown; }
-export interface ChatDoneEvent { streamId: string; finishReason: string | null; sessionId: string | null; usage: unknown | null; }
-export interface ChatErrorEvent { streamId: string; error: CommandError; }
-export type RunState = "connecting" | "streaming" | "done" | "stopped" | "error";
-export interface RunStatusEvent { streamId: string; state: RunState; at: string; }
+// ---- Sessions ----
+export interface SessionSummary { id: string; title: string; createdAt: string; updatedAt: string; model: string; messageCount: number; }
+export interface ViewTool { callId: string; name: string; input: unknown; output: string | null; isError: boolean; }
+export interface ViewMessage { role: "user" | "assistant"; text: string; tools: ViewTool[]; }
+export interface SessionView { id: string; title: string; createdAt: string; updatedAt: string; model: string; items: ViewMessage[]; }
 
-export type DataSource = "apiServer" | "dashboard" | "disk";
-export interface SessionSummary { id: string; title: string | null; updatedAt: string | null; messageCount: number | null; source: string | null; raw: unknown; }
-export interface SessionList { items: SessionSummary[]; dataSource: DataSource; warnings: string[]; }
-export interface SessionMessage { role: string; content: string; createdAt: string | null; raw: unknown; }
-export interface SessionMessages { sessionId: string; items: SessionMessage[]; dataSource: DataSource; }
+// ---- Memory / skills ----
+export type MemoryName = "MEMORY" | "USER";
+export interface MemoryDoc { name: MemoryName; content: string; charCount: number; charLimit: number; exists: boolean; }
+export interface SkillInfo { name: string; description: string; sizeBytes: number; updatedAt: string | null; }
+export interface SkillDoc { name: string; description: string; body: string; path: string; }
 
-export interface SkillEntry { name: string; category: string | null; relPath: string; description: string | null; version: string | null; sizeBytes: number; enabled: boolean | null; readOnly: boolean; }
-export interface SkillList { root: string; items: SkillEntry[]; apiNames: string[] | null; warnings: string[]; }
-export interface TextFile { path: string; relPath: string; content: string; sizeBytes: number; sha256: string; modifiedAt: string | null; readOnly: boolean; truncated: boolean; }
-export interface FileEntry { relPath: string; sizeBytes: number; modifiedAt: string | null; }
-export interface MemoryFile { name: string; path: string; exists: boolean; content: string; entries: string[]; charCount: number; charLimit: number; }
-export interface MemoryView { files: MemoryFile[]; warnings: string[]; }
-export interface CronJob { id: string; name: string | null; schedule: string | null; enabled: boolean | null; lastRunAt: string | null; nextRunAt: string | null; raw: unknown; }
-export interface CronList { items: CronJob[]; dataSource: DataSource; warnings: string[]; }
+// ---- Schedules ----
+export type ScheduleKind = "interval" | "daily";
+export interface Schedule {
+  id: string; name: string; prompt: string; kind: ScheduleKind;
+  everyMinutes: number | null; dailyAt: string | null; enabled: boolean;
+  lastRunAt: string | null; nextRunAt: string | null; lastStatus: "ok" | "error" | null; lastError: string | null;
+}
+export interface ScheduleInput {
+  id: string | null; name: string; prompt: string; kind: ScheduleKind;
+  everyMinutes: number | null; dailyAt: string | null; enabled: boolean;
+}
+export interface ScheduleRun { file: string; startedAt: string; sizeBytes: number; }
 
 export type ProposalFormat = "learningReviewer" | "skillCurator";
 export type ProposalKind = "patch" | "reference" | "newSkill" | "memory" | "merge" | "fixDescription" | "split" | "fixAgent";
@@ -129,7 +117,8 @@ export interface ApplyPreview {
 export interface ApplyResult { auditId: string; blockRef: string; status: BlockStatus; targetPath: string | null; backupPath: string | null; hashBefore: string | null; hashAfter: string | null; }
 export interface DecisionResult { auditId: string; blockRef: string; status: BlockStatus; }
 
-export type AuditAction = "import" | "apply_intent" | "apply" | "apply_failed" | "reject" | "acknowledge" | "undo" | "settings_change";
+export type AuditAction = "import" | "apply_intent" | "apply" | "apply_failed" | "reject" | "acknowledge" | "undo" | "settings_change"
+  | "agent_write" | "agent_command" | "agent_skill" | "agent_memory" | "agent_denied";
 export interface AuditEntry {
   id: string; ts: string; actor: string; action: AuditAction;
   blockRef: string | null; sourcePath: string | null; sourceSha256: string | null;
@@ -137,10 +126,3 @@ export interface AuditEntry {
   reason: string | null; result: "ok" | "error"; errorCode: ErrorCode | null; message: string | null;
 }
 export interface AuditPage { items: AuditEntry[]; total: number; path: string; }
-
-// ---- Tasks (Hermes /v1/runs) ----
-export interface TaskStarted { runId: string; status: string; }
-/** One Hermes run event; `event` is e.g. "run.started", "tool.started", "message.delta"; `data` is the raw payload. */
-export interface TaskEventPayload { runId: string; seq: number | null; event: string; data: Record<string, unknown>; }
-export interface TaskEndPayload { runId: string; error: CommandError | null; }
-export type ApprovalChoice = "once" | "session" | "always" | "deny";

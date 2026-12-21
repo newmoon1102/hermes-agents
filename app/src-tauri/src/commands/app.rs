@@ -11,6 +11,7 @@ pub async fn app_info(app: AppHandle) -> Result<AppInfo, CommandError> {
         version: app.package_info().version.to_string(),
         config_dir: display_path(&state.config_dir),
         data_dir: display_path(&state.data_dir),
+        agent_home: display_path(&state.agent_home),
         audit_path: display_path(state.audit.path()),
         inbox_path: display_path(&proposals.inbox.path()),
     })

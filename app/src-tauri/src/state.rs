@@ -1,7 +1,13 @@
 //! Shared application state (managed by Tauri, created in `setup` once the app dirs are known).
 
 use crate::audit::AuditLog;
-use crate::hermes::client::ChatSink;
+use crate::agent::approval::SessionAllow;
+use crate::agent::RunHandle;
+use crate::scheduler::SchedulerGate;
+use crate::store::memory::FileMemoryStore;
+use crate::store::schedules::ScheduleStore;
+use crate::store::sessions::FileSessionStore;
+use crate::store::skills::FileSkillStore;
 use crate::model::AppSettings;
 use crate::proposals::resolve::ApplyCtx;
 use crate::proposals::service::ProposalService;
@@ -10,24 +16,30 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock};
 
-pub struct StreamHandle {
-    pub task: tauri::async_runtime::JoinHandle<()>,
-    pub sink: Arc<dyn ChatSink>,
-}
-
 pub struct AppState {
     pub config_dir: PathBuf,
     pub data_dir: PathBuf,
+    /// `<data_dir>/agent`: sessions, memories, skills, schedules (created at startup).
+    pub agent_home: PathBuf,
     pub settings_path: PathBuf,
     pub settings: RwLock<AppSettings>,
     pub audit: Arc<AuditLog>,
     pub proposals: Mutex<ProposalService>,
-    pub streams: Mutex<HashMap<String, StreamHandle>>,
+    pub runs: Mutex<HashMap<String, RunHandle>>,
+    pub sessions: Arc<FileSessionStore>,
+    pub memory: Arc<FileMemoryStore>,
+    pub skills: Arc<FileSkillStore>,
+    pub schedules: Arc<ScheduleStore>,
+    /// At most one scheduled run at a time (loop and run-now share it).
+    pub scheduler_gate: Arc<SchedulerGate>,
+    /// "Allow for this session" choices, per session id (memory only, never persisted).
+    pub session_allow: Arc<SessionAllow>,
     pub clock: Clock,
 }
 
 impl AppState {
     pub fn new(config_dir: PathBuf, data_dir: PathBuf) -> Self {
+        let agent_home = data_dir.join("agent");
         let settings_path = config_dir.join("settings.json");
         let settings = crate::settings::load(&settings_path);
         let audit = Arc::new(AuditLog::new(data_dir.join("audit").join("audit.jsonl")));
@@ -36,11 +48,18 @@ impl AppState {
         AppState {
             config_dir,
             data_dir,
+            agent_home: agent_home.clone(),
             settings_path,
             settings: RwLock::new(settings),
             audit,
             proposals: Mutex::new(proposals),
-            streams: Mutex::new(HashMap::new()),
+            runs: Mutex::new(HashMap::new()),
+            sessions: Arc::new(FileSessionStore::new(agent_home.clone(), clock.clone())),
+            memory: Arc::new(FileMemoryStore::new(agent_home.clone(), clock.clone())),
+            skills: Arc::new(FileSkillStore::new(agent_home.clone(), clock.clone())),
+            schedules: Arc::new(ScheduleStore::new(agent_home.clone(), clock.clone())),
+            scheduler_gate: SchedulerGate::new(),
+            session_allow: Arc::new(SessionAllow::new()),
             clock,
         }
     }
@@ -50,15 +69,25 @@ impl AppState {
     }
 
     pub fn apply_ctx(&self) -> ApplyCtx {
-        ApplyCtx::from_settings(&self.settings(), self.clock.clone())
+        ApplyCtx::from_settings(&self.settings(), self.agent_home.clone(), self.clock.clone())
     }
 
-    /// Read roots: HERMES_HOME (base and effective) plus the allowed roots.
+    /// Read roots: the allowed workspace roots plus AGENT_HOME.
     pub fn read_roots(&self) -> Vec<PathBuf> {
-        let s = self.settings();
-        let mut v = vec![PathBuf::from(&s.hermes_home), crate::settings::effective_home(&s)];
-        v.extend(s.allowed_roots.iter().map(PathBuf::from));
+        let mut v: Vec<PathBuf> = self.settings().allowed_roots.iter().map(PathBuf::from).collect();
+        v.push(self.agent_home.clone());
         v
+    }
+
+    /// Paths the agent's write tools must never touch: config dir (settings.json), data dir (audit, inbox, agent home).
+    pub fn protected_paths(&self) -> Vec<PathBuf> {
+        vec![
+            self.config_dir.clone(),
+            self.data_dir.clone(),
+            self.settings_path.clone(),
+            self.audit.path().to_path_buf(),
+            self.data_dir.join("inbox"),
+        ]
     }
 
     pub fn proposals(&self) -> std::sync::MutexGuard<'_, ProposalService> {

@@ -1,15 +1,18 @@
+pub mod agent;
 pub mod anthropic;
 pub mod audit;
 pub mod commands;
 pub mod error;
 pub mod fs_guard;
-pub mod hermes;
 pub mod library;
 pub mod model;
 pub mod proposals;
+pub mod scheduler;
 pub mod secrets;
 pub mod settings;
+pub mod sse;
 pub mod state;
+pub mod store;
 pub mod util;
 
 use commands::*;
@@ -24,16 +27,18 @@ pub fn run() {
             let data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&config_dir)?;
             std::fs::create_dir_all(&data_dir)?;
+            std::fs::create_dir_all(data_dir.join("agent"))?;
             app.manage(state::AppState::new(config_dir, data_dir));
+            scheduler::spawn(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             app_info, settings_get, settings_save, secret_status, secret_set, secret_clear,
-            connection_test, chat_send, chat_stop, sessions_list, session_messages, skills_list,
-            memory_read, cron_list, cron_outputs, hermes_file_read, proposals_import,
-            proposals_list, proposal_doc_get, proposal_preview, proposal_approve,
-            proposal_reject, apply_undo, audit_list, task_start, task_status, task_stop, task_approve
+            proposals_import, proposals_list, proposal_doc_get, proposal_preview, proposal_approve,
+            proposal_reject, apply_undo, audit_list, agent_send, agent_stop, agent_approve,
+            sessions_list, session_get, memory_get, memory_save, skills_list, skill_get, skill_save,
+            schedules_list, schedule_save, schedule_run_now, schedule_runs, schedule_run_read
         ])
         .run(tauri::generate_context!())
-        .expect("error while running Hermes Companion");
+        .expect("error while running Hermes Local Agent");
 }

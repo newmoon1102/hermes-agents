@@ -1,194 +1,133 @@
 import { emit } from "@tauri-apps/api/event";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { ChatScreen } from "../screens/ChatScreen";
 import { installIpc } from "../test/ipc";
 
-const emptySessions = { items: [], dataSource: "apiServer", warnings: [] };
+const R = "run-1";
+const EVIL = "<script>alert(1)</script>";
+
+function setup() {
+  return installIpc((cmd) => {
+    switch (cmd) {
+      case "sessions_list":
+        return [{ id: "11111111-1111-1111-1111-111111111111", title: "Old chat", createdAt: "a", updatedAt: "b", model: "m", messageCount: 2 }];
+      case "agent_send": return { runId: R, sessionId: "22222222-2222-2222-2222-222222222222" };
+      case "agent_approve": return true;
+      case "agent_stop": return true;
+      case "session_get":
+        return {
+          id: "11111111-1111-1111-1111-111111111111", title: "Old chat", createdAt: "a", updatedAt: "b", model: "m",
+          items: [{ role: "user", text: "earlier question", tools: [] }, { role: "assistant", text: "earlier answer", tools: [] }],
+        };
+      default: return null;
+    }
+  });
+}
+
+const fire = (name: string, payload: unknown) => act(async () => { await emit(name, payload); });
 
 async function send(text: string) {
   fireEvent.change(screen.getByLabelText("Tin nhắn"), { target: { value: text } });
   fireEvent.click(screen.getByRole("button", { name: "Gửi" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Dừng" })).toBeInTheDocument());
 }
 
 describe("ChatScreen", () => {
-  it("renders_streamed_text then finishes on done", async () => {
-    const ipc = installIpc((cmd) => {
-      if (cmd === "sessions_list") return emptySessions;
-      if (cmd === "chat_send") return { streamId: "s1" };
-      return null;
-    });
-    render(<ChatScreen status="online" />);
-    expect(screen.getByText("Bắt đầu cuộc trò chuyện với Hermes")).toBeInTheDocument();
-    await send("Chào Hermes");
-    await waitFor(() => expect(ipc.count("chat_send")).toBe(1));
-    expect(ipc.last("chat_send")?.args).toEqual({
-      req: { messages: [{ role: "user", content: "Chào Hermes" }], sessionId: null, model: null },
-    });
-    // Stop is visible while the stream is in flight.
-    expect(await screen.findByRole("button", { name: "Dừng" })).toBeInTheDocument();
+  it("send -> deltas -> tool card -> approval click -> done", async () => {
+    const ipc = setup();
+    const { container } = render(<ChatScreen />);
+    await screen.findByText("Old chat");
+    await waitFor(() => expect(ipc.count("sessions_list")).toBeGreaterThan(0));
+    await new Promise((r) => setTimeout(r, 20)); // let listeners register
 
-    await act(async () => {
-      await emit("run:status", { streamId: "s1", state: "streaming", at: "t" });
-      await emit("chat:delta", { streamId: "s1", seq: 2, text: " chào" });
-      await emit("chat:delta", { streamId: "s1", seq: 1, text: "Xin" });
-      await emit("chat:delta", { streamId: "s1", seq: 3, text: "!" });
-      await emit("chat:delta", { streamId: "other", seq: 4, text: "BỎ QUA" });
-    });
-    expect(await screen.findByText("Xin chào!")).toBeInTheDocument();
-    expect(screen.queryByText(/BỎ QUA/)).not.toBeInTheDocument();
+    await send(`hello ${EVIL}`);
+    expect(ipc.last("agent_send")?.args).toEqual({ req: { sessionId: null, text: `hello ${EVIL}`, model: null } });
+    // user text is plain text, not markup
+    expect(container.querySelector("script")).toBeNull();
+    expect(screen.getByText(`hello ${EVIL}`)).toBeInTheDocument();
 
-    await act(async () => {
-      await emit("chat:done", { streamId: "s1", finishReason: "stop", sessionId: "sess-1", usage: null });
-    });
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Dừng" })).not.toBeInTheDocument());
-    expect(screen.getByText("Xin chào!")).toBeInTheDocument();
+    await fire("agent:delta", { runId: R, seq: 2, text: "world" });
+    await fire("agent:delta", { runId: R, seq: 1, text: "hello " });
+    expect(await screen.findByText("hello world")).toBeInTheDocument();
+
+    await fire("agent:tool", { runId: R, callId: "c1", name: "write_file", phase: "requested", input: { path: "a.txt", content: "x" }, output: null, isError: false });
+    const toggle = await screen.findByRole("button", { name: /write_file/ });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText("a.txt")).toBeInTheDocument();
+
+    await fire("agent:approval", { runId: R, callId: "c1", name: "write_file", summary: "Write a.txt", detail: "@@ -1 +1 @@\n-a\n+b", sessionAllowKey: "k" });
+    await fire("agent:tool", { runId: R, callId: "c1", name: "write_file", phase: "awaitingApproval", input: { path: "a.txt" }, output: null, isError: false });
+    const group = await screen.findByRole("group", { name: /Agent xin phép/ });
+    expect(within(group).getByText("Write a.txt")).toBeInTheDocument();
+
+    fireEvent.click(within(group).getByRole("button", { name: "Cho phép trong phiên này" }));
+    await waitFor(() => expect(ipc.count("agent_approve")).toBe(1));
+    expect(ipc.last("agent_approve")?.args).toEqual({ runId: R, callId: "c1", decision: "session" });
+    expect(within(group).getByRole("button", { name: "Từ chối" })).toBeDisabled();
+    expect(within(group).getByRole("button", { name: "Cho phép một lần" })).toBeDisabled();
+
+    await fire("agent:tool", { runId: R, callId: "c1", name: "write_file", phase: "done", input: { path: "a.txt" }, output: `wrote ${EVIL}`, isError: false });
+    expect(screen.queryByRole("group", { name: /Agent xin phép/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /write_file/ }));
+    expect(await screen.findByText(`wrote ${EVIL}`)).toBeInTheDocument();
+    expect(container.querySelector("script")).toBeNull();
+
+    await fire("agent:done", { runId: R, sessionId: "22222222-2222-2222-2222-222222222222", stopReason: "end_turn", rounds: 1, usage: null });
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Dừng" })).toBeNull());
+    expect(screen.getByText("Hoàn tất")).toBeInTheDocument();
   });
 
-  it("stop_calls_chat_stop and ignores late tokens", async () => {
-    const ipc = installIpc((cmd) => {
-      if (cmd === "sessions_list") return emptySessions;
-      if (cmd === "chat_send") return { streamId: "s1" };
-      if (cmd === "chat_stop") return true;
-      return null;
-    });
-    render(<ChatScreen status="online" />);
-    await send("dài dòng");
-    await screen.findByRole("button", { name: "Dừng" });
-    await act(async () => {
-      await emit("chat:delta", { streamId: "s1", seq: 1, text: "một phần" });
-    });
-    await screen.findByText("một phần");
+  it("ignores events from another run", async () => {
+    setup();
+    render(<ChatScreen />);
+    await new Promise((r) => setTimeout(r, 20));
+    await send("hi");
+    await fire("agent:delta", { runId: "other", seq: 1, text: "intruder" });
+    expect(screen.queryByText("intruder")).toBeNull();
+  });
+
+  it("Stop calls agent_stop with the run id", async () => {
+    const ipc = setup();
+    render(<ChatScreen />);
+    await new Promise((r) => setTimeout(r, 20));
+    await send("hi");
+    await waitFor(() => expect(ipc.count("agent_send")).toBe(1));
+    await act(async () => { await Promise.resolve(); });
     fireEvent.click(screen.getByRole("button", { name: "Dừng" }));
-    await waitFor(() => expect(ipc.last("chat_stop")?.args).toEqual({ streamId: "s1" }));
-    expect(await screen.findByText("Đã dừng")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Dừng" })).not.toBeInTheDocument();
-    await act(async () => {
-      await emit("chat:delta", { streamId: "s1", seq: 2, text: "muộn" });
-    });
-    expect(screen.queryByText(/muộn/)).not.toBeInTheDocument();
-    expect(screen.getByText("một phần")).toBeInTheDocument();
+    await waitFor(() => expect(ipc.last("agent_stop")?.args).toEqual({ runId: R }));
   });
 
-  it("shows_unreachable_error and re-enables Send", async () => {
+  it("missing API key error shows the Settings hint", async () => {
     installIpc((cmd) => {
-      if (cmd === "sessions_list") return emptySessions;
-      if (cmd === "chat_send") throw { code: "E_UNREACHABLE", message: "connection refused", detail: null };
+      if (cmd === "sessions_list") return [];
+      if (cmd === "agent_send") throw { code: "E_CONFIG", message: "no key", detail: null };
       return null;
     });
-    render(<ChatScreen status="online" />);
-    await send("xin chào");
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Không kết nối được tới Hermes");
-    expect(alert).toHaveTextContent("E_UNREACHABLE");
-    expect(screen.getByRole("button", { name: "Thử lại" })).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Tin nhắn"), { target: { value: "lại" } });
-    expect(screen.getByRole("button", { name: "Gửi" })).toBeEnabled();
+    render(<ChatScreen />);
+    fireEvent.change(screen.getByLabelText("Tin nhắn"), { target: { value: "hi" } });
+    fireEvent.click(screen.getByRole("button", { name: "Gửi" }));
+    expect(await screen.findByText(/Vào Cài đặt/)).toBeInTheDocument();
   });
 
-  it("offline_status disables Send and keeps the draft", async () => {
-    const ipc = installIpc((cmd) => (cmd === "sessions_list" ? emptySessions : null));
-    render(<ChatScreen status="offline" />);
-    fireEvent.change(screen.getByLabelText("Tin nhắn"), { target: { value: "nháp" } });
-    expect(screen.getByRole("button", { name: "Gửi" })).toBeDisabled();
-    expect(screen.getByLabelText("Tin nhắn")).toHaveValue("nháp");
-    expect(screen.getByText(/Đang ngoại tuyến/)).toBeInTheDocument();
-    expect(ipc.count("chat_send")).toBe(0);
+  it("picking a saved session loads it and continues with that sessionId", async () => {
+    const ipc = setup();
+    render(<ChatScreen />);
+    await screen.findByRole("option", { name: "Old chat" });
+    fireEvent.change(screen.getByLabelText("Chọn phiên"), { target: { value: "11111111-1111-1111-1111-111111111111" } });
+    expect(await screen.findByText("earlier answer")).toBeInTheDocument();
+    expect(ipc.last("session_get")?.args).toEqual({ sessionId: "11111111-1111-1111-1111-111111111111" });
+    await new Promise((r) => setTimeout(r, 20));
+    fireEvent.change(screen.getByLabelText("Tin nhắn"), { target: { value: "more" } });
+    fireEvent.click(screen.getByRole("button", { name: "Gửi" }));
+    await waitFor(() => expect(ipc.count("agent_send")).toBe(1));
+    expect(ipc.last("agent_send")?.args).toEqual({ req: { sessionId: "11111111-1111-1111-1111-111111111111", text: "more", model: null } });
   });
 
-  it("session_owned error uses the CLI/TUI message", async () => {
-    installIpc((cmd) => {
-      if (cmd === "sessions_list") return emptySessions;
-      if (cmd === "chat_send") throw { code: "E_SESSION_OWNED", message: "", detail: null };
-      return null;
-    });
-    render(<ChatScreen status="online" />);
-    await send("x");
-    expect(await screen.findByText("Phiên này thuộc CLI/TUI, hãy tạo phiên mới.")).toBeInTheDocument();
-  });
-  it("stop pressed before chat_send resolves calls chat_stop once the stream id arrives", async () => {
-    let release: (v: { streamId: string }) => void = () => undefined;
-    const pending = new Promise<{ streamId: string }>((r) => { release = r; });
-    const ipc = installIpc((cmd) => {
-      if (cmd === "sessions_list") return emptySessions;
-      if (cmd === "chat_send") return pending;
-      if (cmd === "chat_stop") return true;
-      return null;
-    });
-    render(<ChatScreen status="online" />);
-    await send("chậm");
-    fireEvent.click(await screen.findByRole("button", { name: "Dừng" }));
-    expect(await screen.findByText("Đã dừng")).toBeInTheDocument();
-    expect(ipc.count("chat_stop")).toBe(0);
-    await act(async () => { release({ streamId: "late-1" }); });
-    await waitFor(() => expect(ipc.last("chat_stop")?.args).toEqual({ streamId: "late-1" }));
-    expect(ipc.count("chat_stop")).toBe(1);
-  });
-
-  it("stop then a quick resend: the first (late) stream is stopped, the second stays live", async () => {
-    const resolvers: Array<(v: { streamId: string }) => void> = [];
-    const ipc = installIpc((cmd) => {
-      if (cmd === "sessions_list") return emptySessions;
-      if (cmd === "chat_send") return new Promise<{ streamId: string }>((r) => { resolvers.push(r); });
-      if (cmd === "chat_stop") return true;
-      return null;
-    });
-    render(<ChatScreen status="online" />);
-    await send("một");
-    fireEvent.click(await screen.findByRole("button", { name: "Dừng" }));
-    await screen.findByText("Đã dừng");
-    await send("hai");
-    await waitFor(() => expect(resolvers.length).toBe(2));
-    await act(async () => { resolvers[0]({ streamId: "first" }); });
-    await act(async () => { resolvers[1]({ streamId: "second" }); });
-    await waitFor(() => expect(ipc.count("chat_stop")).toBe(1));
-    expect(ipc.last("chat_stop")?.args).toEqual({ streamId: "first" });
-  });
-
-  it("claude provider: no Hermes session lookup, chat enabled even while Hermes is offline", async () => {
-    const ipc = installIpc((cmd) => {
-      if (cmd === "chat_send") return { streamId: "c1" };
-      return null;
-    });
-    render(<ChatScreen status="online" provider="anthropic" />);
-    expect(screen.getByText("Đang chat trực tiếp với Claude (API Anthropic).")).toBeInTheDocument();
-    expect(screen.queryByLabelText("Phiên")).toBeNull();
-    await send("chào Claude");
-    await waitFor(() => expect(ipc.count("chat_send")).toBe(1));
-    expect(ipc.count("sessions_list")).toBe(0);
-    expect(ipc.last("chat_send")?.args).toMatchObject({ req: { sessionId: null } });
-  });
-
-  it("loaded history drops tool-role messages and empty assistant stubs from the request", async () => {
-    const ipc = installIpc((cmd) => {
-      if (cmd === "sessions_list") return emptySessions;
-      if (cmd === "session_messages") {
-        return {
-          sessionId: "sess-9", dataSource: "apiServer",
-          items: [
-            { role: "user", content: "hỏi", createdAt: null, raw: null },
-            { role: "assistant", content: "", createdAt: null, raw: null },
-            { role: "tool", content: "{\"ok\":true}", createdAt: null, raw: null },
-            { role: "assistant", content: "trả lời", createdAt: null, raw: null },
-          ],
-        };
-      }
-      if (cmd === "chat_send") return { streamId: "s1" };
-      return null;
-    });
-    render(<ChatScreen status="online" initialSessionId="sess-9" />);
-    await screen.findByText("trả lời");
-    await send("tiếp");
-    await waitFor(() => expect(ipc.count("chat_send")).toBe(1));
-    expect(ipc.last("chat_send")?.args).toEqual({
-      req: {
-        messages: [
-          { role: "user", content: "hỏi" },
-          { role: "assistant", content: "trả lời" },
-          { role: "user", content: "tiếp" },
-        ],
-        sessionId: "sess-9", model: null,
-      },
-    });
+  it("initialSessionId loads that session on mount", async () => {
+    const ipc = setup();
+    render(<ChatScreen initialSessionId="11111111-1111-1111-1111-111111111111" />);
+    expect(await screen.findByText("earlier question")).toBeInTheDocument();
+    expect(ipc.count("session_get")).toBe(1);
   });
 });

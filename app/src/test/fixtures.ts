@@ -49,7 +49,7 @@ export function summary(d: ProposalDocument): ProposalDocSummary {
 export function preview(blockRef: string, over: Partial<ApplyPreview> = {}): ApplyPreview {
   return {
     blockRef,
-    targetPath: "C:\\hermes\\skills\\demo\\SKILL.md",
+    targetPath: "C:\\agent\\skills\\demo\\SKILL.md",
     action: "replace",
     allowed: true,
     denyReasons: [],

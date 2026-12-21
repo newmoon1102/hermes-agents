@@ -1,5 +1,5 @@
-//! Secrets in the OS keychain (keyring 4.x), with read-only env-var fallback (T2 §6.3).
-//! No function returns a secret to the UI; `get` is for the Rust HTTP client only.
+//! Secrets in the OS keychain (keyring 4.x), with read-only env-var fallback (ANTHROPIC_API_KEY).
+//! No function returns a secret to the UI; `get` is for the Rust Anthropic client only.
 
 use crate::error::{err, CmdResult};
 use crate::model::*;
@@ -8,17 +8,13 @@ pub const SERVICE: &str = "hermes-companion";
 
 pub fn account(slot: SecretSlotName) -> &'static str {
     match slot {
-        SecretSlotName::ApiKey => "api-key",
-        SecretSlotName::DashboardToken => "dashboard-token",
         SecretSlotName::AnthropicKey => "anthropic-key",
     }
 }
 
 pub fn env_var(slot: SecretSlotName) -> &'static str {
     match slot {
-        SecretSlotName::ApiKey => "HERMES_COMPANION_API_KEY",
-        SecretSlotName::DashboardToken => "HERMES_COMPANION_DASHBOARD_TOKEN",
-        SecretSlotName::AnthropicKey => "HERMES_COMPANION_ANTHROPIC_KEY",
+        SecretSlotName::AnthropicKey => "ANTHROPIC_API_KEY",
     }
 }
 
@@ -45,8 +41,20 @@ fn keychain_get(slot: SecretSlotName) -> CmdResult<Option<String>> {
     }
 }
 
+/// Old (pre-standalone) variable name, still read as a fallback.
+pub fn legacy_env_var(slot: SecretSlotName) -> &'static str {
+    match slot {
+        SecretSlotName::AnthropicKey => "HERMES_COMPANION_ANTHROPIC_KEY",
+    }
+}
+
+/// Pure lookup used by `env_get` and by tests: the current name wins, the legacy name is the fallback.
+pub fn pick_env(slot: SecretSlotName, lookup: impl Fn(&str) -> Option<String>) -> Option<String> {
+    [env_var(slot), legacy_env_var(slot)].iter().find_map(|n| lookup(n).filter(|v| !v.trim().is_empty()))
+}
+
 fn env_get(slot: SecretSlotName) -> Option<String> {
-    std::env::var(env_var(slot)).ok().filter(|v| !v.trim().is_empty())
+    pick_env(slot, |n| std::env::var(n).ok())
 }
 
 /// Secret value for HTTP use (keychain first, then env).
@@ -68,7 +76,7 @@ pub fn slot_status(slot: SecretSlotName) -> SecretSlot {
 }
 
 pub fn status() -> SecretStatus {
-    SecretStatus { api_key: slot_status(SecretSlotName::ApiKey), dashboard_token: slot_status(SecretSlotName::DashboardToken), anthropic_key: slot_status(SecretSlotName::AnthropicKey) }
+    SecretStatus { anthropic_key: slot_status(SecretSlotName::AnthropicKey) }
 }
 
 pub fn set(slot: SecretSlotName, value: &str) -> CmdResult<()> {

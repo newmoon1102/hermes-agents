@@ -3,33 +3,24 @@ import type { ViKey } from "../i18n/vi";
 
 export type FieldErrors = Partial<Record<string, ViKey>>;
 
-const LOOPBACK = ["127.0.0.1", "::1", "[::1]", "localhost"];
+export const LIMITS = {
+  shellTimeoutSecs: { min: 1, max: 300 },
+  maxToolRounds: { min: 1, max: 100 },
+} as const;
 
-function checkUrl(value: string, allowRemote: boolean): ViKey | null {
-  let u: URL;
-  try {
-    u = new URL(value);
-  } catch {
-    return "settings.invalidUrl";
-  }
-  if (u.protocol !== "http:" && u.protocol !== "https:") return "settings.invalidUrl";
-  if (!LOOPBACK.includes(u.hostname) && (!allowRemote || u.protocol !== "https:")) {
-    return "settings.remoteNeedsHttps";
-  }
-  return null;
-}
+const posInt = (n: number) => Number.isInteger(n) && n > 0;
 
 /** Client-side hints only; the Rust side is authoritative. */
 export function validateSettings(s: AppSettings): FieldErrors {
   const errors: FieldErrors = {};
-  const api = checkUrl(s.apiBaseUrl, s.allowRemote);
-  if (api) errors.apiBaseUrl = api;
-  if (s.dashboardBaseUrl && s.dashboardBaseUrl.trim() !== "") {
-    const d = checkUrl(s.dashboardBaseUrl, s.allowRemote);
-    if (d) errors.dashboardBaseUrl = d;
+  if (s.anthropicModel.trim() === "") errors.anthropicModel = "settings.invalidModel";
+  for (const k of ["shellTimeoutSecs", "maxToolRounds"] as const) {
+    const v = s[k];
+    if (!Number.isInteger(v)) errors[k] = "settings.invalidNumber";
+    else if (v < LIMITS[k].min || v > LIMITS[k].max) errors[k] = "settings.invalidRange";
   }
-  if (!Number.isInteger(s.connectTimeoutSecs) || s.connectTimeoutSecs <= 0) errors.connectTimeoutSecs = "settings.invalidNumber";
-  if (!Number.isInteger(s.streamIdleTimeoutSecs) || s.streamIdleTimeoutSecs <= 0) errors.streamIdleTimeoutSecs = "settings.invalidNumber";
+  if (!posInt(s.connectTimeoutSecs)) errors.connectTimeoutSecs = "settings.invalidNumber";
+  if (!posInt(s.streamIdleTimeoutSecs)) errors.streamIdleTimeoutSecs = "settings.invalidNumber";
   return errors;
 }
 

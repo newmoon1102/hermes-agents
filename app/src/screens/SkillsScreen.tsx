@@ -1,94 +1,115 @@
-import { useMemo, useState } from "react";
-import { hermesFileRead, skillsList } from "../api/commands";
-import type { SkillEntry } from "../api/types";
+import { useId, useState } from "react";
+import { skillGet, skillSave, skillsList } from "../api/commands";
+import type { CommandError, SkillDoc } from "../api/types";
 import { AsyncView } from "../components/AsyncView";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorPanel } from "../components/ErrorPanel";
-import { Loading } from "../components/Loading";
-import { PlainText } from "../components/PlainText";
 import { useLoad } from "../hooks/useLoad";
-import { t } from "../i18n/vi";
+import { t, toCommandError } from "../i18n/vi";
+import "../styles/library.css";
 
-export function SkillsScreen({ hermesHome, onOpenSettings }: { hermesHome: string; onOpenSettings: () => void }) {
-  const list = useLoad(skillsList, []);
-  const [sel, setSel] = useState<SkillEntry | null>(null);
-  const file = useLoad(() => (sel ? hermesFileRead(sel.relPath) : Promise.resolve(null)), [sel?.relPath]);
+export const SKILL_NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
-  const groups = useMemo(() => {
-    const m = new Map<string, SkillEntry[]>();
-    for (const s of list.data?.items ?? []) {
-      const k = s.category ?? "";
-      m.set(k, [...(m.get(k) ?? []), s]);
+function SkillForm({ initial, isNew, onSaved }: {
+  initial: SkillDoc | null; isNew: boolean; onSaved: (name: string) => void;
+}) {
+  const ids = { n: useId(), d: useId(), b: useId() };
+  const [name, setName] = useState(initial?.name ?? "");
+  const [description, setDescription] = useState(initial?.description ?? "");
+  const [body, setBody] = useState(initial?.body ?? "");
+  const [tried, setTried] = useState(false);
+  const [error, setError] = useState<CommandError | null>(null);
+  const [ok, setOk] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const nameBad = !SKILL_NAME_RE.test(name);
+  const descBad = description.trim() === "";
+
+  const submit = async () => {
+    setTried(true); setOk(false); setError(null);
+    if (nameBad || descBad) return;
+    setBusy(true);
+    try {
+      await skillSave(name, description.trim(), body);
+      setOk(true);
+      onSaved(name);
+    } catch (e) {
+      setError(toCommandError(e));
+    } finally {
+      setBusy(false);
     }
-    return [...m.entries()].sort(([a], [b]) => a.localeCompare(b));
-  }, [list.data]);
+  };
+
+  return (
+    <form className="form" aria-label={t("skills.view")} noValidate onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+      {initial && <p className="muted">{t("skills.path", { p: initial.path })}</p>}
+      <div className="field">
+        <label htmlFor={ids.n}>{t("skills.name")}</label>
+        <input id={ids.n} value={name} readOnly={!isNew} aria-invalid={tried && nameBad} onChange={(e) => setName(e.target.value)} />
+        <p className="muted">{t("skills.nameHint")}</p>
+        {tried && nameBad && <p className="field-error" role="alert">{t("skills.invalidName")}</p>}
+      </div>
+      <div className="field">
+        <label htmlFor={ids.d}>{t("skills.description")}</label>
+        <textarea id={ids.d} className="lib-textarea short" value={description} onChange={(e) => setDescription(e.target.value)} />
+        {tried && descBad && <p className="field-error" role="alert">{t("skills.descriptionRequired")}</p>}
+      </div>
+      <div className="field">
+        <label htmlFor={ids.b}>{t("skills.body")}</label>
+        <textarea id={ids.b} className="lib-textarea" value={body} onChange={(e) => setBody(e.target.value)} />
+      </div>
+      {ok && <p className="notice" role="status">{t("common.saved")}</p>}
+      {error && <ErrorPanel error={error} />}
+      <div className="lib-actions">
+        <button type="submit" className="btn btn-primary" disabled={busy}>{t("skills.save")}</button>
+      </div>
+    </form>
+  );
+}
+
+function SkillLoader({ name, onSaved }: { name: string; onSaved: (n: string) => void }) {
+  const load = useLoad(() => skillGet(name), [name]);
+  return (
+    <AsyncView load={load} isEmpty={() => false} empty={null}>
+      {(doc) => <SkillForm key={doc.name + doc.path} initial={doc} isNew={false} onSaved={onSaved} />}
+    </AsyncView>
+  );
+}
+
+export function SkillsScreen() {
+  const list = useLoad(skillsList, []);
+  const [selected, setSelected] = useState<string | "new" | null>(null);
 
   return (
     <section className="screen" aria-labelledby="skills-title">
       <header className="screen-head"><h1 id="skills-title">{t("skills.title")}</h1></header>
-      <AsyncView
-        load={list}
-        isEmpty={(d) => d.items.length === 0}
-        empty={
-          <EmptyState action={<button type="button" className="btn" onClick={onOpenSettings}>{t("common.openSettings")}</button>}>
-            {t("skills.empty", { home: hermesHome })}
-          </EmptyState>
-        }
-      >
-        {(d) => (
-          <div className="split">
-            <nav className="split-list" aria-label={t("skills.tree")}>
-              <p className="muted">{t("skills.root", { root: d.root })}</p>
-              {d.warnings.map((w, i) => <p key={i} className="muted">{w}</p>)}
-              {groups.map(([cat, items]) => (
-                <details key={cat} open>
-                  <summary>{cat === "" ? t("skills.uncategorized") : cat}</summary>
-                  <ul className="list">
-                    {items.map((s) => (
-                      <li key={s.relPath}>
-                        <button
-                          type="button"
-                          className="list-item"
-                          aria-current={sel?.relPath === s.relPath ? "true" : undefined}
-                          onClick={() => setSel(s)}
-                        >
-                          <strong>{s.name}</strong>
-                          <span className="muted">
-                            {s.readOnly && <span className="badge">{t("common.readOnly")}</span>}
-                            {s.enabled !== null && (
-                              <span className="badge">{s.enabled ? t("skills.enabled") : t("skills.disabled")}</span>
-                            )}
-                          </span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </details>
-              ))}
-            </nav>
-            <div className="split-detail" aria-label={t("skills.content")}>
-              {!sel && <EmptyState>{t("skills.select")}</EmptyState>}
-              {sel && (
-                <>
-                  <h2>{sel.name}</h2>
-                  {sel.description && <p>{sel.description}</p>}
-                  <p className="muted">
-                    {sel.version && t("skills.version", { v: sel.version })} {t("skills.path", { p: sel.relPath })}
-                  </p>
-                  {file.status === "loading" && <Loading />}
-                  {file.status === "error" && <ErrorPanel error={file.error} onRetry={file.reload} />}
-                  {file.status === "ready" && file.data && (
-                    <>
-                      {file.data.truncated && <p className="notice notice-warn">{t("common.truncated")}</p>}
-                      <PlainText text={file.data.content} label={t("skills.content")} />
-                    </>
-                  )}
-                </>
-              )}
-            </div>
-          </div>
-        )}
-      </AsyncView>
+      <div className="lib-toolbar">
+        <button type="button" className="btn" onClick={() => setSelected("new")}>{t("skills.new")}</button>
+      </div>
+      <div className="split">
+        <div className="split-list">
+          <AsyncView load={list} isEmpty={(d) => d.length === 0} empty={<EmptyState>{t("skills.empty")}</EmptyState>}>
+            {(items) => (
+              <ul className="list" aria-label={t("skills.list")}>
+                {items.map((s) => (
+                  <li key={s.name}>
+                    <button type="button" className="list-item" aria-current={selected === s.name} onClick={() => setSelected(s.name)}>
+                      <strong>{s.name}</strong>
+                      <span className="muted">{s.description}</span>
+                      {s.updatedAt && <span className="muted">{t("skills.updated", { ts: s.updatedAt })}</span>}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </AsyncView>
+        </div>
+        <div className="panel">
+          {selected === null && <p className="muted">{t("skills.select")}</p>}
+          {selected === "new" && <SkillForm key="new" initial={null} isNew onSaved={() => list.reload()} />}
+          {selected !== null && selected !== "new" && <SkillLoader key={selected} name={selected} onSaved={() => list.reload()} />}
+        </div>
+      </div>
     </section>
   );
 }

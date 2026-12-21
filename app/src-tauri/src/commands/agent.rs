@@ -1,0 +1,120 @@
+//! Agent run commands: start (`agent_send`), stop and approve. The run itself lives in `crate::agent`.
+
+use crate::agent::approval::Approvals;
+use crate::agent::{run_agent, to_wire, AgentEnv, AgentEvent, AgentSink, RunHandle, RunKind, RunParams};
+use crate::anthropic::AnthropicConfig;
+use crate::error::{err, CmdResult};
+use crate::model::*;
+use crate::secrets;
+use crate::state::AppState;
+use crate::util::now_rfc3339;
+use std::sync::Arc;
+use tauri::{AppHandle, Emitter, Manager, State};
+
+/// Emits the contract's `agent:*` events to the webview.
+pub struct TauriSink {
+    pub app: AppHandle,
+    pub run_id: String,
+}
+
+impl AgentSink for TauriSink {
+    fn emit(&self, ev: AgentEvent) {
+        let (name, payload) = to_wire(&self.run_id, &now_rfc3339(), &ev);
+        let _ = self.app.emit(name, payload);
+    }
+}
+
+pub fn model_ok(m: &str) -> bool {
+    !m.is_empty() && m.len() <= 100 && m.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':' | '@'))
+}
+
+/// Shared by `agent_send` and (T5) the scheduler: validate, resolve the key, register the run, start it.
+pub fn start_run(app: &AppHandle, kind: RunKind, req: AgentSendRequest) -> CmdResult<AgentStarted> {
+    let state = app.state::<AppState>();
+    if req.text.trim().is_empty() {
+        return Err(err(ErrorCode::EConfig, "message is empty"));
+    }
+    let settings = state.settings();
+    let key = secrets::get(SecretSlotName::AnthropicKey)
+        .ok_or_else(|| err(ErrorCode::EConfig, "No Anthropic API key. Add one in Settings or set ANTHROPIC_API_KEY."))?;
+    let model = req.model.clone().filter(|m| !m.trim().is_empty()).unwrap_or_else(|| settings.anthropic_model.clone());
+    if !model_ok(&model) {
+        return Err(err(ErrorCode::EConfig, "model name is empty or has invalid characters"));
+    }
+    let session_id = match &req.session_id {
+        Some(s) => {
+            crate::agent::validate_session_id(s)?;
+            s.clone()
+        }
+        None => uuid::Uuid::new_v4().to_string(),
+    };
+    let run_id = uuid::Uuid::new_v4().to_string();
+    {
+        let runs = state.runs.lock().unwrap_or_else(|p| p.into_inner());
+        if runs.values().any(|r| r.session_id == session_id && !r.task.inner().is_finished()) {
+            return Err(err(ErrorCode::EBusy, "this session already has a run in progress"));
+        }
+    }
+    let env = AgentEnv {
+        cfg: AnthropicConfig::from_settings(&settings),
+        key,
+        agent_home: state.agent_home.clone(),
+        settings,
+        sessions: state.sessions.clone(),
+        memory: state.memory.clone(),
+        skills: state.skills.clone(),
+        clock: state.clock.clone(),
+        session_allow: state.session_allow.clone(),
+        audit: state.audit.clone(),
+        protected: state.protected_paths(),
+    };
+    let params = RunParams { run_id: run_id.clone(), session_id: session_id.clone(), kind, text: req.text, model };
+    let sink: Arc<dyn AgentSink> = Arc::new(TauriSink { app: app.clone(), run_id: run_id.clone() });
+    let approvals = Arc::new(Approvals::new());
+
+    // Start gate: the task waits until its handle is registered, so it can never finish (and try to
+    // unregister itself) before it is in the registry.
+    let (gate_tx, gate_rx) = tokio::sync::oneshot::channel::<()>();
+    let task = {
+        let (app2, sink2, approvals2, run_id2) = (app.clone(), sink.clone(), approvals.clone(), run_id.clone());
+        tauri::async_runtime::spawn(async move {
+            let _ = gate_rx.await;
+            let _ = run_agent(&env, &params, sink2.as_ref(), approvals2.as_ref()).await;
+            let st = app2.state::<AppState>();
+            st.runs.lock().unwrap_or_else(|p| p.into_inner()).remove(&run_id2);
+        })
+    };
+    state
+        .runs
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .insert(run_id.clone(), RunHandle { task, session_id: session_id.clone(), approvals, sink });
+    let _ = gate_tx.send(());
+    Ok(AgentStarted { run_id, session_id })
+}
+
+#[tauri::command]
+pub async fn agent_send(app: AppHandle, req: AgentSendRequest) -> Result<AgentStarted, CommandError> {
+    start_run(&app, RunKind::Interactive, req)
+}
+
+/// Abort the run: its HTTP stream closes, any child shell is killed (kill_on_drop) and pending approvals are dropped.
+#[tauri::command]
+pub async fn agent_stop(state: State<'_, AppState>, run_id: String) -> Result<bool, CommandError> {
+    let handle = state.runs.lock().unwrap_or_else(|p| p.into_inner()).remove(&run_id);
+    match handle {
+        Some(h) => {
+            h.approvals.clear();
+            h.task.abort();
+            h.sink.emit(AgentEvent::Status(RunState::Stopped));
+            Ok(true)
+        }
+        None => Ok(false),
+    }
+}
+
+#[tauri::command]
+pub async fn agent_approve(state: State<'_, AppState>, run_id: String, call_id: String, decision: ApprovalDecision) -> Result<bool, CommandError> {
+    let approvals = state.runs.lock().unwrap_or_else(|p| p.into_inner()).get(&run_id).map(|h| h.approvals.clone());
+    Ok(approvals.map(|a| a.resolve(&call_id, decision)).unwrap_or(false))
+}

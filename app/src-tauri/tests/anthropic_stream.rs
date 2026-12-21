@@ -8,7 +8,7 @@ use axum::response::Response;
 use axum::routing::post;
 use axum::Router;
 use common::*;
-use hermes_companion_lib::anthropic::{stream_chat, AnthropicConfig};
+use hermes_companion_lib::anthropic::{stream_turn, AnthropicConfig, TurnRequest};
 use hermes_companion_lib::model::*;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -20,6 +20,8 @@ enum Mode {
     MidStreamError,
     Truncated,
     Status(u16),
+    ToolAndThinking,
+    BadToolJson,
 }
 
 #[derive(Clone)]
@@ -69,6 +71,35 @@ async fn handler(State(m): State<Mock>, headers: HeaderMap, body: String) -> Res
             sse(s)
         }
         Mode::Truncated => sse(start_events("")),
+        Mode::BadToolJson => {
+            let mut s = ev("message_start", r#"{"type":"message_start","message":{"id":"m","role":"assistant","content":[],"usage":{"input_tokens":1}}}"#);
+            s += &ev("content_block_start", r#"{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t","name":"read_file","input":{}}}"#);
+            s += &ev("content_block_delta", r#"{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"path\": "}}"#);
+            s += &ev("content_block_stop", r#"{"type":"content_block_stop","index":0}"#);
+            sse(s)
+        }
+        Mode::ToolAndThinking => {
+            let mut s = ev("message_start", r#"{"type":"message_start","message":{"id":"msg_2","role":"assistant","content":[],"usage":{"input_tokens":20,"output_tokens":1}}}"#);
+            s += &ev("content_block_start", r#"{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}"#);
+            s += &ev("content_block_delta", r#"{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Let me "}}"#);
+            s += &ev("content_block_delta", r#"{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"look."}}"#);
+            s += &ev("content_block_delta", r#"{"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"SIG-abc=="}}"#);
+            s += &ev("content_block_stop", r#"{"type":"content_block_stop","index":0}"#);
+            s += &ev("content_block_start", r#"{"type":"content_block_start","index":1,"content_block":{"type":"redacted_thinking","data":"REDACTED-DATA"}}"#);
+            s += &ev("content_block_stop", r#"{"type":"content_block_stop","index":1}"#);
+            s += &ev("content_block_start", r#"{"type":"content_block_start","index":2,"content_block":{"type":"text","text":""}}"#);
+            s += &ev("content_block_delta", r#"{"type":"content_block_delta","index":2,"delta":{"type":"text_delta","text":"Reading."}}"#);
+            s += &ev("content_block_stop", r#"{"type":"content_block_stop","index":2}"#);
+            s += &ev("content_block_start", r#"{"type":"content_block_start","index":3,"content_block":{"type":"tool_use","id":"toolu_01ABC","name":"read_file","input":{}}}"#);
+            s += &ev("content_block_delta", r#"{"type":"content_block_delta","index":3,"delta":{"type":"input_json_delta","partial_json":"{\"path\": \"a/"}}"#);
+            s += &ev("content_block_delta", r#"{"type":"content_block_delta","index":3,"delta":{"type":"input_json_delta","partial_json":"b.txt\", \"limit\": 5}"}}"#);
+            s += &ev("content_block_stop", r#"{"type":"content_block_stop","index":3}"#);
+            s += &ev("content_block_start", r#"{"type":"content_block_start","index":4,"content_block":{"type":"tool_use","id":"toolu_02DEF","name":"list_dir","input":{}}}"#);
+            s += &ev("content_block_stop", r#"{"type":"content_block_stop","index":4}"#);
+            s += &ev("message_delta", r#"{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":40}}"#);
+            s += &ev("message_stop", r#"{"type":"message_stop"}"#);
+            sse(s)
+        }
         Mode::Status(code) => Response::builder()
             .status(StatusCode::from_u16(code).unwrap())
             .header("content-type", "application/json")
@@ -93,19 +124,24 @@ async fn start(mode: Mode) -> (AnthropicConfig, Mock) {
     (cfg, mock)
 }
 
-fn msgs() -> Vec<ChatMessage> {
-    vec![ChatMessage { role: ChatRole::User, content: "Xin chào".into() }]
+fn msgs() -> Vec<serde_json::Value> {
+    vec![serde_json::json!({"role": "user", "content": "Xin chào"})]
+}
+
+fn req(messages: Vec<serde_json::Value>) -> TurnRequest {
+    TurnRequest { model: "claude-opus-5-5".into(), system: String::new(), messages, tools: vec![] }
 }
 
 #[tokio::test]
 async fn streams_text_deltas_and_sends_expected_request() {
     let (cfg, mock) = start(Mode::Basic).await;
     let sink = CollectSink::default();
-    stream_chat(&cfg, "sk-ant-test-123", "claude-opus-5-5", &msgs(), &sink).await.unwrap();
-    // thinking_delta and ping produce nothing.
+    let r = stream_turn(&cfg, "sk-ant-test-123", &req(msgs()), &sink).await.unwrap();
+    // thinking_delta (on a text block) and ping produce nothing.
     assert_eq!(sink.deltas(), ["Xin", " chào"]);
-    assert_eq!(sink.statuses(), [RunState::Connecting, RunState::Streaming, RunState::Done]);
-    assert!(sink.has_done());
+    assert_eq!(sink.statuses(), [RunState::Streaming]);
+    assert_eq!(r.stop_reason, "end_turn");
+    assert_eq!(r.content, vec![serde_json::json!({"type":"text","text":"Xin chào"})]);
     let h = mock.headers.lock().unwrap().clone().unwrap();
     assert_eq!(h.get("x-api-key").unwrap(), "sk-ant-test-123");
     assert_eq!(h.get("anthropic-version").unwrap(), "2023-06-01");
@@ -114,58 +150,117 @@ async fn streams_text_deltas_and_sends_expected_request() {
     assert_eq!(body["model"], "claude-opus-5-5");
     assert_eq!(body["stream"], true);
     assert_eq!(body["messages"][0]["content"], "Xin chào");
-    let ev = sink.events.lock().unwrap();
-    let usage = ev.iter().find_map(|e| match e {
-        hermes_companion_lib::hermes::client::ChatEvent::Done { usage, finish_reason, .. } => Some((usage.clone(), finish_reason.clone())),
-        _ => None,
-    });
-    let (usage, fr) = usage.unwrap();
-    assert_eq!(fr.as_deref(), Some("end_turn"));
-    let u = usage.unwrap();
+    for k in ["temperature", "top_p", "top_k", "thinking", "tool_choice"] {
+        assert!(body.get(k).is_none(), "{k} must not be sent");
+    }
+    let u = r.usage.unwrap();
     assert_eq!(u["input_tokens"], 12);
     assert_eq!(u["output_tokens"], 7);
 }
 
 #[tokio::test]
+async fn tool_use_and_thinking_blocks_round_trip_unchanged() {
+    let (cfg, mock) = start(Mode::ToolAndThinking).await;
+    let sink = CollectSink::default();
+    let r = stream_turn(&cfg, "k", &req(msgs()), &sink).await.unwrap();
+    assert_eq!(r.stop_reason, "tool_use");
+    assert_eq!(sink.deltas(), ["Reading."]);
+    assert_eq!(
+        r.content,
+        vec![
+            serde_json::json!({"type":"thinking","thinking":"Let me look.","signature":"SIG-abc=="}),
+            serde_json::json!({"type":"redacted_thinking","data":"REDACTED-DATA"}),
+            serde_json::json!({"type":"text","text":"Reading."}),
+            serde_json::json!({"type":"tool_use","id":"toolu_01ABC","name":"read_file","input":{"path":"a/b.txt","limit":5}}),
+            serde_json::json!({"type":"tool_use","id":"toolu_02DEF","name":"list_dir","input":{}}),
+        ]
+    );
+    // Replay the assistant turn plus tool results: the request body must carry the blocks verbatim.
+    let mut m = msgs();
+    m.push(serde_json::json!({"role":"assistant","content":r.content}));
+    m.push(serde_json::json!({"role":"user","content":[
+        {"type":"tool_result","tool_use_id":"toolu_01ABC","content":"x"},
+        {"type":"tool_result","tool_use_id":"toolu_02DEF","content":"y"}]}));
+    let (cfg2, mock2) = start(Mode::Basic).await;
+    stream_turn(&cfg2, "k", &req(m.clone()), &CollectSink::default()).await.unwrap();
+    let body: serde_json::Value = serde_json::from_str(mock2.body.lock().unwrap().as_ref().unwrap()).unwrap();
+    assert_eq!(body["messages"], serde_json::Value::Array(m));
+    let _ = mock;
+}
+
+#[tokio::test]
+async fn invalid_tool_json_is_a_protocol_error() {
+    let (cfg, _m) = start(Mode::BadToolJson).await;
+    let e = stream_turn(&cfg, "k", &req(msgs()), &CollectSink::default()).await.unwrap_err();
+    assert_eq!(e.code, ErrorCode::EProtocol);
+}
+
+#[tokio::test]
 async fn refusal_becomes_an_error() {
     let (cfg, _m) = start(Mode::Refusal).await;
-    let sink = CollectSink::default();
-    assert!(stream_chat(&cfg, "k", "claude-opus-5-5", &msgs(), &sink).await.is_err());
-    assert!(!sink.has_done());
-    assert!(sink.error_code().is_some());
+    let e = stream_turn(&cfg, "k", &req(msgs()), &CollectSink::default()).await.unwrap_err();
+    assert_eq!(e.code, ErrorCode::EHttp);
 }
 
 #[tokio::test]
 async fn mid_stream_error_event_is_busy() {
     let (cfg, _m) = start(Mode::MidStreamError).await;
-    let sink = CollectSink::default();
-    assert!(stream_chat(&cfg, "k", "claude-opus-5-5", &msgs(), &sink).await.is_err());
-    assert_eq!(sink.error_code(), Some(ErrorCode::EBusy));
+    let e = stream_turn(&cfg, "k", &req(msgs()), &CollectSink::default()).await.unwrap_err();
+    assert_eq!(e.code, ErrorCode::EBusy);
 }
 
 #[tokio::test]
 async fn truncated_stream_is_a_protocol_error() {
     let (cfg, _m) = start(Mode::Truncated).await;
-    let sink = CollectSink::default();
-    assert!(stream_chat(&cfg, "k", "claude-opus-5-5", &msgs(), &sink).await.is_err());
-    assert_eq!(sink.error_code(), Some(ErrorCode::EProtocol));
-    assert!(!sink.has_done());
+    let e = stream_turn(&cfg, "k", &req(msgs()), &CollectSink::default()).await.unwrap_err();
+    assert_eq!(e.code, ErrorCode::EProtocol);
 }
 
 #[tokio::test]
 async fn http_errors_map_and_never_leak_the_key() {
     let (cfg, _m) = start(Mode::Status(401)).await;
-    let sink = CollectSink::default();
-    let e = stream_chat(&cfg, "sk-ant-SECRET-999", "claude-opus-5-5", &msgs(), &sink).await.unwrap_err();
+    let e = stream_turn(&cfg, "sk-ant-SECRET-999", &req(msgs()), &CollectSink::default()).await.unwrap_err();
     assert_eq!(e.code, ErrorCode::EAuth);
-    let dump = format!("{e:?} {:?}", sink.error_code());
+    let dump = format!("{e:?}");
     assert!(!dump.contains("sk-ant-SECRET-999"), "key leaked: {dump}");
 }
 
 #[tokio::test]
 async fn rejects_a_request_with_no_user_message() {
     let (cfg, _m) = start(Mode::Basic).await;
-    let sink = CollectSink::default();
-    let only_assistant = vec![ChatMessage { role: ChatRole::Assistant, content: "x".into() }];
-    assert!(stream_chat(&cfg, "k", "claude-opus-5-5", &only_assistant, &sink).await.is_err());
+    let only_assistant = vec![serde_json::json!({"role": "assistant", "content": "x"})];
+    assert!(stream_turn(&cfg, "k", &req(only_assistant), &CollectSink::default()).await.is_err());
+}
+
+#[tokio::test]
+async fn redirects_are_refused() {
+    // A 307 to another host must not be followed (the key header would travel with it).
+    let app = Router::new().route("/v1/messages", post(|| async { Response::builder().status(307).header("location", "http://127.0.0.1:1/x").body(Body::empty()).unwrap() }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let cfg = AnthropicConfig { base: format!("http://127.0.0.1:{port}"), connect_timeout: Duration::from_secs(5), idle_timeout: Duration::from_secs(5) };
+    let e = stream_turn(&cfg, "k", &req(msgs()), &CollectSink::default()).await.unwrap_err();
+    assert_eq!(e.code, ErrorCode::EHttp);
+}
+
+#[tokio::test]
+async fn idle_stream_times_out() {
+    let app = Router::new().route(
+        "/v1/messages",
+        post(|| async {
+            let s = async_stream_pending();
+            Response::builder().status(200).header("content-type", "text/event-stream").body(Body::from_stream(s)).unwrap()
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let cfg = AnthropicConfig { base: format!("http://127.0.0.1:{port}"), connect_timeout: Duration::from_secs(5), idle_timeout: Duration::from_millis(300) };
+    let e = stream_turn(&cfg, "k", &req(msgs()), &CollectSink::default()).await.unwrap_err();
+    assert_eq!(e.code, ErrorCode::ETimeout);
+}
+
+fn async_stream_pending() -> impl futures_util::Stream<Item = Result<String, std::convert::Infallible>> {
+    futures_util::stream::pending()
 }

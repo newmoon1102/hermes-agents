@@ -1,0 +1,93 @@
+import { useCallback, useEffect, useReducer, useRef } from "react";
+import { agentApprove, agentSend, agentStop, sessionGet } from "../api/commands";
+import {
+  onAgentApproval, onAgentDelta, onAgentDone, onAgentError, onAgentStatus, onAgentTool,
+} from "../api/events";
+import type { ApprovalDecision, CommandError } from "../api/types";
+import { toCommandError } from "../i18n/vi";
+import { agentReducer, initialAgentState, isRunning, type AgentState } from "../state/agent";
+
+export interface UseAgent {
+  state: AgentState;
+  running: boolean;
+  send: (text: string) => Promise<void>;
+  stop: () => Promise<void>;
+  approve: (callId: string, decision: ApprovalDecision) => Promise<void>;
+  newChat: () => void;
+  loadSession: (id: string) => Promise<CommandError | null>;
+}
+
+/** Wires the agent:* listeners to the reducer (runId filtering happens in the reducer) and exposes actions. */
+export function useAgent(initialSessionId?: string | null): UseAgent {
+  const [state, dispatch] = useReducer(agentReducer, initialAgentState);
+  const stateRef = useRef(state);
+  stateRef.current = state;
+
+  useEffect(() => {
+    const subs = [
+      onAgentStatus((event) => dispatch({ type: "status", event })),
+      onAgentDelta((event) => dispatch({ type: "delta", event })),
+      onAgentTool((event) => dispatch({ type: "tool", event })),
+      onAgentApproval((event) => dispatch({ type: "approval", event })),
+      onAgentDone((event) => dispatch({ type: "done", event })),
+      onAgentError((event) => dispatch({ type: "error", event })),
+    ];
+    return () => {
+      for (const p of subs) {
+        p.then((un) => un()).catch(() => undefined);
+      }
+    };
+  }, []);
+
+  const loadSession = useCallback(async (id: string): Promise<CommandError | null> => {
+    try {
+      const view = await sessionGet(id);
+      dispatch({ type: "loadHistory", view });
+      return null;
+    } catch (e) {
+      return toCommandError(e);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (initialSessionId) void loadSession(initialSessionId);
+  }, [initialSessionId, loadSession]);
+
+  const send = useCallback(async (text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed || isRunning(stateRef.current)) return;
+    const sessionId = stateRef.current.sessionId;
+    dispatch({ type: "sending", text: trimmed });
+    try {
+      const started = await agentSend({ sessionId, text: trimmed, model: null });
+      dispatch({ type: "runStarted", runId: started.runId, sessionId: started.sessionId });
+    } catch (e) {
+      dispatch({ type: "sendFailed", error: toCommandError(e) });
+    }
+  }, []);
+
+  const stop = useCallback(async () => {
+    const runId = stateRef.current.runId;
+    if (!runId) return;
+    try {
+      await agentStop(runId);
+    } catch {
+      /* the status/done events report the outcome */
+    }
+  }, []);
+
+  const approve = useCallback(async (callId: string, decision: ApprovalDecision) => {
+    const runId = stateRef.current.runId;
+    if (!runId) return;
+    dispatch({ type: "approvalSent", callId, decision });
+    try {
+      await agentApprove(runId, callId, decision);
+    } catch {
+      dispatch({ type: "approvalFailed", callId });
+    }
+  }, []);
+
+  const newChat = useCallback(() => dispatch({ type: "newChat" }), []);
+
+  return { state, running: isRunning(state), send, stop, approve, newChat, loadSession };
+}

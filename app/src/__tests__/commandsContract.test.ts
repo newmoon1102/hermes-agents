@@ -5,26 +5,32 @@ import type { AppSettings } from "../api/types";
 
 type Call = { cmd: string; args: Record<string, unknown> | undefined };
 
-/** Expected contract from T2 section 3.2: wrapper -> [command name, invoke args]. */
-const settings = { apiBaseUrl: "x" } as unknown as AppSettings;
-const req = { messages: [], sessionId: null, model: null };
+/** Expected contract from T1 section 3: wrapper -> [command name, invoke args]. */
+const settings = { anthropicModel: "x" } as unknown as AppSettings;
+const req = { sessionId: null, text: "hi", model: null };
+const input = { id: null, name: "n", prompt: "p", kind: "interval", everyMinutes: 60, dailyAt: null, enabled: true } as const;
 const table: [string, () => Promise<unknown>, string, Record<string, unknown> | undefined][] = [
   ["appInfo", () => api.appInfo(), "app_info", undefined],
   ["settingsGet", () => api.settingsGet(), "settings_get", undefined],
   ["settingsSave", () => api.settingsSave(settings), "settings_save", { settings }],
   ["secretStatus", () => api.secretStatus(), "secret_status", undefined],
-  ["secretSet", () => api.secretSet("apiKey", "k"), "secret_set", { slot: "apiKey", value: "k" }],
-  ["secretClear", () => api.secretClear("dashboardToken"), "secret_clear", { slot: "dashboardToken" }],
-  ["connectionTest", () => api.connectionTest(), "connection_test", undefined],
-  ["chatSend", () => api.chatSend(req), "chat_send", { req }],
-  ["chatStop", () => api.chatStop("s1"), "chat_stop", { streamId: "s1" }],
+  ["secretSet", () => api.secretSet("anthropicKey", "k"), "secret_set", { slot: "anthropicKey", value: "k" }],
+  ["secretClear", () => api.secretClear("anthropicKey"), "secret_clear", { slot: "anthropicKey" }],
+  ["agentSend", () => api.agentSend(req), "agent_send", { req }],
+  ["agentStop", () => api.agentStop("r1"), "agent_stop", { runId: "r1" }],
+  ["agentApprove", () => api.agentApprove("r1", "c1", "once"), "agent_approve", { runId: "r1", callId: "c1", decision: "once" }],
   ["sessionsList", () => api.sessionsList("q"), "sessions_list", { query: "q" }],
-  ["sessionMessages", () => api.sessionMessages("id1"), "session_messages", { sessionId: "id1" }],
+  ["sessionGet", () => api.sessionGet("id1"), "session_get", { sessionId: "id1" }],
+  ["memoryGet", () => api.memoryGet(), "memory_get", undefined],
+  ["memorySave", () => api.memorySave("MEMORY", "x"), "memory_save", { name: "MEMORY", content: "x" }],
   ["skillsList", () => api.skillsList(), "skills_list", undefined],
-  ["memoryRead", () => api.memoryRead(), "memory_read", undefined],
-  ["cronList", () => api.cronList(), "cron_list", undefined],
-  ["cronOutputs", () => api.cronOutputs("j1"), "cron_outputs", { jobId: "j1" }],
-  ["hermesFileRead", () => api.hermesFileRead("a/b.md"), "hermes_file_read", { relPath: "a/b.md" }],
+  ["skillGet", () => api.skillGet("demo"), "skill_get", { name: "demo" }],
+  ["skillSave", () => api.skillSave("demo", "d", "b"), "skill_save", { name: "demo", description: "d", body: "b" }],
+  ["schedulesList", () => api.schedulesList(), "schedules_list", undefined],
+  ["scheduleSave", () => api.scheduleSave(input), "schedule_save", { input }],
+  ["scheduleRunNow", () => api.scheduleRunNow("s1"), "schedule_run_now", { id: "s1" }],
+  ["scheduleRuns", () => api.scheduleRuns("s1"), "schedule_runs", { id: "s1" }],
+  ["scheduleRunRead", () => api.scheduleRunRead("s1", "f.md"), "schedule_run_read", { id: "s1", file: "f.md" }],
   ["proposalsImport", () => api.proposalsImport(null), "proposals_import", { path: null }],
   ["proposalsList", () => api.proposalsList(), "proposals_list", undefined],
   ["proposalDocGet", () => api.proposalDocGet("d1"), "proposal_doc_get", { docId: "d1" }],
@@ -33,17 +39,14 @@ const table: [string, () => Promise<unknown>, string, Record<string, unknown> | 
   ["proposalReject", () => api.proposalReject("d1#P1", "no"), "proposal_reject", { blockRef: "d1#P1", reason: "no" }],
   ["applyUndo", () => api.applyUndo("a1"), "apply_undo", { auditId: "a1" }],
   ["auditList", () => api.auditList(50, "b"), "audit_list", { limit: 50, beforeId: "b" }],
-  ["taskStart", () => api.taskStart("làm X", null), "task_start", { input: "làm X", model: null }],
-  ["taskStatus", () => api.taskStatus("r1"), "task_status", { runId: "r1" }],
-  ["taskStop", () => api.taskStop("r1"), "task_stop", { runId: "r1" }],
-  ["taskApprove", () => api.taskApprove("r1", "once", "q1"), "task_approve", { runId: "r1", choice: "once", requestId: "q1" }],
 ];
 
 describe("commands contract", () => {
-  it("covers_all_28_wrappers", () => {
+  it("covers_all_29_wrappers", () => {
     const wrappers = Object.keys(api).sort();
-    expect(table).toHaveLength(28);
+    expect(table).toHaveLength(29);
     expect(table.map((r) => r[0]).sort()).toEqual(wrappers);
+    expect(new Set(table.map((r) => r[2])).size).toBe(29);
   });
 
   it.each(table)("every_wrapper_invokes_expected_command: %s", async (_name, call, cmd, args) => {

@@ -1,0 +1,6 @@
+runs/
+work/
+backup/
+tools/
+inventory*.json
+diff.json

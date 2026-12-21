@@ -11,18 +11,18 @@ use std::path::{Path, PathBuf};
 pub struct ApplyCtx {
     /// Write allowlist (settings.allowedRoots).
     pub allowed_roots: Vec<PathBuf>,
-    /// Effective HERMES_HOME (profile applied).
-    pub hermes_home: PathBuf,
+    /// AGENT_HOME (memory proposals target `agent_home/memories/<name>`).
+    pub agent_home: PathBuf,
     /// Home dir for `~` expansion.
     pub home_dir: Option<PathBuf>,
     pub clock: Clock,
 }
 
 impl ApplyCtx {
-    pub fn from_settings(s: &AppSettings, clock: Clock) -> Self {
+    pub fn from_settings(s: &AppSettings, agent_home: PathBuf, clock: Clock) -> Self {
         ApplyCtx {
             allowed_roots: s.allowed_roots.iter().map(PathBuf::from).collect(),
-            hermes_home: crate::settings::effective_home(s),
+            agent_home,
             home_dir: dirs::home_dir(),
             clock,
         }
@@ -39,7 +39,7 @@ pub fn resolve_target(target: &str, kind: Option<ProposalKind>, creating: bool, 
     // Lexical only (UNC/`//host` refused unless it is a configured root's server+share); no
     // filesystem call happens for an absolute target before the guard's lexical under-root check.
     let mut unc_ok_roots = ctx.allowed_roots.clone();
-    unc_ok_roots.push(ctx.hermes_home.clone());
+    unc_ok_roots.push(ctx.agent_home.clone());
     fs_guard::check_raw_roots(t, &unc_ok_roots)?;
     // `~` expansion.
     let expanded: Option<PathBuf> = if t == "~" {
@@ -56,17 +56,17 @@ pub fn resolve_target(target: &str, kind: Option<ProposalKind>, creating: bool, 
     if p.is_absolute() {
         return Ok(p.to_path_buf());
     }
-    // Relative: join to each allowed root (plus HERMES_HOME for memory).
+    // Relative: join to each allowed root (plus AGENT_HOME for memory).
     let mut bases: Vec<PathBuf> = ctx.allowed_roots.clone();
     let mut joined: Vec<PathBuf> = Vec::new();
     if kind == Some(ProposalKind::Memory) {
         if is_memory_name(t) {
-            joined.push(ctx.hermes_home.join("memories").join(t));
+            joined.push(ctx.agent_home.join("memories").join(t));
             for r in &ctx.allowed_roots {
                 joined.push(r.join("memories").join(t));
             }
         }
-        bases.push(ctx.hermes_home.clone());
+        bases.push(ctx.agent_home.clone());
     }
     for b in &bases {
         joined.push(b.join(p));

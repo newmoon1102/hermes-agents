@@ -1,12 +1,11 @@
-// Typed invoke wrappers for the 24 Tauri commands (T2 section 3.2).
+// Typed invoke wrappers for the 29 Tauri commands (T1 contract section 3).
 // JS arg keys are camelCase; Tauri maps them to snake_case Rust parameters.
 import { invoke } from "@tauri-apps/api/core";
 import type {
-  AppInfo, AppSettings, SecretSlotName, SecretStatus, ConnectionReport,
-  ChatSendRequest, ChatStarted, SessionList, SessionMessages, SkillList,
-  MemoryView, CronList, FileEntry, TextFile, ProposalDocument,
-  ProposalDocSummary, ApplyPreview, ApplyResult, DecisionResult, AuditPage,
-  TaskStarted, ApprovalChoice,
+  AgentSendRequest, AgentStarted, ApplyPreview, ApplyResult, ApprovalDecision, AppInfo,
+  AppSettings, AuditPage, DecisionResult, MemoryDoc, ProposalDocSummary, ProposalDocument,
+  Schedule, ScheduleInput, ScheduleRun, SecretSlotName, SecretStatus, SessionSummary,
+  SessionView, SkillDoc, SkillInfo,
 } from "./types";
 
 export const appInfo = (): Promise<AppInfo> => invoke<AppInfo>("app_info");
@@ -18,23 +17,38 @@ export const secretSet = (slot: SecretSlotName, value: string): Promise<SecretSt
   invoke<SecretStatus>("secret_set", { slot, value });
 export const secretClear = (slot: SecretSlotName): Promise<SecretStatus> =>
   invoke<SecretStatus>("secret_clear", { slot });
-export const connectionTest = (): Promise<ConnectionReport> =>
-  invoke<ConnectionReport>("connection_test");
-export const chatSend = (req: ChatSendRequest): Promise<ChatStarted> =>
-  invoke<ChatStarted>("chat_send", { req });
-export const chatStop = (streamId: string): Promise<boolean> =>
-  invoke<boolean>("chat_stop", { streamId });
-export const sessionsList = (query: string | null): Promise<SessionList> =>
-  invoke<SessionList>("sessions_list", { query });
-export const sessionMessages = (sessionId: string): Promise<SessionMessages> =>
-  invoke<SessionMessages>("session_messages", { sessionId });
-export const skillsList = (): Promise<SkillList> => invoke<SkillList>("skills_list");
-export const memoryRead = (): Promise<MemoryView> => invoke<MemoryView>("memory_read");
-export const cronList = (): Promise<CronList> => invoke<CronList>("cron_list");
-export const cronOutputs = (jobId: string): Promise<FileEntry[]> =>
-  invoke<FileEntry[]>("cron_outputs", { jobId });
-export const hermesFileRead = (relPath: string): Promise<TextFile> =>
-  invoke<TextFile>("hermes_file_read", { relPath });
+
+export const agentSend = (req: AgentSendRequest): Promise<AgentStarted> =>
+  invoke<AgentStarted>("agent_send", { req });
+export const agentStop = (runId: string): Promise<boolean> =>
+  invoke<boolean>("agent_stop", { runId });
+export const agentApprove = (runId: string, callId: string, decision: ApprovalDecision): Promise<boolean> =>
+  invoke<boolean>("agent_approve", { runId, callId, decision });
+
+export const sessionsList = (query: string | null): Promise<SessionSummary[]> =>
+  invoke<SessionSummary[]>("sessions_list", { query });
+export const sessionGet = (sessionId: string): Promise<SessionView> =>
+  invoke<SessionView>("session_get", { sessionId });
+
+export const memoryGet = (): Promise<MemoryDoc[]> => invoke<MemoryDoc[]>("memory_get");
+export const memorySave = (name: string, content: string): Promise<MemoryDoc> =>
+  invoke<MemoryDoc>("memory_save", { name, content });
+
+export const skillsList = (): Promise<SkillInfo[]> => invoke<SkillInfo[]>("skills_list");
+export const skillGet = (name: string): Promise<SkillDoc> => invoke<SkillDoc>("skill_get", { name });
+export const skillSave = (name: string, description: string, body: string): Promise<SkillDoc> =>
+  invoke<SkillDoc>("skill_save", { name, description, body });
+
+export const schedulesList = (): Promise<Schedule[]> => invoke<Schedule[]>("schedules_list");
+export const scheduleSave = (input: ScheduleInput): Promise<Schedule> =>
+  invoke<Schedule>("schedule_save", { input });
+export const scheduleRunNow = (id: string): Promise<AgentStarted> =>
+  invoke<AgentStarted>("schedule_run_now", { id });
+export const scheduleRuns = (id: string): Promise<ScheduleRun[]> =>
+  invoke<ScheduleRun[]>("schedule_runs", { id });
+export const scheduleRunRead = (id: string, file: string): Promise<string> =>
+  invoke<string>("schedule_run_read", { id, file });
+
 export const proposalsImport = (path: string | null): Promise<ProposalDocument | null> =>
   invoke<ProposalDocument | null>("proposals_import", { path });
 export const proposalsList = (): Promise<ProposalDocSummary[]> =>
@@ -54,12 +68,3 @@ export const applyUndo = (auditId: string): Promise<ApplyResult> =>
   invoke<ApplyResult>("apply_undo", { auditId });
 export const auditList = (limit: number, beforeId: string | null): Promise<AuditPage> =>
   invoke<AuditPage>("audit_list", { limit, beforeId });
-
-export const taskStart = (input: string, model: string | null): Promise<TaskStarted> =>
-  invoke<TaskStarted>("task_start", { input, model });
-export const taskStatus = (runId: string): Promise<Record<string, unknown>> =>
-  invoke<Record<string, unknown>>("task_status", { runId });
-export const taskStop = (runId: string): Promise<Record<string, unknown>> =>
-  invoke<Record<string, unknown>>("task_stop", { runId });
-export const taskApprove = (runId: string, choice: ApprovalChoice, requestId: string | null): Promise<Record<string, unknown>> =>
-  invoke<Record<string, unknown>>("task_approve", { runId, choice, requestId });

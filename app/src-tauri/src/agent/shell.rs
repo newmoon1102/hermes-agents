@@ -1,0 +1,218 @@
+//! Shell sandbox (contract section 7): `sh -c` (Unix) / `cmd /C` (Windows), cleared environment,
+//! no stdin, capped output, timeout with kill, `kill_on_drop` plus a process-group kill guard so a
+//! stopped run leaves no running shell. Nothing here deletes files.
+
+use crate::error::{err, CmdResult};
+use crate::model::ErrorCode;
+use std::path::Path;
+use std::process::Stdio;
+use std::time::Duration;
+use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::process::Command;
+
+pub const OUTPUT_CAP: usize = 20_000;
+pub const MAX_TIMEOUT_SECS: u64 = 300;
+const TRUNC_MARK: &str = "...[truncated]";
+/// Bytes kept per stream before dropping (the rest is drained and discarded).
+const KEEP_BYTES: usize = OUTPUT_CAP * 4;
+
+#[derive(Debug, Clone)]
+pub struct ShellOutput {
+    pub text: String,
+    pub is_error: bool,
+}
+
+/// min(requested or default, 300) seconds, at least 1.
+pub fn effective_timeout(requested: Option<u64>, default_secs: u32) -> Duration {
+    Duration::from_secs(requested.unwrap_or(default_secs as u64).clamp(1, MAX_TIMEOUT_SECS))
+}
+
+/// Variables that may be forwarded to the child (and never one that looks like a secret).
+const FORWARD: &[&str] = &["PATH", "SYSTEMROOT", "TEMP", "TMP", "HOME", "USERPROFILE", "LANG"];
+
+pub fn is_secret_env_name(name: &str) -> bool {
+    let u = name.to_ascii_uppercase();
+    u.starts_with("ANTHROPIC") || ["KEY", "TOKEN", "SECRET", "PASSWORD"].iter().any(|w| u.contains(w))
+}
+
+/// The child environment: only the forwarded names, minus anything secret-looking.
+pub fn child_env<I: IntoIterator<Item = (String, String)>>(vars: I) -> Vec<(String, String)> {
+    vars.into_iter()
+        .filter(|(k, _)| FORWARD.contains(&k.to_ascii_uppercase().as_str()) && !is_secret_env_name(k))
+        .collect()
+}
+
+struct Capture {
+    buf: Vec<u8>,
+    dropped: bool,
+}
+
+async fn read_capped<R: AsyncRead + Unpin>(mut r: R, cap: &mut Capture) {
+    let mut chunk = [0u8; 8192];
+    loop {
+        match r.read(&mut chunk).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                let room = KEEP_BYTES.saturating_sub(cap.buf.len());
+                if room > 0 {
+                    cap.buf.extend_from_slice(&chunk[..n.min(room)]);
+                }
+                if n > room {
+                    cap.dropped = true;
+                }
+            }
+        }
+    }
+}
+
+fn cap_chars(s: &str, max: usize) -> (String, bool) {
+    if s.chars().count() <= max {
+        (s.to_string(), false)
+    } else {
+        (s.chars().take(max).collect(), true)
+    }
+}
+
+/// Kills the whole process group of the child when dropped while armed (abort / panic paths).
+struct GroupKill {
+    pid: Option<u32>,
+}
+
+impl GroupKill {
+    fn kill_now(&mut self) {
+        if let Some(pid) = self.pid.take() {
+            kill_group(pid);
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.pid = None;
+    }
+}
+
+impl Drop for GroupKill {
+    fn drop(&mut self) {
+        self.kill_now();
+    }
+}
+
+#[cfg(unix)]
+fn kill_group(pid: u32) {
+    let _ = std::process::Command::new("kill")
+        .args(["-KILL", "--", &format!("-{pid}")])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+#[cfg(windows)]
+fn kill_group(pid: u32) {
+    let _ = std::process::Command::new("taskkill")
+        .args(["/PID", &pid.to_string(), "/T", "/F"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+#[cfg(not(any(unix, windows)))]
+fn kill_group(_pid: u32) {}
+
+fn build_command(command: &str) -> Command {
+    #[cfg(windows)]
+    {
+        let mut c = Command::new("cmd");
+        c.arg("/C").arg(command);
+        c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        c
+    }
+    #[cfg(not(windows))]
+    {
+        let mut c = Command::new("sh");
+        c.arg("-c").arg(command);
+        c.process_group(0);
+        c
+    }
+}
+
+/// Run `command` in `cwd` (the caller already checked cwd against the allowed roots).
+pub async fn run(command: &str, cwd: &Path, timeout: Duration) -> CmdResult<ShellOutput> {
+    let mut cmd = build_command(command);
+    cmd.current_dir(cwd)
+        .env_clear()
+        .envs(child_env(std::env::vars()))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let mut child = cmd.spawn().map_err(|e| err(ErrorCode::EShell, format!("could not start the command: {e}")))?;
+    let mut guard = GroupKill { pid: child.id() };
+    let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
+        return Err(err(ErrorCode::EShell, "could not capture command output"));
+    };
+    let mut out = Capture { buf: Vec::new(), dropped: false };
+    let mut er = Capture { buf: Vec::new(), dropped: false };
+    let res = {
+        let work = async { tokio::join!(read_capped(stdout, &mut out), read_capped(stderr, &mut er), child.wait()) };
+        tokio::time::timeout(timeout, work).await
+    };
+    let (header, is_error) = match res {
+        Ok((_, _, status)) => {
+            guard.disarm();
+            match status {
+                Ok(s) if s.success() => ("exit code: 0".to_string(), false),
+                Ok(s) => (
+                    match s.code() {
+                        Some(c) => format!("exit code: {c}"),
+                        None => "terminated by a signal".to_string(),
+                    },
+                    true,
+                ),
+                Err(e) => return Err(err(ErrorCode::EShell, format!("waiting for the command failed: {e}"))),
+            }
+        }
+        Err(_) => {
+            guard.kill_now();
+            let _ = child.kill().await;
+            (format!("timed out after {}s and was killed", timeout.as_secs()), true)
+        }
+    };
+    let (so, so_cut) = cap_chars(&String::from_utf8_lossy(&out.buf), OUTPUT_CAP);
+    let (se, se_cut) = cap_chars(&String::from_utf8_lossy(&er.buf), OUTPUT_CAP);
+    let mut text = format!("{header}\n--- stdout ---\n{so}\n--- stderr ---\n{se}");
+    let (mut text2, cut) = cap_chars(&text, OUTPUT_CAP);
+    if cut || so_cut || se_cut || out.dropped || er.dropped {
+        text2.push('\n');
+        text2.push_str(TRUNC_MARK);
+    }
+    text = text2;
+    Ok(ShellOutput { text, is_error })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn env_filter_forwards_only_safe_names() {
+        let vars = vec![
+            ("PATH".to_string(), "/bin".to_string()),
+            ("HOME".to_string(), "/h".to_string()),
+            ("ANTHROPIC_API_KEY".to_string(), "sk".to_string()),
+            ("MY_TOKEN".to_string(), "t".to_string()),
+            ("LANG".to_string(), "C".to_string()),
+            ("OTHER".to_string(), "x".to_string()),
+        ];
+        let out = child_env(vars);
+        let names: Vec<&str> = out.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(names, ["PATH", "HOME", "LANG"]);
+    }
+
+    #[test]
+    fn timeout_is_clamped() {
+        assert_eq!(effective_timeout(None, 60).as_secs(), 60);
+        assert_eq!(effective_timeout(Some(9999), 60).as_secs(), 300);
+        assert_eq!(effective_timeout(Some(0), 60).as_secs(), 1);
+    }
+}

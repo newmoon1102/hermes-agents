@@ -1,14 +1,14 @@
-// Transcribed from T2 section 3.4. Authoritative contract for T4.
+// Shared types. Authoritative contract: outputs/T1-contract.md.
 #![allow(dead_code)]
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum ErrorCode { EConfig, EUrlNotAllowed, EUnreachable, ETimeout, EAuth, ESessionOwned, EBusy, EHttp,
-  EProtocol, EKeychain, ENotFound, EPathDenied, EReadOnlyTarget, EParse, EOldNotFound, EOldNotUnique,
-  EStale, ETargetExists, EInvalidState, ELimit, EIo, EAudit }
-// SCREAMING_SNAKE_CASE of "EConfig" is "E_CONFIG", "EUrlNotAllowed" is "E_URL_NOT_ALLOWED": matches the TS union.
+pub enum ErrorCode { EConfig, EUnreachable, ETimeout, EAuth, EBusy, EHttp, EProtocol, EKeychain, ENotFound,
+  EPathDenied, EParse, EOldNotFound, EOldNotUnique, EStale, ETargetExists, EInvalidState, ELimit, EIo, EAudit,
+  EReadOnlyTarget, EDenied, ECancelled, EShell }
+// SCREAMING_SNAKE_CASE of "EConfig" is "E_CONFIG": matches the TS union.
 
 #[derive(Debug, Clone, Serialize, Deserialize, thiserror::Error)]
 #[error("{code:?}: {message}")]
@@ -16,98 +16,83 @@ pub enum ErrorCode { EConfig, EUrlNotAllowed, EUnreachable, ETimeout, EAuth, ESe
 pub struct CommandError { pub code: ErrorCode, pub message: String, pub detail: Option<String> }
 
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
-pub struct AppInfo { pub version: String, pub config_dir: String, pub data_dir: String, pub audit_path: String, pub inbox_path: String }
+pub struct AppInfo { pub version: String, pub config_dir: String, pub data_dir: String, pub agent_home: String, pub audit_path: String, pub inbox_path: String }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]
-pub enum Theme { System, Light, Dark }
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]
-pub enum DashboardAuthKind { None, Bearer, Header, Cookie }
-#[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
-pub struct DashboardAuth { pub kind: DashboardAuthKind, pub name: Option<String> }
-#[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
-pub struct EndpointPaths { pub health: String, pub models: String, pub chat_completions: String, pub sessions: String,
-  pub session_messages: String, pub jobs: String, pub skills: String, pub dash_status: String, pub dash_sessions: String,
-  pub dash_session_messages: String, pub dash_cron: String, pub dash_skills: String, pub dash_memory: String }
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)] #[serde(rename_all = "camelCase")]
-pub enum ChatProvider { #[default] Hermes, Anthropic }
-fn default_anthropic_model() -> String { "claude-opus-5-5".to_string() }
+pub enum Theme { #[default] System, Light, Dark }
+
+fn d_model() -> String { "claude-opus-5-5".to_string() }
+fn d_true() -> bool { true }
+fn d_shell_timeout() -> u32 { 60 }
+fn d_max_rounds() -> u32 { 25 }
+fn d_connect() -> u32 { 10 }
+fn d_idle() -> u32 { 120 }
+
+/// Every field has a serde default and unknown fields are ignored, so an old settings.json
+/// (with the former Hermes keys) still loads.
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
-  /// Where chat goes: the Hermes API server, or the Anthropic Messages API (api.anthropic.com).
-  #[serde(default)] pub chat_provider: ChatProvider,
-  #[serde(default = "default_anthropic_model")] pub anthropic_model: String, pub api_base_url: String, pub dashboard_base_url: Option<String>, pub dashboard_auth: DashboardAuth,
-  pub allow_remote: bool, pub hermes_home: String, pub profile: Option<String>, pub allowed_roots: Vec<String>,
-  pub model: Option<String>, pub send_full_history: bool, pub connect_timeout_secs: u32, pub stream_idle_timeout_secs: u32,
-  pub theme: Theme, pub endpoints: EndpointPaths }
+  #[serde(default = "d_model")] pub anthropic_model: String,
+  /// User workspace folders the agent may read and write.
+  #[serde(default)] pub allowed_roots: Vec<String>,
+  #[serde(default = "d_true")] pub shell_enabled: bool,
+  #[serde(default = "d_shell_timeout")] pub shell_timeout_secs: u32,
+  #[serde(default = "d_max_rounds")] pub max_tool_rounds: u32,
+  #[serde(default = "d_connect")] pub connect_timeout_secs: u32,
+  #[serde(default = "d_idle")] pub stream_idle_timeout_secs: u32,
+  #[serde(default = "d_true")] pub inject_memory: bool,
+  #[serde(default = "d_true")] pub schedules_enabled: bool,
+  #[serde(default)] pub theme: Theme }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]
-pub enum SecretSlotName { ApiKey, DashboardToken, AnthropicKey }
+pub enum SecretSlotName { AnthropicKey }
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]
 pub enum SecretStorage { Keychain, Env, None }
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
 pub struct SecretSlot { pub present: bool, pub storage: SecretStorage }
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
-pub struct SecretStatus { pub api_key: SecretSlot, pub dashboard_token: SecretSlot, pub anthropic_key: SecretSlot }
+pub struct SecretStatus { pub anthropic_key: SecretSlot }
 
-#[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
-pub struct ProbeResult { pub ok: bool, pub status: Option<u16>, pub latency_ms: Option<u64>, pub error_code: Option<ErrorCode>, pub message: Option<String> }
-#[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
-pub struct HermesHomeProbe { pub path: String, pub exists: bool, pub found: Vec<String> }
-#[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
-pub struct ConnectionReport { pub health: ProbeResult, pub auth: ProbeResult, pub models: Vec<String>,
-  pub dashboard: Option<ProbeResult>, pub hermes_home: HermesHomeProbe, pub checked_at: String }
-
+// ---- Agent runs (contract sections 2 and 4) ----
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]
-pub enum ChatRole { System, User, Assistant, Tool }
-#[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
-pub struct ChatMessage { pub role: ChatRole, pub content: String }
-#[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
-pub struct ChatSendRequest { pub messages: Vec<ChatMessage>, pub session_id: Option<String>, pub model: Option<String> }
-#[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
-pub struct ChatStarted { pub stream_id: String }
-#[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
-pub struct ChatDeltaEvent { pub stream_id: String, pub seq: u64, pub text: String }
-#[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
-pub struct ChatToolEvent { pub stream_id: String, pub raw: Value }
-#[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
-pub struct ChatDoneEvent { pub stream_id: String, pub finish_reason: Option<String>, pub session_id: Option<String>, pub usage: Option<Value> }
-#[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
-pub struct ChatErrorEvent { pub stream_id: String, pub error: CommandError }
+pub enum RunState { Connecting, Streaming, AwaitingApproval, Done, Stopped, Error }
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]
-pub enum RunState { Connecting, Streaming, Done, Stopped, Error }
-#[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
-pub struct RunStatusEvent { pub stream_id: String, pub state: RunState, pub at: String }
-
+pub enum ApprovalDecision { Once, Session, Deny }
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]
-pub enum DataSource { ApiServer, Dashboard, Disk }
+pub enum ToolPhase { Requested, AwaitingApproval, Running, Done, Denied, Error }
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
-pub struct SessionSummary { pub id: String, pub title: Option<String>, pub updated_at: Option<String>, pub message_count: Option<u64>, pub source: Option<String>, pub raw: Value }
+pub struct AgentSendRequest { pub session_id: Option<String>, pub text: String, pub model: Option<String> }
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
-pub struct SessionList { pub items: Vec<SessionSummary>, pub data_source: DataSource, pub warnings: Vec<String> }
-#[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
-pub struct SessionMessage { pub role: String, pub content: String, pub created_at: Option<String>, pub raw: Value }
-#[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
-pub struct SessionMessages { pub session_id: String, pub items: Vec<SessionMessage>, pub data_source: DataSource }
+pub struct AgentStarted { pub run_id: String, pub session_id: String }
 
+// ---- Sessions, memory, skills, schedules ----
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
-pub struct SkillEntry { pub name: String, pub category: Option<String>, pub rel_path: String, pub description: Option<String>,
-  pub version: Option<String>, pub size_bytes: u64, pub enabled: Option<bool>, pub read_only: bool }
+pub struct SessionSummary { pub id: String, pub title: String, pub created_at: String, pub updated_at: String, pub model: String, pub message_count: u32 }
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
-pub struct SkillList { pub root: String, pub items: Vec<SkillEntry>, pub api_names: Option<Vec<String>>, pub warnings: Vec<String> }
+pub struct ViewTool { pub call_id: String, pub name: String, pub input: Value, pub output: Option<String>, pub is_error: bool }
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
-pub struct TextFile { pub path: String, pub rel_path: String, pub content: String, pub size_bytes: u64, pub sha256: String,
-  pub modified_at: Option<String>, pub read_only: bool, pub truncated: bool }
+pub struct ViewMessage { pub role: String, pub text: String, pub tools: Vec<ViewTool> }
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
-pub struct FileEntry { pub rel_path: String, pub size_bytes: u64, pub modified_at: Option<String> }
+pub struct SessionView { pub id: String, pub title: String, pub created_at: String, pub updated_at: String, pub model: String, pub items: Vec<ViewMessage> }
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
-pub struct MemoryFile { pub name: String, pub path: String, pub exists: bool, pub content: String, pub entries: Vec<String>, pub char_count: u32, pub char_limit: u32 }
+pub struct MemoryDoc { pub name: String, pub content: String, pub char_count: u32, pub char_limit: u32, pub exists: bool }
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
-pub struct MemoryView { pub files: Vec<MemoryFile>, pub warnings: Vec<String> }
+pub struct SkillInfo { pub name: String, pub description: String, pub size_bytes: u64, pub updated_at: Option<String> }
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
-pub struct CronJob { pub id: String, pub name: Option<String>, pub schedule: Option<String>, pub enabled: Option<bool>,
-  pub last_run_at: Option<String>, pub next_run_at: Option<String>, pub raw: Value }
+pub struct SkillDoc { pub name: String, pub description: String, pub body: String, pub path: String }
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]
+pub enum ScheduleKind { Interval, Daily }
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]
+pub enum ScheduleStatus { Ok, Error }
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
-pub struct CronList { pub items: Vec<CronJob>, pub data_source: DataSource, pub warnings: Vec<String> }
+pub struct Schedule { pub id: String, pub name: String, pub prompt: String, pub kind: ScheduleKind, pub every_minutes: Option<u32>,
+  pub daily_at: Option<String>, pub enabled: bool, pub last_run_at: Option<String>, pub next_run_at: Option<String>,
+  pub last_status: Option<ScheduleStatus>, pub last_error: Option<String> }
+#[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
+pub struct ScheduleInput { pub id: Option<String>, pub name: String, pub prompt: String, pub kind: ScheduleKind,
+  pub every_minutes: Option<u32>, pub daily_at: Option<String>, pub enabled: bool }
+#[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
+pub struct ScheduleRun { pub file: String, pub started_at: String, pub size_bytes: u64 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]
 pub enum ProposalFormat { LearningReviewer, SkillCurator }
@@ -155,7 +140,9 @@ pub struct ApplyResult { pub audit_id: String, pub block_ref: String, pub status
 pub struct DecisionResult { pub audit_id: String, pub block_ref: String, pub status: BlockStatus }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "snake_case")]
-pub enum AuditAction { Import, ApplyIntent, Apply, ApplyFailed, Reject, Acknowledge, Undo, SettingsChange }
+pub enum AuditAction { Import, ApplyIntent, Apply, ApplyFailed, Reject, Acknowledge, Undo, SettingsChange,
+  /// Agent side effects (actor "agent"): file write/edit, shell command, skill save, memory add, denied approval.
+  AgentWrite, AgentCommand, AgentSkill, AgentMemory, AgentDenied }
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]
 pub enum AuditResult { Ok, Error }
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
@@ -165,14 +152,3 @@ pub struct AuditEntry { pub id: String, pub ts: String, pub actor: String, pub a
   pub result: AuditResult, pub error_code: Option<ErrorCode>, pub message: Option<String> }
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
 pub struct AuditPage { pub items: Vec<AuditEntry>, pub total: u32, pub path: String }
-
-// ---- Tasks (Hermes /v1/runs) ----
-#[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
-pub struct TaskStarted { pub run_id: String, pub status: String }
-/// One run event: `event` is the Hermes event name (`run.started`, `tool.started`, `message.delta`, ...),
-/// `data` the raw JSON payload as received.
-#[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
-pub struct TaskEventPayload { pub run_id: String, pub seq: Option<u64>, pub event: String, pub data: Value }
-/// The event stream of a run ended; `error` is set when it ended abnormally (the run may still be going).
-#[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
-pub struct TaskEndPayload { pub run_id: String, pub error: Option<CommandError> }
