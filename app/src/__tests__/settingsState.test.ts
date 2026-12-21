@@ -5,7 +5,7 @@ import { addRoot, removeRoot, validateSettings } from "../state/settings";
 const base: AppSettings = {
   anthropicModel: "claude-opus-5-5", allowedRoots: ["C:\\w"], shellEnabled: true, shellTimeoutSecs: 60,
   maxToolRounds: 25, connectTimeoutSecs: 10, streamIdleTimeoutSecs: 120, injectMemory: true,
-  schedulesEnabled: true, theme: "system",
+  schedulesEnabled: true, theme: "system", backend: "api", cliMode: "readOnly", cliPath: "",
 };
 
 describe("settings validation", () => {

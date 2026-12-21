@@ -142,6 +142,7 @@ fn fixture_session() -> SessionFile {
             json!({"role":"assistant","content":[{"type":"text","text":"Done."}]}),
             json!({"role":"user","content":[{"type":"text","text":"thanks"}]}),
         ],
+        cli_session_id: None,
     }
 }
 

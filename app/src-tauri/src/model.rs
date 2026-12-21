@@ -21,6 +21,16 @@ pub struct AppInfo { pub version: String, pub config_dir: String, pub data_dir: 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)] #[serde(rename_all = "camelCase")]
 pub enum Theme { #[default] System, Light, Dark }
 
+/// Which engine answers chat messages: the Anthropic API (default) or the local Claude Code CLI.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)] #[serde(rename_all = "camelCase")]
+pub enum Backend { #[default] Api, ClaudeCode }
+/// Claude Code CLI tool set: read-only (Read, Glob, Grep) or with file edits (Edit, Write added).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)] #[serde(rename_all = "camelCase")]
+pub enum CliMode { #[default] ReadOnly, AcceptEdits }
+/// Result of `cli_check` (never an error result: `found = false` carries a message).
+#[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
+pub struct CliCheck { pub found: bool, pub path: Option<String>, pub version: Option<String>, pub message: Option<String> }
+
 fn d_model() -> String { "claude-opus-5-5".to_string() }
 fn d_true() -> bool { true }
 fn d_shell_timeout() -> u32 { 60 }
@@ -42,7 +52,12 @@ pub struct AppSettings {
   #[serde(default = "d_idle")] pub stream_idle_timeout_secs: u32,
   #[serde(default = "d_true")] pub inject_memory: bool,
   #[serde(default = "d_true")] pub schedules_enabled: bool,
-  #[serde(default)] pub theme: Theme }
+  #[serde(default)] pub theme: Theme,
+  /// Chat backend; `api` keeps the existing behaviour.
+  #[serde(default)] pub backend: Backend,
+  #[serde(default)] pub cli_mode: CliMode,
+  /// Absolute path to the `claude` executable; empty = look up `claude` on PATH.
+  #[serde(default)] pub cli_path: String }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]
 pub enum SecretSlotName { AnthropicKey }

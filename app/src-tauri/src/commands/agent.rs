@@ -35,6 +35,9 @@ pub fn start_run(app: &AppHandle, kind: RunKind, req: AgentSendRequest) -> CmdRe
         return Err(err(ErrorCode::EConfig, "message is empty"));
     }
     let settings = state.settings();
+    if settings.backend == Backend::ClaudeCode {
+        return start_cli_run(app, kind, req, settings);
+    }
     let key = secrets::get(SecretSlotName::AnthropicKey)
         .ok_or_else(|| err(ErrorCode::EConfig, "No Anthropic API key. Add one in Settings or set ANTHROPIC_API_KEY."))?;
     let model = req.model.clone().filter(|m| !m.trim().is_empty()).unwrap_or_else(|| settings.anthropic_model.clone());
@@ -81,6 +84,52 @@ pub fn start_run(app: &AppHandle, kind: RunKind, req: AgentSendRequest) -> CmdRe
             let _ = gate_rx.await;
             let _ = run_agent(&env, &params, sink2.as_ref(), approvals2.as_ref()).await;
             let st = app2.state::<AppState>();
+            st.runs.lock().unwrap_or_else(|p| p.into_inner()).remove(&run_id2);
+        })
+    };
+    state
+        .runs
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .insert(run_id.clone(), RunHandle { task, session_id: session_id.clone(), approvals, sink });
+    let _ = gate_tx.send(());
+    Ok(AgentStarted { run_id, session_id })
+}
+
+/// Claude Code CLI path: no API key, no approvals registry use; same run registry and `agent:*` events.
+fn start_cli_run(app: &AppHandle, kind: RunKind, req: AgentSendRequest, settings: AppSettings) -> CmdResult<AgentStarted> {
+    use crate::cli::{run_cli_recorded, CliEnv};
+    let state = app.state::<AppState>();
+    // The CLI picks its own default model; only an explicit request model is forwarded.
+    let model = req.model.clone().filter(|m| !m.trim().is_empty());
+    if model.as_deref().is_some_and(|m| !model_ok(m)) {
+        return Err(err(ErrorCode::EConfig, "model name is empty or has invalid characters"));
+    }
+    let session_id = match &req.session_id {
+        Some(s) => {
+            crate::agent::validate_session_id(s)?;
+            s.clone()
+        }
+        None => uuid::Uuid::new_v4().to_string(),
+    };
+    let run_id = uuid::Uuid::new_v4().to_string();
+    {
+        let runs = state.runs.lock().unwrap_or_else(|p| p.into_inner());
+        if runs.values().any(|r| r.session_id == session_id && !r.task.inner().is_finished()) {
+            return Err(err(ErrorCode::EBusy, "this session already has a run in progress"));
+        }
+    }
+    let sink: Arc<dyn AgentSink> = Arc::new(TauriSink { app: app.clone(), run_id: run_id.clone() });
+    let approvals = Arc::new(Approvals::new());
+    let text = req.text;
+    let (gate_tx, gate_rx) = tokio::sync::oneshot::channel::<()>();
+    let task = {
+        let (app2, sink2, run_id2, session2) = (app.clone(), sink.clone(), run_id.clone(), session_id.clone());
+        tauri::async_runtime::spawn(async move {
+            let _ = gate_rx.await;
+            let st = app2.state::<AppState>();
+            let env = CliEnv { sessions: st.sessions.clone(), audit: st.audit.clone(), clock: st.clock.clone() };
+            let _ = run_cli_recorded(&env, &settings, kind, &session2, &text, model.as_deref(), sink2.as_ref()).await;
             st.runs.lock().unwrap_or_else(|p| p.into_inner()).remove(&run_id2);
         })
     };

@@ -66,7 +66,7 @@ export default function App() {
         <main id="main" tabIndex={-1}>
           {/* Chat stays mounted so an active run survives navigation. */}
           <div hidden={screen !== "chat"}>
-            <ChatScreen key={chatKey} initialSessionId={chatSession} />
+            <ChatScreen key={chatKey} initialSessionId={chatSession} backend={settings?.backend ?? "api"} />
           </div>
           {screen === "sessions" && <SessionsScreen onOpenInChat={openInChat} />}
           {screen === "memory" && <MemoryScreen />}

@@ -22,6 +22,9 @@ pub struct SessionFile {
     pub updated_at: String,
     pub model: String,
     pub messages: Vec<Value>,
+    /// Claude Code CLI conversation id (for `--resume`); absent in files written before the CLI backend existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli_session_id: Option<String>,
 }
 
 pub struct FileSessionStore {
@@ -119,11 +122,35 @@ impl SessionStore for FileSessionStore {
     }
 
     fn save(&self, id: &str, title: &str, model: &str, messages: &[Value]) -> CmdResult<()> {
+        self.save_with_cli(id, title, model, messages, None)
+    }
+}
+
+impl FileSessionStore {
+    /// Like `SessionStore::save`, plus the CLI conversation id. `None` keeps the id already stored (if any),
+    /// so an API-backend save never drops it.
+    pub fn save_with_cli(&self, id: &str, title: &str, model: &str, messages: &[Value], cli_session_id: Option<&str>) -> CmdResult<()> {
+        self.save_cli_inner(id, title, model, messages, cli_session_id, true)
+    }
+
+    /// Forget the stored CLI conversation id (a failed `--resume`): the next CLI run starts a new conversation.
+    /// Messages stay untouched. No-op when the session does not exist or has no id.
+    pub fn clear_cli_session_id(&self, id: &str) -> CmdResult<()> {
+        let Some(f) = self.get(id)? else { return Ok(()) };
+        if f.cli_session_id.is_none() {
+            return Ok(());
+        }
+        self.save_cli_inner(id, &f.title, &f.model, &f.messages, None, false)
+    }
+
+    fn save_cli_inner(&self, id: &str, title: &str, model: &str, messages: &[Value], cli_session_id: Option<&str>, keep_existing: bool) -> CmdResult<()> {
         let path = self.path(id)?;
         let _g = self.lock.lock().unwrap_or_else(|p| p.into_inner());
         let now = crate::util::rfc3339(&(self.clock)());
         // An existing corrupt file stops the save (EParse) instead of being overwritten.
-        let created_at = self.get(id)?.map(|f| f.created_at).unwrap_or_else(|| now.clone());
+        let existing = self.get(id)?;
+        let created_at = existing.as_ref().map(|f| f.created_at.clone()).unwrap_or_else(|| now.clone());
+        let cli = cli_session_id.map(|s| s.to_string()).or_else(|| if keep_existing { existing.and_then(|f| f.cli_session_id) } else { None });
         let file = SessionFile {
             id: id.to_string(),
             title: title_from(messages, title),
@@ -131,6 +158,7 @@ impl SessionStore for FileSessionStore {
             updated_at: now,
             model: model.to_string(),
             messages: messages.to_vec(),
+            cli_session_id: cli,
         };
         let bytes = serde_json::to_vec_pretty(&file).map_err(|e| err(ErrorCode::EIo, format!("serialize session: {e}")))?;
         ensure_dir(&self.dir)?;

@@ -140,3 +140,30 @@ fn f8_legacy_env_var_is_a_fallback() {
     assert_eq!(pick_env(slot, blank_new).as_deref(), Some("old"));
     assert_eq!(pick_env(slot, |_| None), None);
 }
+
+#[test]
+fn cli_backend_settings_default_load_and_validate() {
+    // Old files (no backend keys) load as the API backend with a read-only CLI mode.
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("settings.json");
+    std::fs::write(&p, OLD_FILE).unwrap();
+    let s = load(&p);
+    assert_eq!(s.backend, Backend::Api);
+    assert_eq!(s.cli_mode, CliMode::ReadOnly);
+    assert_eq!(s.cli_path, "");
+    // camelCase JSON values.
+    std::fs::write(&p, r#"{"backend":"claudeCode","cliMode":"acceptEdits","cliPath":"/usr/bin/claude"}"#).unwrap();
+    let s = load(&p);
+    assert_eq!((s.backend, s.cli_mode, s.cli_path.as_str()), (Backend::ClaudeCode, CliMode::AcceptEdits, "/usr/bin/claude"));
+    assert!(serde_json::to_string(&s).unwrap().contains("\"backend\":\"claudeCode\""));
+    // cliPath validation: length, NUL, newline.
+    let mut s = default_settings();
+    s.cli_path = "x".repeat(500);
+    assert!(validate(&s).is_ok());
+    s.cli_path = "x".repeat(501);
+    assert_eq!(validate(&s).unwrap_err().code, ErrorCode::EConfig);
+    for bad in ["/a\0b", "/a\nb", "/a\rb"] {
+        s.cli_path = bad.into();
+        assert_eq!(validate(&s).unwrap_err().code, ErrorCode::EConfig, "{bad:?}");
+    }
+}

@@ -1,5 +1,5 @@
 import type {
-  ApplyPreview, ProposalBlock, ProposalDocSummary, ProposalDocument,
+  AppSettings, ApplyPreview, ProposalBlock, ProposalDocSummary, ProposalDocument,
 } from "../api/types";
 
 export function block(over: Partial<ProposalBlock> & { blockId: string }): ProposalBlock {
@@ -66,6 +66,15 @@ export function preview(blockRef: string, over: Partial<ApplyPreview> = {}): App
       },
     ],
     warnings: [],
+    ...over,
+  };
+}
+
+export function defaultSettings(over: Partial<AppSettings> = {}): AppSettings {
+  return {
+    anthropicModel: "claude-opus-5-5", allowedRoots: ["C:\\w"], shellEnabled: true, shellTimeoutSecs: 60,
+    maxToolRounds: 25, connectTimeoutSecs: 10, streamIdleTimeoutSecs: 120, injectMemory: true,
+    schedulesEnabled: true, theme: "system", backend: "api", cliMode: "readOnly", cliPath: "",
     ...over,
   };
 }

@@ -34,6 +34,7 @@
     "allow-schedule-save",
     "allow-schedule-run-now",
     "allow-schedule-runs",
-    "allow-schedule-run-read"
+    "allow-schedule-run-read",
+    "allow-cli-check"
   ]
 }

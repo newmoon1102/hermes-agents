@@ -1,6 +1,6 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
-import { secretClear, secretSet, secretStatus, settingsGet, settingsSave } from "../api/commands";
-import type { AppSettings, CommandError, SecretSlotName, SecretStatus, Theme } from "../api/types";
+import { cliCheck, secretClear, secretSet, secretStatus, settingsGet, settingsSave } from "../api/commands";
+import type { AppSettings, Backend, CliCheck, CliMode, CommandError, SecretSlotName, SecretStatus, Theme } from "../api/types";
 import { ErrorPanel } from "../components/ErrorPanel";
 import { Loading } from "../components/Loading";
 import { t, toCommandError, type ViKey } from "../i18n/vi";
@@ -77,14 +77,17 @@ export function SettingsScreen({ onSaved }: Props) {
   const [saving, setSaving] = useState(false);
   const [newRoot, setNewRoot] = useState("");
   const [rootError, setRootError] = useState(false);
+  const [check, setCheck] = useState<CliCheck | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [savedCliPath, setSavedCliPath] = useState("");
   const ids = {
     model: useId(), root: useId(), shellTimeout: useId(), rounds: useId(),
-    ct: useId(), idle: useId(), theme: useId(),
+    ct: useId(), idle: useId(), theme: useId(), cliMode: useId(), cliPath: useId(),
   };
 
   const load = () => {
     setLoadError(null);
-    settingsGet().then(setDraft, (e: unknown) => setLoadError(toCommandError(e)));
+    settingsGet().then((s) => { setDraft(s); setSavedCliPath(s.cliPath); }, (e: unknown) => setLoadError(toCommandError(e)));
     secretStatus().then(setSecrets, () => undefined);
   };
   useEffect(load, []);
@@ -109,6 +112,7 @@ export function SettingsScreen({ onSaved }: Props) {
     try {
       const s = await settingsSave(draft);
       setDraft(s);
+      setSavedCliPath(s.cliPath);
       setSaved(true);
       onSaved(s);
     } catch (e) {
@@ -118,7 +122,18 @@ export function SettingsScreen({ onSaved }: Props) {
     }
   };
 
-  const noKey = secrets !== null && !secrets.anthropicKey.present;
+  const runCheck = () => {
+    setChecking(true);
+    setSaveError(null);
+    cliCheck().then(
+      (c) => { setCheck(c); setChecking(false); },
+      (e: unknown) => { setCheck(null); setChecking(false); setSaveError(toCommandError(e)); },
+    );
+  };
+
+  const cli = draft.backend === "claudeCode";
+  const cliPathDirty = draft.cliPath !== savedCliPath;
+  const noKey = !cli && secrets !== null && !secrets.anthropicKey.present;
   const firstRun = noKey || draft.allowedRoots.length === 0;
 
   return (
@@ -129,10 +144,53 @@ export function SettingsScreen({ onSaved }: Props) {
       <fieldset>
         <legend>{t("settings.section.secrets")}</legend>
         <p className="muted">{t("settings.apiKeyHint")}</p>
+        <p className="muted">{t("settings.apiKeyOnlyApi")}</p>
         <SecretField slot="anthropicKey" label={t("settings.anthropicKey")} status={secrets} onChanged={setSecrets} onError={setSaveError} />
       </fieldset>
 
       <form className="form" onSubmit={(e) => { e.preventDefault(); void save(); }} noValidate>
+        <fieldset>
+          <legend>{t("settings.section.backend")}</legend>
+          <div role="radiogroup" aria-label={t("settings.backend.legend")} className="field">
+            {(["api", "claudeCode"] as Backend[]).map((b) => (
+              <label key={b} className="check">
+                <input type="radio" name="backend" value={b} checked={draft.backend === b}
+                  onChange={() => set("backend", b)} />
+                {t(`settings.backend.${b}`)}
+              </label>
+            ))}
+          </div>
+          {cli && (
+            <>
+              <p className="notice" role="note">{t("settings.cliWarning")}</p>
+              <Field id={ids.cliMode} label={t("settings.cliMode")}>
+                <select id={ids.cliMode} value={draft.cliMode} onChange={(e) => set("cliMode", e.target.value as CliMode)}>
+                  {(["readOnly", "acceptEdits"] as CliMode[]).map((m) => (
+                    <option key={m} value={m}>{t(`settings.cliMode.${m}`)}</option>
+                  ))}
+                </select>
+              </Field>
+              <Field id={ids.cliPath} label={t("settings.cliPath")} error={fieldErrors.cliPath}>
+                <input id={ids.cliPath} type="text" value={draft.cliPath} onChange={(e) => { set("cliPath", e.target.value); setCheck(null); }}
+                  aria-invalid={fieldErrors.cliPath ? true : undefined} />
+              </Field>
+              <div className="field">
+                <button type="button" className="btn" disabled={checking || cliPathDirty} onClick={runCheck}>
+                  {checking ? t("settings.cliChecking") : t("settings.cliCheck")}
+                </button>
+                {cliPathDirty && <p className="muted">{t("settings.cliSaveFirst")}</p>}
+                {check && (
+                  <p role="status" className={check.found ? "muted" : "field-error"}>
+                    {check.found
+                      ? t("settings.cliFound", { path: check.path ?? "claude", version: check.version ?? "?" })
+                      : `${t("settings.cliNotFound")}${check.message ? ` ${check.message}` : ""}`}
+                  </p>
+                )}
+              </div>
+            </>
+          )}
+        </fieldset>
+
         <fieldset>
           <legend>{t("settings.section.claude")}</legend>
           <Field id={ids.model} label={t("settings.anthropicModel")} error={fieldErrors.anthropicModel}>

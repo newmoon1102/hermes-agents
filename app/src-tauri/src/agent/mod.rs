@@ -41,6 +41,8 @@ pub enum AgentEvent {
 
 pub trait AgentSink: Send + Sync {
     fn emit(&self, ev: AgentEvent);
+    /// The Claude Code CLI announced its conversation id (system/init). Default: ignored.
+    fn cli_session(&self, _id: &str) {}
 }
 
 /// A running agent task, kept in `AppState::runs` so it can be stopped or approved.
