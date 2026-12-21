@@ -1,0 +1,247 @@
+// Pure reducer over the agent:* events (T1 contract section 4) building the chat transcript.
+import type {
+  AgentApprovalEvent, AgentDeltaEvent, AgentDoneEvent, AgentErrorEvent, AgentStatusEvent, AgentToolEvent,
+  ApprovalDecision, CommandError, RunState, SessionView, ToolPhase,
+} from "../api/types";
+
+export interface UserItem { kind: "user"; id: number; text: string }
+export interface AssistantItem {
+  kind: "assistant"; id: number; text: string; streaming: boolean;
+  /** seq -> text chunks of a streaming bubble, joined in seq order. */
+  parts: Array<[number, string]>;
+}
+export interface ToolItem {
+  kind: "tool"; id: number; callId: string; name: string; input: unknown;
+  phase: ToolPhase; output: string | null; isError: boolean;
+}
+export type ChatItem = UserItem | AssistantItem | ToolItem;
+
+export interface PendingApproval {
+  callId: string; name: string; summary: string; detail: string | null; sessionAllowKey: string;
+  /** Set once the user clicked; the card's buttons are then disabled. */
+  decided: ApprovalDecision | null;
+}
+
+export interface AgentState {
+  items: ChatItem[];
+  approvals: Record<string, PendingApproval>;
+  runId: string | null;
+  /** True between `sending` and the first run id (events may arrive before agent_send resolves). */
+  starting: boolean;
+  sessionId: string | null;
+  runState: RunState | "idle";
+  seenSeq: Record<number, true>;
+  stopReason: string | null;
+  rounds: number | null;
+  error: CommandError | null;
+  nextId: number;
+  /** agent:* actions received while `starting`; replayed on runStarted if their runId matches. */
+  buffered: AgentEventAction[];
+}
+
+export const initialAgentState: AgentState = {
+  items: [], approvals: {}, runId: null, starting: false, sessionId: null, runState: "idle",
+  seenSeq: {}, stopReason: null, rounds: null, error: null, nextId: 1, buffered: [],
+};
+
+export type AgentAction =
+  | { type: "sending"; text: string }
+  | { type: "runStarted"; runId: string; sessionId: string }
+  | { type: "sendFailed"; error: CommandError }
+  | { type: "status"; event: AgentStatusEvent }
+  | { type: "delta"; event: AgentDeltaEvent }
+  | { type: "tool"; event: AgentToolEvent }
+  | { type: "approval"; event: AgentApprovalEvent }
+  | { type: "done"; event: AgentDoneEvent }
+  | { type: "error"; event: AgentErrorEvent }
+  | { type: "approvalSent"; callId: string; decision: ApprovalDecision }
+  | { type: "approvalFailed"; callId: string }
+  | { type: "loadHistory"; view: SessionView }
+  | { type: "newChat" };
+
+type AgentEventAction = Extract<AgentAction, { type: "status" | "delta" | "tool" | "approval" | "done" | "error" }>;
+
+export function isRunning(s: AgentState): boolean {
+  return s.runState === "connecting" || s.runState === "streaming" || s.runState === "awaitingApproval";
+}
+
+const PHASE_RANK: Record<ToolPhase, number> = {
+  requested: 0, awaitingApproval: 1, running: 2, done: 3, denied: 3, error: 3,
+};
+
+function joinParts(parts: Array<[number, string]>): string {
+  return parts.map((p) => p[1]).join("");
+}
+
+/** Closes the streaming bubble (if any) so later deltas open a new one after a tool entry. */
+function finalize(items: ChatItem[]): ChatItem[] {
+  return items.map((it) => (it.kind === "assistant" && it.streaming ? { ...it, streaming: false } : it));
+}
+
+/** Only events of the run this chat started are accepted; the run id comes from the agentSend result. */
+function accepts(s: AgentState, runId: string): boolean {
+  return s.runId !== null && s.runId === runId;
+}
+
+function terminal(state: AgentState["runState"]): boolean {
+  return state === "done" || state === "stopped" || state === "error";
+}
+
+function dropResolvedApprovals(a: Record<string, PendingApproval>, keep: (id: string) => boolean) {
+  const out: Record<string, PendingApproval> = {};
+  for (const k of Object.keys(a)) if (keep(k)) out[k] = a[k];
+  return out;
+}
+
+export function agentReducer(state: AgentState, action: AgentAction): AgentState {
+  if (isEventAction(action) && state.runId === null) {
+    // Before agentSend returns we cannot know which run is ours: buffer, never adopt.
+    return state.starting ? { ...state, buffered: [...state.buffered, action] } : state;
+  }
+  return reduce(state, action);
+}
+
+function isEventAction(a: AgentAction): a is AgentEventAction {
+  return a.type === "status" || a.type === "delta" || a.type === "tool"
+    || a.type === "approval" || a.type === "done" || a.type === "error";
+}
+
+function reduce(state: AgentState, action: AgentAction): AgentState {
+  switch (action.type) {
+    case "sending": {
+      const items = [...finalize(state.items), { kind: "user" as const, id: state.nextId, text: action.text }];
+      return {
+        ...state, items, nextId: state.nextId + 1, runId: null, starting: true, runState: "connecting", buffered: [],
+        seenSeq: {}, approvals: {}, error: null, stopReason: null, rounds: null,
+      };
+    }
+    case "runStarted": {
+      const buffered = state.buffered.filter((b) => b.event.runId === action.runId);
+      const base: AgentState = { ...state, runId: action.runId, sessionId: action.sessionId, starting: false, buffered: [] };
+      return buffered.reduce(reduce, base);
+    }
+    case "sendFailed":
+      return { ...state, buffered: [], starting: false, runState: "error", error: action.error, items: finalize(state.items) };
+    case "status": {
+      const e = action.event;
+      if (!accepts(state, e.runId)) return state;
+      const s = state;
+      if (terminal(s.runState)) return s;
+      if (e.state === "stopped") {
+        return { ...s, runState: "stopped", items: finalize(s.items), approvals: {} };
+      }
+      return { ...s, runState: e.state };
+    }
+    case "delta": {
+      const e = action.event;
+      if (!accepts(state, e.runId)) return state;
+      const s = state;
+      if (s.seenSeq[e.seq]) return s;
+      const seenSeq = { ...s.seenSeq, [e.seq]: true as const };
+      const last = s.items[s.items.length - 1];
+      let items: ChatItem[];
+      if (last && last.kind === "assistant" && last.streaming) {
+        const parts = [...last.parts, [e.seq, e.text] as [number, string]].sort((a, b) => a[0] - b[0]);
+        items = [...s.items.slice(0, -1), { ...last, parts, text: joinParts(parts) }];
+      } else {
+        const parts: Array<[number, string]> = [[e.seq, e.text]];
+        items = [...s.items, { kind: "assistant", id: s.nextId, text: e.text, streaming: true, parts }];
+        return { ...s, items, seenSeq, nextId: s.nextId + 1, runState: terminal(s.runState) ? s.runState : "streaming" };
+      }
+      return { ...s, items, seenSeq, runState: terminal(s.runState) ? s.runState : "streaming" };
+    }
+    case "tool": {
+      const e = action.event;
+      if (!accepts(state, e.runId)) return state;
+      const s = state;
+      const idx = s.items.findIndex((it) => it.kind === "tool" && it.callId === e.callId);
+      let items: ChatItem[];
+      let nextId = s.nextId;
+      if (idx === -1) {
+        items = [...finalize(s.items), {
+          kind: "tool", id: nextId, callId: e.callId, name: e.name, input: e.input,
+          phase: e.phase, output: e.output, isError: e.isError,
+        }];
+        nextId += 1;
+      } else {
+        const cur = s.items[idx] as ToolItem;
+        const advance = PHASE_RANK[e.phase] >= PHASE_RANK[cur.phase];
+        const next: ToolItem = {
+          ...cur,
+          phase: advance ? e.phase : cur.phase,
+          input: e.input ?? cur.input,
+          output: e.output ?? cur.output,
+          isError: advance ? e.isError || cur.isError : cur.isError,
+        };
+        items = s.items.map((it, i) => (i === idx ? next : it));
+      }
+      const resolved = e.phase !== "requested" && e.phase !== "awaitingApproval";
+      const approvals = resolved ? dropResolvedApprovals(s.approvals, (k) => k !== e.callId) : s.approvals;
+      return { ...s, items, nextId, approvals };
+    }
+    case "approval": {
+      const e = action.event;
+      if (!accepts(state, e.runId)) return state;
+      const s = state;
+      const tool = s.items.find((it) => it.kind === "tool" && it.callId === e.callId) as ToolItem | undefined;
+      if (tool && PHASE_RANK[tool.phase] >= PHASE_RANK.running) return s;
+      const prev = s.approvals[e.callId];
+      return {
+        ...s,
+        runState: terminal(s.runState) ? s.runState : "awaitingApproval",
+        approvals: {
+          ...s.approvals,
+          [e.callId]: {
+            callId: e.callId, name: e.name, summary: e.summary, detail: e.detail,
+            sessionAllowKey: e.sessionAllowKey, decided: prev?.decided ?? null,
+          },
+        },
+      };
+    }
+    case "done": {
+      const e = action.event;
+      if (!accepts(state, e.runId)) return state;
+      const s = state;
+      return {
+        ...s, runState: "done", sessionId: e.sessionId, items: finalize(s.items), approvals: {},
+        stopReason: e.stopReason, rounds: e.rounds, starting: false,
+      };
+    }
+    case "error": {
+      const e = action.event;
+      if (!accepts(state, e.runId)) return state;
+      const s = state;
+      return { ...s, runState: "error", error: e.error, items: finalize(s.items), approvals: {}, starting: false };
+    }
+    case "approvalSent": {
+      const cur = state.approvals[action.callId];
+      if (!cur) return state;
+      return { ...state, approvals: { ...state.approvals, [action.callId]: { ...cur, decided: action.decision } } };
+    }
+    case "approvalFailed": {
+      const cur = state.approvals[action.callId];
+      if (!cur) return state;
+      return { ...state, approvals: { ...state.approvals, [action.callId]: { ...cur, decided: null } } };
+    }
+    case "loadHistory": {
+      let id = 1;
+      const items: ChatItem[] = [];
+      for (const m of action.view.items) {
+        if (m.role === "user") {
+          items.push({ kind: "user", id: id++, text: m.text });
+          continue;
+        }
+        if (m.text) items.push({ kind: "assistant", id: id++, text: m.text, streaming: false, parts: [] });
+        for (const tl of m.tools) {
+          items.push({
+            kind: "tool", id: id++, callId: tl.callId, name: tl.name, input: tl.input,
+            phase: tl.isError ? "error" : "done", output: tl.output, isError: tl.isError,
+          });
+        }
+      }
+      return { ...initialAgentState, items, nextId: id, sessionId: action.view.id };
+    }
+    case "newChat":
+      return { ...initialAgentState };
+  }
+}

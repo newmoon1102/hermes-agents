@@ -1,0 +1,104 @@
+//! Sessions, memory, skills and schedules commands (file-backed, see `crate::store`).
+
+use crate::audit::AuditLog;
+use crate::error::{err, CmdResult};
+use crate::model::*;
+use crate::state::AppState;
+use crate::store::schedules::validate_schedule_id;
+use crate::store::sessions::flatten;
+use crate::util::{rfc3339, sha256_hex};
+use tauri::{AppHandle, State};
+
+pub const SESSIONS_CAP: usize = 500;
+
+#[tauri::command]
+pub async fn sessions_list(state: State<'_, AppState>, query: Option<String>) -> Result<Vec<SessionSummary>, CommandError> {
+    let mut v = state.sessions.list()?;
+    if let Some(q) = query.as_deref().map(|q| q.trim().to_lowercase()).filter(|q| !q.is_empty()) {
+        v.retain(|s| s.title.to_lowercase().contains(&q));
+    }
+    v.truncate(SESSIONS_CAP);
+    Ok(v)
+}
+
+#[tauri::command]
+pub async fn session_get(state: State<'_, AppState>, session_id: String) -> Result<SessionView, CommandError> {
+    let f = state.sessions.get(&session_id)?.ok_or_else(|| err(ErrorCode::ENotFound, "session not found"))?;
+    Ok(flatten(&f))
+}
+
+#[tauri::command]
+pub async fn memory_get(state: State<'_, AppState>) -> Result<Vec<MemoryDoc>, CommandError> {
+    state.memory.docs()
+}
+
+/// User-invoked edits need no approval card; they are audit-logged (action `settings_change`).
+fn audit_user_edit(state: &AppState, target: &std::path::Path, text: &str, message: String) -> CmdResult<()> {
+    let mut e = AuditLog::entry(AuditAction::SettingsChange, rfc3339(&(state.clock)()));
+    e.target_path = Some(target.to_string_lossy().to_string());
+    e.hash_after = Some(sha256_hex(text.as_bytes()));
+    e.message = Some(message);
+    state.audit.append(&e)
+}
+
+#[tauri::command]
+pub async fn memory_save(state: State<'_, AppState>, name: String, content: String) -> Result<MemoryDoc, CommandError> {
+    let doc = state.memory.save(&name, &content)?;
+    let path = state.agent_home.join("memories").join(format!("{}.md", doc.name));
+    audit_user_edit(&state, &path, &content, format!("memory {} saved ({} chars)", doc.name, doc.char_count))?;
+    Ok(doc)
+}
+
+#[tauri::command]
+pub async fn skills_list(state: State<'_, AppState>) -> Result<Vec<SkillInfo>, CommandError> {
+    state.skills.infos()
+}
+
+#[tauri::command]
+pub async fn skill_get(state: State<'_, AppState>, name: String) -> Result<SkillDoc, CommandError> {
+    state.skills.doc(&name)
+}
+
+#[tauri::command]
+pub async fn skill_save(state: State<'_, AppState>, name: String, description: String, body: String) -> Result<SkillDoc, CommandError> {
+    let doc = state.skills.save_doc(&name, &description, &body)?;
+    audit_user_edit(&state, std::path::Path::new(&doc.path), &doc.body, format!("skill '{}' saved", doc.name))?;
+    Ok(doc)
+}
+
+#[tauri::command]
+pub async fn schedules_list(state: State<'_, AppState>) -> Result<Vec<Schedule>, CommandError> {
+    state.schedules.list()
+}
+
+#[tauri::command]
+pub async fn schedule_save(state: State<'_, AppState>, input: ScheduleInput) -> Result<Schedule, CommandError> {
+    state.schedules.save(&input)
+}
+
+/// Start the schedule's prompt now as a read-only scheduled run (same recording path as the loop).
+/// EBusy while another scheduled run is active.
+#[tauri::command]
+pub async fn schedule_run_now(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<AgentStarted, CommandError> {
+    validate_schedule_id(&id)?;
+    let s = state.schedules.get(&id)?;
+    let token = state.scheduler_gate.try_acquire().ok_or_else(|| err(ErrorCode::EBusy, "a scheduled run is already in progress"))?;
+    let run = crate::scheduler::launch_scheduled(&app, &s)?; // the token is released if this fails
+    let started = run.started.clone();
+    let (store, clock) = (state.schedules.clone(), state.clock.clone());
+    tauri::async_runtime::spawn(async move {
+        let _token = token;
+        crate::scheduler::run_and_record(&store, &clock, &s, crate::scheduler::RUN_TIMEOUT, run.finish()).await;
+    });
+    Ok(started)
+}
+
+#[tauri::command]
+pub async fn schedule_runs(state: State<'_, AppState>, id: String) -> Result<Vec<ScheduleRun>, CommandError> {
+    state.schedules.list_runs(&id)
+}
+
+#[tauri::command]
+pub async fn schedule_run_read(state: State<'_, AppState>, id: String, file: String) -> Result<String, CommandError> {
+    state.schedules.read_run(&id, &file)
+}

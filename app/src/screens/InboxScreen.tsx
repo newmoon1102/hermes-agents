@@ -10,7 +10,6 @@ import { ErrorPanel } from "../components/ErrorPanel";
 import { Loading } from "../components/Loading";
 import { PlainText } from "../components/PlainText";
 import { errorText, t, toCommandError, type ViKey } from "../i18n/vi";
-import type { ConnStatus } from "../state/connection";
 import {
   approveDecision, approveLabelKey, backupNamePattern, canApproveStatus, canRejectStatus,
   initialInbox, inboxReducer, isCurator,
@@ -40,7 +39,7 @@ function Field({ label, value }: { label: string; value: string | null }) {
   );
 }
 
-export function InboxScreen({ status }: { status: ConnStatus }) {
+export function InboxScreen() {
   const [state, dispatch] = useReducer(inboxReducer, initialInbox);
   const [listLoading, setListLoading] = useState(true);
   const [listError, setListError] = useState<CommandError | null>(null);
@@ -246,7 +245,6 @@ export function InboxScreen({ status }: { status: ConnStatus }) {
 
   const preview = state.preview && block && state.preview.blockRef === block.blockRef ? state.preview : null;
   const ack = block ? isCurator(block) : false;
-  const showOnlineWarn = status === "online" && block !== null && !ack;
 
   const content = (
     <section className="screen" aria-labelledby="inbox-title" ref={bgRef}>
@@ -393,10 +391,6 @@ export function InboxScreen({ status }: { status: ConnStatus }) {
                   </div>
                 )}
 
-                {showOnlineWarn && canApproveStatus(block.status) && (
-                  <p className="notice notice-warn" role="status">{t("inbox.onlineWarn")}</p>
-                )}
-
                 {(canApproveStatus(block.status) || canRejectStatus(block.status)) && (
                   <div className="actions">
                     {canApproveStatus(block.status) && (
@@ -459,7 +453,6 @@ export function InboxScreen({ status }: { status: ConnStatus }) {
             <p className="path">{t("inbox.confirm.target", { path: preview?.targetPath ?? "" })}</p>
             <p className="path">{t("inbox.confirm.backup", { name: backupNamePattern(preview?.targetPath ?? null) })}</p>
             <p>{t("inbox.confirm.match", { n: preview?.matchCount ?? 0 })}</p>
-            {showOnlineWarn && <p className="notice notice-warn">{t("inbox.onlineWarn")}</p>}
           </>
         )}
         <div className="actions">

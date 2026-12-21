@@ -1,10 +1,10 @@
 #![allow(dead_code)]
-//! Shared test helpers: fixtures, temp environments with a fixed clock, collecting chat sink.
+//! Shared test helpers: fixtures, temp environments with a fixed clock, collecting agent sink.
 //! Everything writes inside `tempfile` dirs only.
 
 use chrono::{Local, TimeZone};
 use hermes_companion_lib::audit::AuditLog;
-use hermes_companion_lib::hermes::client::{ChatEvent, ChatSink};
+use hermes_companion_lib::agent::{AgentEvent, AgentSink};
 use hermes_companion_lib::model::*;
 use hermes_companion_lib::proposals::resolve::ApplyCtx;
 use hermes_companion_lib::proposals::service::ProposalService;
@@ -46,7 +46,7 @@ pub const STAMP: &str = "20261216-102030";
 
 pub struct Env {
     pub tmp: tempfile::TempDir,
-    /// Allowed write root (also HERMES_HOME).
+    /// Allowed write root (also AGENT_HOME).
     pub root: PathBuf,
     /// App data dir (audit + inbox), outside the root.
     pub data: PathBuf,
@@ -63,7 +63,7 @@ impl Env {
         std::fs::create_dir_all(&data).unwrap();
         let audit = Arc::new(AuditLog::new(data.join("audit").join("audit.jsonl")));
         let svc = ProposalService::new(data.join("inbox"), audit, fixed_clock());
-        let ctx = ApplyCtx { allowed_roots: vec![root.clone()], hermes_home: root.clone(), home_dir: None, clock: fixed_clock() };
+        let ctx = ApplyCtx { allowed_roots: vec![root.clone()], agent_home: root.clone(), home_dir: None, clock: fixed_clock() };
         Env { tmp, root, data, svc, ctx }
     }
 
@@ -106,11 +106,11 @@ pub fn names_in(dir: &Path) -> Vec<String> {
 
 #[derive(Default)]
 pub struct CollectSink {
-    pub events: Mutex<Vec<ChatEvent>>,
+    pub events: Mutex<Vec<AgentEvent>>,
 }
 
-impl ChatSink for CollectSink {
-    fn emit(&self, ev: ChatEvent) {
+impl AgentSink for CollectSink {
+    fn emit(&self, ev: AgentEvent) {
         self.events.lock().unwrap().push(ev);
     }
 }
@@ -122,7 +122,7 @@ impl CollectSink {
             .unwrap()
             .iter()
             .filter_map(|e| match e {
-                ChatEvent::Delta { text, .. } => Some(text.clone()),
+                AgentEvent::Delta { text, .. } => Some(text.clone()),
                 _ => None,
             })
             .collect()
@@ -134,19 +134,19 @@ impl CollectSink {
             .unwrap()
             .iter()
             .filter_map(|e| match e {
-                ChatEvent::Status(s) => Some(*s),
+                AgentEvent::Status(s) => Some(*s),
                 _ => None,
             })
             .collect()
     }
 
     pub fn has_done(&self) -> bool {
-        self.events.lock().unwrap().iter().any(|e| matches!(e, ChatEvent::Done { .. }))
+        self.events.lock().unwrap().iter().any(|e| matches!(e, AgentEvent::Done { .. }))
     }
 
     pub fn error_code(&self) -> Option<ErrorCode> {
         self.events.lock().unwrap().iter().find_map(|e| match e {
-            ChatEvent::Error(c) => Some(c.code),
+            AgentEvent::Error(c) => Some(c.code),
             _ => None,
         })
     }

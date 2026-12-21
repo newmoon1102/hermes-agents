@@ -1,0 +1,215 @@
+//! `sessions/<id>.json`: `SessionFile` with the Anthropic messages exactly as exchanged.
+
+use super::{ensure_dir, read_text_opt, write_file};
+use crate::agent::{validate_session_id, SessionStore};
+use crate::error::{err, CmdResult};
+use crate::model::*;
+use crate::util::Clock;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+pub const TITLE_MAX: usize = 80;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionFile {
+    pub id: String,
+    pub title: String,
+    pub created_at: String,
+    pub updated_at: String,
+    pub model: String,
+    pub messages: Vec<Value>,
+}
+
+pub struct FileSessionStore {
+    dir: PathBuf,
+    clock: Clock,
+    lock: Mutex<()>,
+}
+
+fn user_text(content: &Value) -> String {
+    match content {
+        Value::String(s) => s.clone(),
+        Value::Array(a) => a
+            .iter()
+            .filter(|b| b.get("type").and_then(|t| t.as_str()) == Some("text"))
+            .filter_map(|b| b.get("text").and_then(|t| t.as_str()))
+            .collect::<Vec<_>>()
+            .join(""),
+        _ => String::new(),
+    }
+}
+
+/// Title = first non-empty line of the first user text, at most 80 chars; `fallback` if there is none.
+pub fn title_from(messages: &[Value], fallback: &str) -> String {
+    let first = messages
+        .iter()
+        .filter(|m| m.get("role").and_then(|r| r.as_str()) == Some("user"))
+        .map(|m| user_text(&m["content"]))
+        .find(|t| !t.trim().is_empty())
+        .unwrap_or_default();
+    let line = first.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+    let t: String = line.chars().take(TITLE_MAX).collect();
+    if !t.is_empty() {
+        return t;
+    }
+    let f: String = fallback.trim().chars().take(TITLE_MAX).collect();
+    if f.is_empty() { "New chat".to_string() } else { f }
+}
+
+impl FileSessionStore {
+    pub fn new(agent_home: impl Into<PathBuf>, clock: Clock) -> Self {
+        FileSessionStore { dir: agent_home.into().join("sessions"), clock, lock: Mutex::new(()) }
+    }
+
+    fn path(&self, id: &str) -> CmdResult<PathBuf> {
+        validate_session_id(id)?;
+        Ok(self.dir.join(format!("{id}.json")))
+    }
+
+    /// The whole file. `Ok(None)` when it does not exist; a corrupt file is `EParse` and is not touched.
+    pub fn get(&self, id: &str) -> CmdResult<Option<SessionFile>> {
+        let path = self.path(id)?;
+        let Some(text) = read_text_opt(&path)? else { return Ok(None) };
+        let f: SessionFile = serde_json::from_str(&text).map_err(|e| err(ErrorCode::EParse, format!("session file {id} is corrupt: {e}")))?;
+        if f.id != id {
+            return Err(err(ErrorCode::EParse, format!("session file {id} has a different id inside")));
+        }
+        Ok(Some(f))
+    }
+
+    /// Summaries of every readable session (corrupt or foreign files are skipped), newest first.
+    pub fn list(&self) -> CmdResult<Vec<SessionSummary>> {
+        let rd = match std::fs::read_dir(&self.dir) {
+            Ok(r) => r,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(crate::model::CommandError::io("list sessions", &e)),
+        };
+        let mut out: Vec<SessionSummary> = Vec::new();
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            let Some(id) = name.strip_suffix(".json") else { continue };
+            if validate_session_id(id).is_err() {
+                continue;
+            }
+            if let Ok(Some(f)) = self.get(id) {
+                out.push(SessionSummary {
+                    id: f.id,
+                    title: f.title,
+                    created_at: f.created_at,
+                    updated_at: f.updated_at,
+                    model: f.model,
+                    message_count: f.messages.len() as u32,
+                });
+            }
+        }
+        let key = |s: &SessionSummary| chrono::DateTime::parse_from_rfc3339(&s.updated_at).map(|d| d.timestamp_millis()).unwrap_or(i64::MIN);
+        out.sort_by(|a, b| key(b).cmp(&key(a)).then_with(|| b.updated_at.cmp(&a.updated_at)));
+        Ok(out)
+    }
+}
+
+impl SessionStore for FileSessionStore {
+    fn load(&self, id: &str) -> CmdResult<Option<Vec<Value>>> {
+        let _g = self.lock.lock().unwrap_or_else(|p| p.into_inner());
+        Ok(self.get(id)?.map(|f| f.messages))
+    }
+
+    fn save(&self, id: &str, title: &str, model: &str, messages: &[Value]) -> CmdResult<()> {
+        let path = self.path(id)?;
+        let _g = self.lock.lock().unwrap_or_else(|p| p.into_inner());
+        let now = crate::util::rfc3339(&(self.clock)());
+        // An existing corrupt file stops the save (EParse) instead of being overwritten.
+        let created_at = self.get(id)?.map(|f| f.created_at).unwrap_or_else(|| now.clone());
+        let file = SessionFile {
+            id: id.to_string(),
+            title: title_from(messages, title),
+            created_at,
+            updated_at: now,
+            model: model.to_string(),
+            messages: messages.to_vec(),
+        };
+        let bytes = serde_json::to_vec_pretty(&file).map_err(|e| err(ErrorCode::EIo, format!("serialize session: {e}")))?;
+        ensure_dir(&self.dir)?;
+        // Sessions are rewritten after every round: atomic write without a backup copy per round.
+        write_file(&path, &bytes, false, &self.clock)
+    }
+}
+
+fn block_type(b: &Value) -> &str {
+    b.get("type").and_then(|t| t.as_str()).unwrap_or("")
+}
+
+fn result_text(content: &Value) -> String {
+    match content {
+        Value::String(s) => s.clone(),
+        Value::Array(a) => a.iter().filter_map(|b| b.get("text").and_then(|t| t.as_str())).collect::<Vec<_>>().join("\n"),
+        Value::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
+/// Flatten API messages for display: text joined, thinking skipped, each `tool_use` paired with the
+/// `tool_result` of the same id that follows it.
+pub fn flatten(f: &SessionFile) -> SessionView {
+    let mut items: Vec<ViewMessage> = Vec::new();
+    let mut by_id: HashMap<String, (usize, usize)> = HashMap::new();
+    for m in &f.messages {
+        let role = m.get("role").and_then(|r| r.as_str()).unwrap_or("");
+        let content = &m["content"];
+        match (role, content) {
+            ("user", Value::String(s)) => items.push(ViewMessage { role: "user".into(), text: s.clone(), tools: vec![] }),
+            ("user", Value::Array(blocks)) => {
+                let mut text = String::new();
+                for b in blocks {
+                    match block_type(b) {
+                        "text" => text.push_str(b.get("text").and_then(|t| t.as_str()).unwrap_or("")),
+                        "tool_result" => {
+                            let id = b.get("tool_use_id").and_then(|t| t.as_str()).unwrap_or("");
+                            if let Some((i, j)) = by_id.get(id).copied() {
+                                let t = &mut items[i].tools[j];
+                                t.output = Some(result_text(&b["content"]));
+                                t.is_error = b.get("is_error").and_then(|e| e.as_bool()).unwrap_or(false);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                if !text.trim().is_empty() {
+                    items.push(ViewMessage { role: "user".into(), text, tools: vec![] });
+                }
+            }
+            ("assistant", Value::String(s)) => items.push(ViewMessage { role: "assistant".into(), text: s.clone(), tools: vec![] }),
+            ("assistant", Value::Array(blocks)) => {
+                let mut text = String::new();
+                let mut tools = Vec::new();
+                for b in blocks {
+                    match block_type(b) {
+                        "text" => text.push_str(b.get("text").and_then(|t| t.as_str()).unwrap_or("")),
+                        "tool_use" => tools.push(ViewTool {
+                            call_id: b.get("id").and_then(|t| t.as_str()).unwrap_or("").to_string(),
+                            name: b.get("name").and_then(|t| t.as_str()).unwrap_or("").to_string(),
+                            input: b.get("input").cloned().unwrap_or(Value::Null),
+                            output: None,
+                            is_error: false,
+                        }),
+                        _ => {} // thinking / redacted_thinking and unknown blocks are not shown
+                    }
+                }
+                if text.trim().is_empty() && tools.is_empty() {
+                    continue;
+                }
+                let idx = items.len();
+                for (j, t) in tools.iter().enumerate() {
+                    by_id.insert(t.call_id.clone(), (idx, j));
+                }
+                items.push(ViewMessage { role: "assistant".into(), text, tools });
+            }
+            _ => {}
+        }
+    }
+    SessionView { id: f.id.clone(), title: f.title.clone(), created_at: f.created_at.clone(), updated_at: f.updated_at.clone(), model: f.model.clone(), items }
+}

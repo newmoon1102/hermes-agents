@@ -1,0 +1,142 @@
+//! Settings: old Hermes-era settings.json still loads, defaults fill, bounds are validated.
+
+use hermes_companion_lib::model::*;
+use hermes_companion_lib::settings::{default_settings, load, save, validate};
+
+const OLD_FILE: &str = r#"{
+  "chatProvider": "hermes",
+  "anthropicModel": "claude-sonnet-5-5",
+  "apiBaseUrl": "http://127.0.0.1:8642",
+  "dashboardBaseUrl": null,
+  "dashboardAuth": {"kind": "none", "name": null},
+  "allowRemote": false,
+  "hermesHome": "/home/u/.hermes",
+  "profile": null,
+  "allowedRoots": ["/tmp/some-old-root"],
+  "model": null,
+  "sendFullHistory": true,
+  "connectTimeoutSecs": 15,
+  "streamIdleTimeoutSecs": 90,
+  "theme": "dark",
+  "endpoints": {"health": "/health"}
+}"#;
+
+#[test]
+fn old_settings_file_loads_and_defaults_fill() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("settings.json");
+    std::fs::write(&p, OLD_FILE).unwrap();
+    let s = load(&p);
+    // Kept keys survive.
+    assert_eq!(s.anthropic_model, "claude-sonnet-5-5");
+    assert_eq!(s.allowed_roots, ["/tmp/some-old-root"]);
+    assert_eq!(s.connect_timeout_secs, 15);
+    assert_eq!(s.stream_idle_timeout_secs, 90);
+    assert_eq!(s.theme, Theme::Dark);
+    // New keys get defaults.
+    assert!(s.shell_enabled && s.inject_memory && s.schedules_enabled);
+    assert_eq!(s.shell_timeout_secs, 60);
+    assert_eq!(s.max_tool_rounds, 25);
+}
+
+#[test]
+fn partial_and_empty_files_use_defaults() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("settings.json");
+    std::fs::write(&p, "{}").unwrap();
+    let s = load(&p);
+    assert_eq!(s.anthropic_model, "claude-opus-5-5");
+    assert!(s.allowed_roots.is_empty());
+    // Missing and corrupt files fall back to defaults too.
+    assert_eq!(load(&dir.path().join("missing.json")).max_tool_rounds, 25);
+    std::fs::write(&p, "not json").unwrap();
+    assert_eq!(load(&p).shell_timeout_secs, 60);
+}
+
+#[test]
+fn save_round_trips_without_old_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("settings.json");
+    let mut s = default_settings();
+    s.max_tool_rounds = 7;
+    save(&p, &s).unwrap();
+    let text = std::fs::read_to_string(&p).unwrap();
+    assert!(!text.to_lowercase().contains("hermes"), "{text}");
+    assert_eq!(load(&p).max_tool_rounds, 7);
+}
+
+fn code(s: &AppSettings) -> Option<ErrorCode> {
+    validate(s).err().map(|e| e.code)
+}
+
+#[test]
+fn defaults_validate_and_bounds_are_enforced() {
+    assert_eq!(code(&default_settings()), None);
+    let mut s = default_settings();
+    s.shell_timeout_secs = 0;
+    assert_eq!(code(&s), Some(ErrorCode::EConfig));
+    s.shell_timeout_secs = 301;
+    assert_eq!(code(&s), Some(ErrorCode::EConfig));
+    s.shell_timeout_secs = 300;
+    assert_eq!(code(&s), None);
+    s.max_tool_rounds = 0;
+    assert_eq!(code(&s), Some(ErrorCode::EConfig));
+    s.max_tool_rounds = 101;
+    assert_eq!(code(&s), Some(ErrorCode::EConfig));
+    s.max_tool_rounds = 100;
+    assert_eq!(code(&s), None);
+    s.connect_timeout_secs = 0;
+    assert_eq!(code(&s), Some(ErrorCode::EConfig));
+    s.connect_timeout_secs = 10;
+    s.stream_idle_timeout_secs = 3601;
+    assert_eq!(code(&s), Some(ErrorCode::EConfig));
+}
+
+#[test]
+fn model_and_roots_are_validated() {
+    let mut s = default_settings();
+    s.anthropic_model = "bad model!".into();
+    assert_eq!(code(&s), Some(ErrorCode::EConfig));
+    s.anthropic_model = "".into();
+    assert_eq!(code(&s), Some(ErrorCode::EConfig));
+    let mut s = default_settings();
+    s.allowed_roots = vec!["relative/path".into()];
+    assert_eq!(code(&s), Some(ErrorCode::EConfig));
+    s.allowed_roots = vec![std::env::temp_dir().join("some-workspace").to_string_lossy().to_string()];
+    assert_eq!(code(&s), None);
+}
+
+/// F9: an allowed root that contains the app's config or data dir is rejected (EConfig).
+#[test]
+fn f9_settings_reject_root_containing_app_dirs() {
+    use hermes_companion_lib::settings::validate_roots_exclude;
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg = tmp.path().join("cfg");
+    let data = tmp.path().join("data");
+    std::fs::create_dir_all(&cfg).unwrap();
+    std::fs::create_dir_all(&data).unwrap();
+    let prot = vec![cfg.clone(), data.clone()];
+    let mut s = default_settings();
+    s.allowed_roots = vec![tmp.path().to_string_lossy().to_string()];
+    assert_eq!(validate_roots_exclude(&s, &prot).unwrap_err().code, ErrorCode::EConfig);
+    s.allowed_roots = vec![data.to_string_lossy().to_string()];
+    assert_eq!(validate_roots_exclude(&s, &prot).unwrap_err().code, ErrorCode::EConfig, "the data dir itself");
+    let other = tmp.path().join("work");
+    std::fs::create_dir_all(&other).unwrap();
+    s.allowed_roots = vec![other.to_string_lossy().to_string()];
+    assert!(validate_roots_exclude(&s, &prot).is_ok());
+}
+
+/// F8: ANTHROPIC_API_KEY wins; the old HERMES_COMPANION_ANTHROPIC_KEY is a read-only fallback.
+#[test]
+fn f8_legacy_env_var_is_a_fallback() {
+    use hermes_companion_lib::secrets::pick_env;
+    let slot = SecretSlotName::AnthropicKey;
+    let only_old = |n: &str| (n == "HERMES_COMPANION_ANTHROPIC_KEY").then(|| "old".to_string());
+    assert_eq!(pick_env(slot, only_old).as_deref(), Some("old"));
+    let both = |n: &str| Some(if n == "ANTHROPIC_API_KEY" { "new" } else { "old" }.to_string());
+    assert_eq!(pick_env(slot, both).as_deref(), Some("new"));
+    let blank_new = |n: &str| Some(if n == "ANTHROPIC_API_KEY" { "  " } else { "old" }.to_string());
+    assert_eq!(pick_env(slot, blank_new).as_deref(), Some("old"));
+    assert_eq!(pick_env(slot, |_| None), None);
+}

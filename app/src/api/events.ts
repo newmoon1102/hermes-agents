@@ -1,30 +1,27 @@
-// Typed event helpers for the 5 Tauri events (T2 section 3.2). Each returns an unlisten function.
+// Typed event helpers for the 6 agent:* Tauri events (T1 contract section 4). Each returns an unlisten function.
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
-  ChatDeltaEvent, ChatToolEvent, ChatDoneEvent, ChatErrorEvent, RunStatusEvent,
-  TaskEventPayload, TaskEndPayload,
+  AgentApprovalEvent, AgentDeltaEvent, AgentDoneEvent, AgentErrorEvent, AgentStatusEvent, AgentToolEvent,
 } from "./types";
 
 export const EVENT_NAMES = {
-  chatDelta: "chat:delta",
-  chatTool: "chat:tool",
-  chatDone: "chat:done",
-  chatError: "chat:error",
-  runStatus: "run:status",
+  status: "agent:status",
+  delta: "agent:delta",
+  tool: "agent:tool",
+  approval: "agent:approval",
+  done: "agent:done",
+  error: "agent:error",
 } as const;
 
-export const onChatDelta = (cb: (e: ChatDeltaEvent) => void): Promise<UnlistenFn> =>
-  listen<ChatDeltaEvent>(EVENT_NAMES.chatDelta, (ev) => cb(ev.payload));
-export const onChatTool = (cb: (e: ChatToolEvent) => void): Promise<UnlistenFn> =>
-  listen<ChatToolEvent>(EVENT_NAMES.chatTool, (ev) => cb(ev.payload));
-export const onChatDone = (cb: (e: ChatDoneEvent) => void): Promise<UnlistenFn> =>
-  listen<ChatDoneEvent>(EVENT_NAMES.chatDone, (ev) => cb(ev.payload));
-export const onChatError = (cb: (e: ChatErrorEvent) => void): Promise<UnlistenFn> =>
-  listen<ChatErrorEvent>(EVENT_NAMES.chatError, (ev) => cb(ev.payload));
-export const onRunStatus = (cb: (e: RunStatusEvent) => void): Promise<UnlistenFn> =>
-  listen<RunStatusEvent>(EVENT_NAMES.runStatus, (ev) => cb(ev.payload));
-
-export const onTaskEvent = (cb: (e: TaskEventPayload) => void): Promise<UnlistenFn> =>
-  listen<TaskEventPayload>("task:event", (ev) => cb(ev.payload));
-export const onTaskEnd = (cb: (e: TaskEndPayload) => void): Promise<UnlistenFn> =>
-  listen<TaskEndPayload>("task:end", (ev) => cb(ev.payload));
+export const onAgentStatus = (cb: (e: AgentStatusEvent) => void): Promise<UnlistenFn> =>
+  listen<AgentStatusEvent>(EVENT_NAMES.status, (ev) => cb(ev.payload));
+export const onAgentDelta = (cb: (e: AgentDeltaEvent) => void): Promise<UnlistenFn> =>
+  listen<AgentDeltaEvent>(EVENT_NAMES.delta, (ev) => cb(ev.payload));
+export const onAgentTool = (cb: (e: AgentToolEvent) => void): Promise<UnlistenFn> =>
+  listen<AgentToolEvent>(EVENT_NAMES.tool, (ev) => cb(ev.payload));
+export const onAgentApproval = (cb: (e: AgentApprovalEvent) => void): Promise<UnlistenFn> =>
+  listen<AgentApprovalEvent>(EVENT_NAMES.approval, (ev) => cb(ev.payload));
+export const onAgentDone = (cb: (e: AgentDoneEvent) => void): Promise<UnlistenFn> =>
+  listen<AgentDoneEvent>(EVENT_NAMES.done, (ev) => cb(ev.payload));
+export const onAgentError = (cb: (e: AgentErrorEvent) => void): Promise<UnlistenFn> =>
+  listen<AgentErrorEvent>(EVENT_NAMES.error, (ev) => cb(ev.payload));

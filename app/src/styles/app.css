@@ -144,3 +144,20 @@ legend { font-weight: 600; padding: 0 0.4rem; }
 .badge-completed { border-color: var(--ok); color: var(--ok); }
 .badge-failed, .badge-interrupted { border-color: var(--danger); color: var(--danger); }
 .badge-waiting_for_approval { border-style: dashed; font-weight: 600; }
+
+/* Chat: tool timeline and approval cards */
+.tool-entry { display: flex; flex-direction: column; gap: 0.4rem; max-width: 90%; }
+.tool-list { list-style: none; margin: 0; padding: 0; }
+.tool-card { border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
+.tool-card-failed { border-color: var(--danger); }
+.tool-card-head { display: flex; gap: 0.6rem; align-items: center; width: 100%; text-align: left; border: 0; background: transparent; }
+.tool-name { font-family: var(--mono); font-weight: 600; }
+.tool-summary { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.chip { border: 1px solid var(--border); border-radius: 999px; padding: 0 0.5rem; font-size: 0.8rem; white-space: nowrap; }
+.tool-card-body { padding: 0 0.75rem 0.5rem; }
+.tool-sub { margin: 0.4rem 0 0; font-size: 0.85rem; color: var(--muted); }
+.approval-card { border: 2px solid var(--accent); border-radius: 8px; padding: 0.5rem 0.75rem; background: var(--surface); }
+.approval-title { margin: 0 0 0.25rem; font-size: 1rem; }
+.approval-summary { margin: 0.25rem 0; overflow-wrap: anywhere; }
+.approval-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.5rem; }
+.approval-hint { margin: 0.25rem 0 0; font-size: 0.85rem; color: var(--muted); }

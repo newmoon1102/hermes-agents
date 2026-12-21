@@ -20,7 +20,7 @@ const p7 = block({ blockId: "P7", status: "rejected" });
 const document = doc([p1, p2, a1, p3, p4, p5, p6, p7]);
 
 const applyEntry: AuditEntry = {
-  id: "audit-apply-9", ts: "t", actor: "u@hermes-companion", action: "apply", blockRef: "d1#P3", sourcePath: null, sourceSha256: null,
+  id: "audit-apply-9", ts: "t", actor: "u@local", action: "apply", blockRef: "d1#P3", sourcePath: null, sourceSha256: null,
   targetPath: "C:\\t.md", hashBefore: "a", hashAfter: "b", backupPath: "C:\\t.md.bak.1", reason: null, result: "ok", errorCode: null, message: null,
 };
 
@@ -39,7 +39,7 @@ function setup() {
         return preview(String(args?.blockRef));
       case "proposal_approve":
         return { auditId: "audit-1", blockRef: args?.blockRef, status: args?.blockRef === "d1#A1" ? "acknowledged" : "applied",
-          targetPath: "C:\\hermes\\skills\\demo\\SKILL.md", backupPath: "C:\\hermes\\skills\\demo\\SKILL.md.bak.20261216-100000", hashBefore: "h1", hashAfter: "h2" };
+          targetPath: "C:\\agent\\skills\\demo\\SKILL.md", backupPath: "C:\\agent\\skills\\demo\\SKILL.md.bak.20261216-100000", hashBefore: "h1", hashAfter: "h2" };
       case "proposal_reject": return { auditId: "audit-2", blockRef: args?.blockRef, status: "rejected" };
       case "audit_list": return { items: [applyEntry], total: 1, path: "audit.jsonl" };
       case "apply_undo": return { auditId: "audit-3", blockRef: "d1#P3", status: "undone", targetPath: null, backupPath: null, hashBefore: null, hashAfter: null };
@@ -56,25 +56,25 @@ async function openBlock(id: string) {
 describe("InboxScreen", () => {
   it("shows_empty_state", async () => {
     installIpc((cmd) => (cmd === "proposals_list" ? [] : null));
-    render(<InboxScreen status="online" />);
+    render(<InboxScreen />);
     expect(await screen.findByText(/Chưa có đề xuất/)).toBeInTheDocument();
   });
 
   it("approve_with_confirm: diff and target first, explicit confirm, then applied", async () => {
     const ipc = setup();
-    render(<InboxScreen status="offline" />);
+    render(<InboxScreen />);
     await openBlock("P1");
     const diff = await screen.findByRole("group", { name: "So sánh thay đổi" });
     expect(within(diff).getByLabelText("thêm")).toHaveTextContent("+");
     expect(within(diff).getByLabelText("xóa")).toHaveTextContent("-");
-    expect(screen.getByText(/C:\\hermes\\skills\\demo\\SKILL\.md/)).toBeInTheDocument();
+    expect(screen.getByText(/C:\\agent\\skills\\demo\\SKILL\.md/)).toBeInTheDocument();
 
     const approve = screen.getByRole("button", { name: "Duyệt" });
     expect(approve).toBeEnabled();
     fireEvent.click(approve);
     const dialog = await screen.findByRole("dialog");
     expect(dialog).toHaveTextContent("SKILL.md.bak.YYYYMMDD-HHMMSS");
-    expect(dialog).toHaveTextContent("C:\\hermes\\skills\\demo\\SKILL.md");
+    expect(dialog).toHaveTextContent("C:\\agent\\skills\\demo\\SKILL.md");
     // Nothing written until the explicit confirm click.
     expect(ipc.count("proposal_approve")).toBe(0);
 
@@ -87,12 +87,12 @@ describe("InboxScreen", () => {
 
   it("refused_proposal_disabled with the reason shown", async () => {
     const ipc = setup();
-    render(<InboxScreen status="offline" />);
+    render(<InboxScreen />);
     await openBlock("P2");
     const alert = await screen.findByText(/Không thể áp dụng vì/);
     const panel = alert.closest("div") as HTMLElement;
     expect(panel).toHaveTextContent("E_READ_ONLY_TARGET");
-    expect(panel).toHaveTextContent("Skill đồng bộ là bản cache chỉ đọc");
+    expect(panel).toHaveTextContent("Đích này chỉ đọc");
     expect(screen.getByRole("button", { name: "Duyệt" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Duyệt" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -101,7 +101,7 @@ describe("InboxScreen", () => {
 
   it("reject calls proposal_reject only", async () => {
     const ipc = setup();
-    render(<InboxScreen status="offline" />);
+    render(<InboxScreen />);
     await openBlock("P1");
     await screen.findByRole("group", { name: "So sánh thay đổi" });
     fireEvent.change(screen.getByLabelText("Lý do từ chối (tùy chọn)"), { target: { value: "không cần" } });
@@ -114,7 +114,7 @@ describe("InboxScreen", () => {
 
   it("undo finds the apply audit entry and calls apply_undo", async () => {
     const ipc = setup();
-    render(<InboxScreen status="offline" />);
+    render(<InboxScreen />);
     await openBlock("P3");
     fireEvent.click(await screen.findByRole("button", { name: "Hoàn tác" }));
     await waitFor(() => expect(ipc.count("apply_undo")).toBe(1));
@@ -124,7 +124,7 @@ describe("InboxScreen", () => {
 
   it("undo after approve in the same session reuses the apply audit id", async () => {
     const ipc = setup();
-    render(<InboxScreen status="offline" />);
+    render(<InboxScreen />);
     await openBlock("P1");
     await screen.findByRole("group", { name: "So sánh thay đổi" });
     fireEvent.click(screen.getByRole("button", { name: "Duyệt" }));
@@ -137,7 +137,7 @@ describe("InboxScreen", () => {
 
   it("curator block is acknowledge-only: no preview, no file diff", async () => {
     const ipc = setup();
-    render(<InboxScreen status="online" />);
+    render(<InboxScreen />);
     await openBlock("A1");
     expect(await screen.findByText("Chỉ tham khảo")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Duyệt" })).not.toBeInTheDocument();
@@ -150,16 +150,9 @@ describe("InboxScreen", () => {
     expect(await screen.findByText("Đã ghi nhận.")).toBeInTheDocument();
   });
 
-  it("warns before writing while Hermes is online", async () => {
-    setup();
-    render(<InboxScreen status="online" />);
-    await openBlock("P1");
-    await screen.findByRole("group", { name: "So sánh thay đổi" });
-    expect(screen.getByText(/Hermes đang chạy; ghi đồng thời chưa được xác nhận là an toàn/)).toBeInTheDocument();
-  });
   it("failed block can be retried (preview + approve) and rejected", async () => {
     const ipc = setup();
-    render(<InboxScreen status="offline" />);
+    render(<InboxScreen />);
     await openBlock("P4");
     await screen.findByRole("group", { name: "So sánh thay đổi" });
     expect(ipc.last("proposal_preview")?.args).toEqual({ blockRef: "d1#P4" });
@@ -172,7 +165,7 @@ describe("InboxScreen", () => {
 
   it("undone block can be approved again but not rejected", async () => {
     const ipc = setup();
-    render(<InboxScreen status="offline" />);
+    render(<InboxScreen />);
     await openBlock("P5");
     await screen.findByRole("group", { name: "So sánh thay đổi" });
     expect(ipc.count("proposal_preview")).toBe(1);
@@ -182,7 +175,7 @@ describe("InboxScreen", () => {
 
   it("invalid block can only be rejected; rejected block has no actions", async () => {
     const ipc = setup();
-    render(<InboxScreen status="offline" />);
+    render(<InboxScreen />);
     await openBlock("P6");
     expect(await screen.findByRole("button", { name: "Từ chối" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Duyệt" })).not.toBeInTheDocument();
@@ -194,7 +187,7 @@ describe("InboxScreen", () => {
 
   it("confirm dialog is modal: inert background, Tab trapped, Escape closes, focus restored", async () => {
     const ipc = setup();
-    render(<InboxScreen status="offline" />);
+    render(<InboxScreen />);
     await openBlock("P1");
     await screen.findByRole("group", { name: "So sánh thay đổi" });
     const trigger = screen.getByRole("button", { name: "Duyệt" });

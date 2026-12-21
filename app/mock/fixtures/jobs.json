@@ -1,4 +1,0 @@
-{ "jobs": [
-  { "id": "job-1", "name": "daily-summary", "schedule": "0 9 * * *", "enabled": true, "last_run_at": "2026-12-15T09:00:00+07:00", "next_run_at": "2026-12-16T09:00:00+07:00" },
-  { "id": "job-2", "name": "weekly-cleanup", "schedule": "0 3 * * 0", "enabled": false, "last_run_at": null, "next_run_at": null }
-] }

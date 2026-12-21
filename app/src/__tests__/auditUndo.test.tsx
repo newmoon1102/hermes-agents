@@ -1,5 +1,7 @@
+import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { canUndoEntry } from "../screens/AuditScreen";
+import { installIpc } from "../test/ipc";
+import { AuditScreen, canUndoEntry } from "../screens/AuditScreen";
 import type { AuditEntry } from "../api/types";
 
 const e = (id: string, action: AuditEntry["action"], over: Partial<AuditEntry> = {}): AuditEntry =>
@@ -23,5 +25,19 @@ describe("canUndoEntry", () => {
   it("hides undo for failed results and other actions", () => {
     expect(canUndoEntry([e("i", "apply_intent", { result: "error" })], 0)).toBe(false);
     expect(canUndoEntry([e("r", "reject")], 0)).toBe(false);
+  });
+});
+
+describe("AuditScreen agent actions", () => {
+  it("lists agent_* entries with Vietnamese labels and no undo", async () => {
+    const actions = ["agent_write", "agent_command", "agent_skill", "agent_memory", "agent_denied"] as const;
+    installIpc((cmd) => (cmd === "audit_list"
+      ? { items: actions.map((a, i) => e(`id${i}`, a, { blockRef: null })), total: 5, path: "p" }
+      : null));
+    render(<AuditScreen />);
+    for (const label of ["Agent ghi tệp", "Agent chạy lệnh", "Agent lưu kỹ năng", "Agent ghi bộ nhớ", "Agent bị từ chối"]) {
+      expect(await screen.findByText(label)).toBeInTheDocument();
+    }
+    expect(screen.queryByRole("button", { name: "Hoàn tác" })).toBeNull();
   });
 });
