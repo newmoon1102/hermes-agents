@@ -447,6 +447,8 @@ export const vi = {
   "skills.upload.confirm": "Cài đặt skill",
   "skills.upload.cancel": "Hủy tải lên",
   "skills.upload.done": "Đã cài kỹ năng {n}.",
+  "skills.upload.failed": "Không cài được kỹ năng {n}.",
+  "skills.upload.dismiss": "Đóng thông báo lỗi cài đặt {n}",
   "schedules.invalidName": "Cần nhập tên lịch.",
   "schedules.invalidPrompt": "Cần nhập yêu cầu cho agent.",
   "schedules.invalidInterval": "Chu kỳ phải là số nguyên từ 5 đến 10080 phút.",

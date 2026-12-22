@@ -175,6 +175,98 @@ describe("Skill upload flow", () => {
     expect(screen.getByDisplayValue("nội dung")).toBeInTheDocument();
   });
 
+  describe("install failure notice (F6)", () => {
+    const failing = (failWith = { code: "io", message: "could not write 'ref/a.md': disk full" }) =>
+      installIpc((cmd, args) => {
+        if (cmd === "skills_list") return [{ name: "other", description: "o", updatedAt: null }];
+        if (cmd === "skill_import") {
+          if (args?.dryRun) return report({ name: "demo-skill" });
+          throw failWith;
+        }
+        if (cmd === "skill_get") return doc(String(args?.name));
+        return null;
+      });
+    const install = async () => {
+      await upload(mkFile("demo.md"));
+      fireEvent.click(await screen.findByRole("button", { name: "Cài đặt skill" }));
+      return screen.findByRole("alert");
+    };
+
+    it("names the skill and is an alert", async () => {
+      failing();
+      render(<SkillsScreen />);
+      const alert = await install();
+      expect(alert).toHaveTextContent("Không cài được kỹ năng demo-skill.");
+      expect(alert).toHaveTextContent(/disk full/);
+    });
+
+    it("stays visible after selecting another skill", async () => {
+      failing();
+      render(<SkillsScreen />);
+      await install();
+      fireEvent.click(await screen.findByRole("button", { name: /other/ }));
+      await screen.findByDisplayValue("nội dung");
+      expect(screen.getByRole("alert")).toHaveTextContent("Không cài được kỹ năng demo-skill.");
+    });
+
+    it("can be dismissed with a button", async () => {
+      failing();
+      render(<SkillsScreen />);
+      await install();
+      fireEvent.click(screen.getByRole("button", { name: "Đóng thông báo lỗi cài đặt demo-skill" }));
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+
+    it("survives leaving and re-entering the Skills screen", async () => {
+      failing();
+      const first = render(<SkillsScreen />);
+      await install();
+      first.unmount();
+      render(<SkillsScreen />);
+      expect(await screen.findByRole("alert")).toHaveTextContent("Không cài được kỹ năng demo-skill.");
+    });
+
+    it("shows the failure when the install fails after the user left the screen and came back", async () => {
+      let fail: (e: unknown) => void = () => {};
+      const gate = new Promise<void>((_, rej) => { fail = rej; });
+      installIpc(async (cmd, args) => {
+        if (cmd === "skills_list") return [];
+        if (cmd === "skill_import") {
+          if (args?.dryRun) return report({ name: "demo-skill" });
+          await gate;
+        }
+        return null;
+      });
+      const first = render(<SkillsScreen />);
+      await upload(mkFile("demo.md"));
+      fireEvent.click(await screen.findByRole("button", { name: "Cài đặt skill" }));
+      first.unmount();
+      fail({ code: "io", message: "disk full after 1 of 3 files" });
+      await gate.catch(() => {});
+      render(<SkillsScreen />);
+      expect(await screen.findByRole("alert")).toHaveTextContent("Không cài được kỹ năng demo-skill.");
+    });
+
+    it("is cleared by a later successful install of the same skill", async () => {
+      let ok = false;
+      installIpc((cmd, args) => {
+        if (cmd === "skills_list") return [];
+        if (cmd === "skill_import") {
+          if (args?.dryRun) return report({ name: "demo-skill" });
+          if (!ok) throw { code: "io", message: "disk full" };
+          return report({ name: "demo-skill", installed: true });
+        }
+        if (cmd === "skill_get") return doc("demo-skill");
+        return null;
+      });
+      render(<SkillsScreen />);
+      await install();
+      ok = true;
+      fireEvent.click(await screen.findByRole("button", { name: "Cài đặt skill" }));
+      await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    });
+  });
+
   it("a stale completion does not discard a second upload's preview", async () => {
     let release: () => void = () => {};
     const gate = new Promise<void>((r) => { release = r; });

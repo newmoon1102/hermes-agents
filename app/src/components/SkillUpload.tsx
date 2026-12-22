@@ -21,7 +21,7 @@ interface Pending { fileName: string; data: string; report: SkillImportReport; }
 
 /** Upload a .skill/.md file: dry-run preview, then confirm. All file-derived text is rendered as text. */
 export function SkillUpload({ onInstalled, onFailed, onClose }: {
-  onInstalled: (name: string) => void; onFailed?: (error: CommandError) => void; onClose: () => void;
+  onInstalled: (name: string) => void; onFailed?: (error: CommandError, name: string) => void; onClose: () => void;
 }) {
   const inputId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -72,8 +72,8 @@ export function SkillUpload({ onInstalled, onFailed, onClose }: {
       onInstalled(done.name);
     } catch (e) {
       const err = toCommandError(e);
-      setError(err);
-      onFailed?.(err);
+      // With a screen-level handler the failure is shown there (naming the skill); otherwise show it inline.
+      if (onFailed) onFailed(err, pending.report.name); else setError(err);
     } finally {
       running.current = false;
       setBusy(false);

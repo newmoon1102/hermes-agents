@@ -5,8 +5,9 @@ import { AsyncView } from "../components/AsyncView";
 import { EmptyState } from "../components/EmptyState";
 import { SkillUpload } from "../components/SkillUpload";
 import { ErrorPanel } from "../components/ErrorPanel";
+import { clearInstallFailure, recordInstallFailure, useInstallFailures } from "../state/skillInstallErrors";
 import { useLoad } from "../hooks/useLoad";
-import { t, toCommandError } from "../i18n/vi";
+import { errorText, t, toCommandError } from "../i18n/vi";
 import "../styles/library.css";
 
 export const SKILL_NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -81,7 +82,7 @@ export function SkillsScreen() {
   const list = useLoad(skillsList, []);
   const [notice, setNotice] = useState<string | null>(null);
   const [selected, setSelectedState] = useState<string | "@new" | "@upload" | null>(null);
-  const [installError, setInstallError] = useState<CommandError | null>(null);
+  const failures = useInstallFailures();
   // Id of the upload panel currently on screen (null when it is not shown). Completions from an older panel are "stale".
   const [uploadId, setUploadId] = useState(0);
   const activeUpload = useRef<number | null>(null);
@@ -94,7 +95,6 @@ export function SkillsScreen() {
   const openUpload = () => {
     if (activeUpload.current !== null) return;
     seq.current += 1;
-    setInstallError(null);
     activeUpload.current = seq.current;
     setUploadId(seq.current);
     setSelectedState("@upload");
@@ -108,7 +108,18 @@ export function SkillsScreen() {
         <button type="button" className="btn" onClick={openUpload}>{t("skills.upload")}</button>
       </div>
       {notice && <p className="notice" role="status">{notice}</p>}
-      {installError && <ErrorPanel error={installError} />}
+      {failures.map(({ name, error }) => (
+        <div key={name} className="panel panel-error" role="alert">
+          <p className="panel-title"><span aria-hidden="true">⚠ </span>{t("skills.upload.failed", { n: name })}</p>
+          <p className="muted">{errorText(error.code)}</p>
+          <p className="muted">{t("common.errorCode", { code: error.code })}</p>
+          {error.message && <p className="muted">{error.message}</p>}
+          {error.detail && <p className="muted">{t("common.detail", { detail: error.detail })}</p>}
+          <button type="button" className="btn" aria-label={t("skills.upload.dismiss", { n: name })} onClick={() => clearInstallFailure(name)}>
+            {t("common.close")}
+          </button>
+        </div>
+      ))}
       <div className="split">
         <div className="split-list">
           <AsyncView load={list} isEmpty={(d) => d.length === 0} empty={<EmptyState>{t("skills.empty")}</EmptyState>}>
@@ -135,13 +146,11 @@ export function SkillsScreen() {
             return (
               <SkillUpload key={id} onInstalled={(n) => {
                 list.reload();
+                clearInstallFailure(n);
                 // Switch to the new skill only if the panel that started this install is still the one on screen.
-                if (activeUpload.current === id) { activeUpload.current = null; setNotice(null); setInstallError(null); setSelectedState(n); }
-                else { setInstallError(null); setNotice(t("skills.upload.done", { n })); }
-              }} onFailed={(err) => {
-                // The panel shows its own error while mounted; otherwise surface it at screen level.
-                if (activeUpload.current !== id) { setNotice(null); setInstallError(err); }
-              }} onClose={() => select(null)} />
+                if (activeUpload.current === id) { activeUpload.current = null; setNotice(null); setSelectedState(n); }
+                else { setNotice(t("skills.upload.done", { n })); }
+              }} onFailed={(err, name) => { setNotice(null); recordInstallFailure(name, err); }} onClose={() => select(null)} />
             );
           })()}
           {selected !== null && selected !== "@new" && selected !== "@upload" && <SkillLoader key={selected} name={selected} onSaved={() => list.reload()} />}

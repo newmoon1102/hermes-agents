@@ -826,6 +826,19 @@ fn f2_quoted_comments_bom_and_crlf() {
     assert_eq!(d("name: pdf\ndescription: \"say \\\"hi\\\"\"\n").description, "say \"hi\"");
     // r2 F1: plain scalars are verbatim (no comment stripping), a quote that is not the last character makes the value plain
     assert_eq!(d("name: pdf\ndescription: plain text # trailing comment\n").description, "plain text # trailing comment");
+    // r3 F1: a comment after a quoted value or a block header is ignored; plain descriptions stay whole
+    assert_eq!(d("name: \"pdf\" # x\ndescription: d\n").name, "pdf");
+    assert_eq!(d("name: pdf # tool\ndescription: d\n").name, "pdf");
+    assert_eq!(d("name: 'pdf'  # x\ndescription: d\n").name, "pdf");
+    assert_eq!(d("name: pdf\ndescription: \"hello\" # c\n").description, "hello");
+    assert_eq!(d("name: pdf\ndescription: 'hello'\t# c\n").description, "hello");
+    assert_eq!(d("name: pdf\ndescription: |-  # comment\n  one\n  two\n").description, "one two");
+    assert_eq!(d("name: pdf\ndescription: >- # folded\n  hello\n  there\n").description, "hello there");
+    assert_eq!(d("name: pdf\ndescription: plain # kept whole\n").description, "plain # kept whole");
+    assert_eq!(d("name: pdf\ndescription: \"a\" #b c\n").description, "a");
+    assert_eq!(d("name: pdf\ndescription: \"a\"#b\n").description, "\"a\"#b", "no space before # -> not a comment, plain");
+    // `#` without a space before it is not a comment (store parser keeps the raw value)
+    assert_eq!(hermes_companion_lib::store::skills::parse("---\nname: a#b\ndescription: d\n---\nx").0, "a#b");
     assert_eq!(d("# a comment line\nname: pdf\n  # indented comment\ndescription: x\n").name, "pdf");
     let p = parse_package("x.md", "\u{feff}---\r\nname: pdf\r\ndescription: >\r\n  folded\r\n  text\r\nlicense: MIT\r\n---\r\nbody\r\n".as_bytes()).unwrap();
     assert_eq!((p.name.as_str(), p.description.as_str()), ("pdf", "folded text"));
@@ -1005,4 +1018,47 @@ fn f6_a_huge_skill_md_is_cut_before_the_list_so_the_list_survives() {
     // a normal-sized skill is unchanged
     f.import("s.md", SKILL.as_bytes(), false, false).unwrap();
     assert!(!f.store.view_with("deploy-app", None).unwrap().contains("cut at"));
+}
+
+// ---- r3 F2: more double-quote escapes
+
+#[test]
+fn r3_f2_extra_double_quote_escapes_are_decoded() {
+    let d = |v: &str| parse_package("x.md", &md_of(&format!("name: pdf\ndescription: {v}\n"), "# H\n")).unwrap();
+    // each decoded character, checked on the store parser (the importer collapses/escapes for display)
+    let raw = |v: &str| hermes_companion_lib::store::skills::parse_frontmatter(&format!("---\ndescription: {v}\n---\nb\n")).0.description.unwrap();
+    assert_eq!(raw(r#""a\_b""#), "a\u{a0}b");
+    assert_eq!(raw(r#""a\Nb""#), "a\u{85}b");
+    assert_eq!(raw(r#""a\Lb""#), "a\u{2028}b");
+    assert_eq!(raw(r#""a\Pb""#), "a\u{2029}b");
+    assert_eq!(raw(r#""a\eb""#), "a\u{1b}b");
+    assert_eq!(raw(r#""a\ab""#), "a\u{7}b");
+    assert_eq!(raw(r#""a\bb""#), "a\u{8}b");
+    assert_eq!(raw(r#""a\vb""#), "a\u{b}b");
+    assert_eq!(raw(r#""a\fb""#), "a\u{c}b");
+    assert_eq!(raw(r#""a\ b""#), "a b");
+    // PyYAML output for a no-break space
+    assert_eq!(d(r#""Caf\_\xE9 xin ch\xE0o""#).description, "Caf é xin chào", "collapsed to a plain space");
+    assert_eq!(raw(r#""Caf\_\xE9""#), "Caf\u{a0}é");
+    // decoded U+2028 / U+2029 / ESC are warned and escaped
+    // (line/paragraph separators and NEL are whitespace: the one-line description shows a plain space, but the warning fires)
+    for (esc, shown) in [(r"\L", "x y"), (r"\P", "x y"), (r"\N", "x y"), (r"\e", "<U+001B>")] {
+        let p = d(&format!("\"x{esc}y\""));
+        assert!(p.warnings.iter().any(|w| w.contains("description contains")), "{esc}: {:?}", p.warnings);
+        assert!(p.description.contains(shown), "{esc}: {}", p.description);
+    }
+    // single quotes do not decode escapes
+    assert_eq!(raw(r"'a\_b'"), r"a\_b");
+}
+
+#[test]
+fn r4_f2_block_marker_with_comment_and_no_indented_lines_is_kept_as_plain_legacy_text() {
+    use hermes_companion_lib::store::skills::parse_frontmatter;
+    let d = |v: &str, body: &str| parse_frontmatter(&format!("---\ndescription: {v}\n---\n{body}")).0.description;
+    // legacy plain text that merely looks like a block header followed by a comment
+    assert_eq!(d("> # text", "body\n").as_deref(), Some("> # text"));
+    assert_eq!(d("| # text", "body\n").as_deref(), Some("| # text"));
+    // a real block header with a comment and indented lines is still a block
+    let real = parse_frontmatter("---\ndescription: > # c\n  folded\n  text\n---\nbody\n").0.description;
+    assert_eq!(real.as_deref().map(str::trim_end), Some("folded text"));
 }

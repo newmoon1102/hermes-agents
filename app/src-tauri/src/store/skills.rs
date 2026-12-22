@@ -144,9 +144,10 @@ fn hex_escape(it: &mut std::iter::Peekable<std::str::CharIndices<'_>>, n: usize)
 }
 
 /// Quoted scalar starting at `first` (which begins with the quote), possibly continued on `cont` lines.
-/// It is a quoted scalar only when the closing quote is the last thing of its line; `None` otherwise
-/// (missing closing quote, or text after it), and the caller then takes the value as plain text.
-/// Double quotes decode `\\ \" \/ \n \t \r \0 \<space> \xNN \uNNNN \UNNNNNNNN` (an invalid escape stays as typed);
+/// It is a quoted scalar only when the closing quote is the last thing of its line, or is followed only by a
+/// ` # comment`; `None` otherwise (missing closing quote, or other text after it), and the caller then takes
+/// the value as plain text.
+/// Double quotes decode `\\ \" \/ \n \t \r \0 \<space> \_ \N \L \P \e \a \b \v \f \xNN \uNNNN \UNNNNNNNN` (an invalid escape stays as typed);
 /// single quotes decode only `''`. One pass over the text: each line is scanned once.
 fn quoted_scalar(first: &str, cont: &[&str]) -> Option<String> {
     let q = first.chars().next()?;
@@ -168,6 +169,15 @@ fn quoted_scalar(first: &str, cont: &[&str]) -> Option<String> {
                     'r' => out.push('\r'),
                     '0' => out.push('\0'),
                     '"' | '\\' | '/' | ' ' => out.push(e),
+                    '_' => out.push('\u{a0}'),
+                    'N' => out.push('\u{85}'),
+                    'L' => out.push('\u{2028}'),
+                    'P' => out.push('\u{2029}'),
+                    'e' => out.push('\u{1b}'),
+                    'a' => out.push('\u{7}'),
+                    'b' => out.push('\u{8}'),
+                    'v' => out.push('\u{b}'),
+                    'f' => out.push('\u{c}'),
                     'x' | 'u' | 'U' => {
                         let n = match e {
                             'x' => 2,
@@ -193,7 +203,8 @@ fn quoted_scalar(first: &str, cont: &[&str]) -> Option<String> {
                     out.push('\'');
                 } else {
                     let rest = &line[i + c.len_utf8()..];
-                    return if rest.trim().is_empty() { Some(out) } else { None };
+                    // nothing after the closing quote, or only a ` # comment`
+                    return if rest.trim().is_empty() || is_comment_tail(rest) { Some(out) } else { None };
                 }
             } else {
                 out.push(c);
@@ -214,8 +225,36 @@ fn quoted_scalar(first: &str, cont: &[&str]) -> Option<String> {
     }
 }
 
-fn scalar_value(rest: &str, cont: &[&str]) -> String {
+/// True when `s` is whitespace followed by a `#` comment (a comment needs a space before the `#`).
+fn is_comment_tail(s: &str) -> bool {
+    s.starts_with([' ', '\t']) && s.trim_start().starts_with('#')
+}
+
+/// Cut a ` #...` / `\t#...` comment from a plain value (only used for `name`).
+fn strip_plain_comment(v: &str) -> &str {
+    if v.starts_with('#') {
+        return "";
+    }
+    let b = v.as_bytes();
+    for i in 0..b.len() {
+        if b[i] == b'#' && i > 0 && (b[i - 1] == b' ' || b[i - 1] == b'\t') {
+            return v[..i].trim_end();
+        }
+    }
+    v
+}
+
+/// `plain_comments`: a ` #...` comment ends a plain value (the `name` key). Plain descriptions stay verbatim.
+fn scalar_value(rest: &str, cont: &[&str], plain_comments: bool) -> String {
     let rest = rest.trim();
+    // a block header may be followed by a comment
+    let head = rest.char_indices().find(|&(i, c)| c == '#' && i > 0 && rest[..i].ends_with([' ', '\t'])).map(|(i, _)| rest[..i].trim_end());
+    // `> # text` with no indented lines after it is legacy plain text, not a block header (kept whole).
+    if let Some(h) = head {
+        if is_block_header(h) && cont.iter().any(|l| !l.trim().is_empty()) {
+            return block_scalar(h, cont);
+        }
+    }
     if is_block_header(rest) {
         return block_scalar(rest, cont);
     }
@@ -237,7 +276,12 @@ fn scalar_value(rest: &str, cont: &[&str]) -> String {
         }
         parts.push(t);
     }
-    parts.join(" ")
+    let v = parts.join(" ");
+    if plain_comments {
+        strip_plain_comment(&v).to_string()
+    } else {
+        v
+    }
 }
 
 /// Largest frontmatter (opening `---` through closing `---`) that is read.
@@ -298,7 +342,7 @@ pub fn parse_frontmatter(text: &str) -> (Frontmatter, String) {
         if key == "name" || key == "description" {
             let slot = if key == "name" { &mut fm.name } else { &mut fm.description };
             if slot.is_none() {
-                *slot = Some(scalar_value(rest, &head[from..i]));
+                *slot = Some(scalar_value(rest, &head[from..i], key == "name"));
             }
         }
     }
