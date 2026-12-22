@@ -317,7 +317,7 @@ describe("slash menu in ChatScreen", () => {
     expect((ipc.last("agent_send")?.args as { req: { sessionId: string | null } }).req.sessionId).toBeNull();
   });
 
-  it("F2: after a failed refresh the same text is sent as plain text without refreshing", async () => {
+  it("F2: after a failed refresh the the same text refreshes again and is sent as plain text only if that fails too", async () => {
     let fail = false;
     const ipc = installIpc((cmd) => {
       if (cmd === "sessions_list") return [];
@@ -337,8 +337,78 @@ describe("slash menu in ChatScreen", () => {
     const before = ipc.count("skills_list");
     fireEvent.click(screen.getByRole("button", { name: "Gửi" }));
     await waitFor(() => expect(ipc.count("agent_send")).toBe(1));
-    expect(ipc.count("skills_list")).toBe(before);
+    expect(ipc.count("skills_list")).toBe(before + 1);
     expect(ipc.last("agent_send")?.args).toEqual({ req: { sessionId: null, text: "/help", model: null } });
+  });
+
+  it("F1: after a failed refresh, sending the same text again refreshes and invokes the skill when it now loads", async () => {
+    let fail = false;
+    let installed = false;
+    const ipc = installIpc((cmd) => {
+      if (cmd === "sessions_list") return [];
+      if (cmd === "skills_list") {
+        if (fail) throw { code: "E_IO", message: "x" };
+        return installed ? [...SKILLS, { name: "newone", description: "n", sizeBytes: 1, updatedAt: null }] : SKILLS;
+      }
+      if (cmd === "agent_send") return { runId: "r1", sessionId: "22222222-2222-2222-2222-222222222222" };
+      return null;
+    });
+    await ready(ipc as ReturnType<typeof setup>);
+    fail = true;
+    type("/newone now");
+    fireEvent.click(screen.getByRole("button", { name: "Gửi" }));
+    await screen.findByRole("alert");
+    fail = false;
+    installed = true;
+    fireEvent.click(screen.getByRole("button", { name: "Gửi" }));
+    await waitFor(() => expect(ipc.count("agent_send")).toBe(1));
+    expect(ipc.last("agent_send")?.args).toEqual({ req: { sessionId: null, text: "/newone now", model: null, skill: "newone" } });
+  });
+
+  it("F3: a failed newer request does not discard a good older answer", async () => {
+    let n = 0;
+    const ipc = installIpc((cmd) => {
+      if (cmd === "sessions_list") return [];
+      if (cmd === "skills_list") {
+        n++;
+        if (n === 2) throw { code: "E_IO", message: "x" };
+        return SKILLS;
+      }
+      return null;
+    });
+    render(<ChatScreen backend="api" />);
+    await waitFor(() => expect(ipc.count("skills_list")).toBe(1));
+    await new Promise((r) => setTimeout(r, 20));
+    type("/");
+    await waitFor(() => expect(ipc.count("skills_list")).toBe(2));
+    await screen.findByRole("listbox");
+    expect(opts()).toHaveLength(3);
+  });
+
+  it("double submit while the send-time refresh is pending sends once", async () => {
+    let release: () => void = () => {};
+    let slow = false;
+    const ipc = installIpc((cmd) => {
+      if (cmd === "sessions_list") return [];
+      if (cmd === "skills_list") {
+        if (slow) return new Promise((res) => { release = () => res(SKILLS); });
+        return SKILLS;
+      }
+      if (cmd === "agent_send") return { runId: "r1", sessionId: "22222222-2222-2222-2222-222222222222" };
+      return null;
+    });
+    await ready(ipc as ReturnType<typeof setup>);
+    type("/nothere");
+    await new Promise((r) => setTimeout(r, 20));
+    slow = true;
+    const before = ipc.count("skills_list");
+    fireEvent.click(screen.getByRole("button", { name: "Gửi" }));
+    await waitFor(() => expect(ipc.count("skills_list")).toBe(before + 1));
+    fireEvent.click(screen.getByRole("button", { name: "Gửi" }));
+    release();
+    await waitFor(() => expect(ipc.count("agent_send")).toBe(1));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(ipc.count("agent_send")).toBe(1);
   });
 
   it("F2: changing the text forgets the remembered failure", async () => {
@@ -361,5 +431,30 @@ describe("slash menu in ChatScreen", () => {
     fireEvent.click(screen.getByRole("button", { name: "Gửi" }));
     await waitFor(() => expect(ipc.count("skills_list")).toBe(4));
     expect(ipc.count("agent_send")).toBe(0);
+  });
+  it("F3: an older skills_list answer arriving last does not overwrite the newer list", async () => {
+    const OLD = [{ name: "oldskill", description: "old", sizeBytes: 1, updatedAt: null }];
+    const releases: Array<() => void> = [];
+    let n = 0;
+    const ipc = installIpc((cmd) => {
+      if (cmd === "sessions_list") return [];
+      if (cmd === "skills_list") {
+        const mine = ++n;
+        // 1st call (mount) is slow and stale; later calls answer at once with the new list.
+        if (mine === 1) return new Promise((res) => { releases.push(() => res(OLD)); });
+        return SKILLS;
+      }
+      return null;
+    });
+    render(<ChatScreen backend="api" />);
+    await waitFor(() => expect(ipc.count("skills_list")).toBe(1));
+    type("/");
+    await waitFor(() => expect(ipc.count("skills_list")).toBeGreaterThanOrEqual(2));
+    await screen.findByRole("listbox");
+    expect(opts().map((o) => o.textContent)).toContain("/deploy" + "Ship it");
+    releases[0]();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(opts().map((o) => o.textContent)).toContain("/deploy" + "Ship it");
+    expect(screen.queryByText("/oldskill")).toBeNull();
   });
 });

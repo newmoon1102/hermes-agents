@@ -39,6 +39,8 @@ export function ChatScreen(
   const slashEnabled = backend !== "claudeCode";
   const mounted = useRef(true);
   const sending = useRef(false);
+  const skillsReq = useRef(0);
+  const skillsApplied = useRef(0);
   const draftRef = useRef(draft);
   draftRef.current = draft;
   /** Slash-looking text whose send-time skill refresh failed; sending the same text again goes out as plain text. */
@@ -51,10 +53,15 @@ export function ChatScreen(
 
   /** Reloads the skill list; resolves to the fresh list, or null when loading failed. */
   const refreshSkills = async (): Promise<SkillInfo[] | null> => {
+    const myReq = ++skillsReq.current;
     try {
       const list = await skillsList();
       if (!Array.isArray(list)) return null;
-      if (mounted.current) setSkills(list);
+      // A response older than the last applied one is dropped, so a late answer never overwrites a newer list.
+      if (mounted.current && myReq > skillsApplied.current) {
+        skillsApplied.current = myReq;
+        setSkills(list);
+      }
       return list;
     } catch {
       return null;
@@ -123,18 +130,23 @@ export function ChatScreen(
     const sessionId = state.sessionId;
     let known = skills;
     const looksSlash = slashEnabled ? /^\/([A-Za-z0-9_-]+)(\s|$)/.exec(text) : null;
-    const plainRetry = looksSlash !== null && failedText.current === text;
-    if (looksSlash && !plainRetry && !skills.some((s) => s.name === looksSlash[1])) {
+    const retry = looksSlash !== null && failedText.current === text;
+    let plainRetry = false;
+    if (looksSlash && (retry || !skills.some((s) => s.name === looksSlash[1]))) {
       sending.current = true;
       const fresh = await refreshSkills();
       sending.current = false;
       if (!mounted.current) return;
       if (!fresh) {
-        failedText.current = text;
-        setSkillsError(true);
-        return;
+        if (!retry) {
+          failedText.current = text;
+          setSkillsError(true);
+          return;
+        }
+        plainRetry = true; // second failure for the same text: send it as a normal message
+      } else {
+        known = fresh;
       }
-      known = fresh;
     }
     failedText.current = null;
     setSkillsError(false);
