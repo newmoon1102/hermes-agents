@@ -32,6 +32,7 @@ dirs = "=7.0.0"
 url = "=2.5.9"
 regex = "=1.13.2"
 globset = "=0.4.18"
+zip = { version = "=9.10.0", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 axum = "=0.8.9"

@@ -81,7 +81,8 @@ pub enum Call {
     Edit { path: String, old: String, new: String, old_hash: Option<String> },
     Run { command: String, cwd: PathBuf, timeout: std::time::Duration },
     MemoryAdd { target: String, text: String },
-    SkillView { name: String },
+    /// `file` = a supporting file inside the skill folder (relative path, validated).
+    SkillView { name: String, file: Option<String> },
     SkillSave { name: String, description: String, body: String },
     /// Validated, id-complete list that replaces the session's todo list (persisted and announced by the loop).
     TodoWrite { items: Vec<TodoItem> },
@@ -109,7 +110,8 @@ pub fn neutralize_for_display(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         let u = c as u32;
-        let bad = matches!(u, 0x202A..=0x202E | 0x2066..=0x2069 | 0x200B..=0x200F | 0x2060 | 0xFEFF | 0x00AD | 0x034F | 0x061C | 0x180E | 0x2028 | 0x2029 | 0x2061..=0x2064)
+        let bad = matches!(u, 0x202A..=0x202E | 0x2066..=0x2069 | 0x200B..=0x200F | 0x2060 | 0xFEFF | 0x00AD | 0x034F | 0x061C | 0x180E | 0x2028 | 0x2029 | 0x2061..=0x2064
+            | 0xE0000..=0xE007F | 0xE0100..=0xE01EF | 0x115F | 0x1160 | 0x3164 | 0xFFA0)
             || (c.is_control() && c != '\n' && c != '\t');
         if bad {
             out.push_str(&format!("<U+{u:04X}>"));
@@ -245,7 +247,12 @@ pub fn tool_schemas_with(kind: RunKind, settings: &AppSettings, brave: bool) -> 
             json!({"target": {"type": "string", "enum": ["memory", "user"]}, "text": {"type": "string"}}),
             &["target", "text"],
         ),
-        schema("skill_view", "Return the SKILL.md of a saved skill.", json!({"name": {"type": "string"}}), &["name"]),
+        schema(
+            "skill_view",
+            "Return the SKILL.md of a saved or imported skill, with the list of its supporting files. Pass `file` (relative path inside the skill, text only) to read one supporting file.",
+            json!({"name": {"type": "string"}, "file": {"type": "string", "description": "Optional supporting file, e.g. references/api.md"}}),
+            &["name"],
+        ),
         schema(
             "skill_save",
             "Save a reusable skill (SKILL.md). Needs user approval.",
@@ -634,7 +641,15 @@ pub fn prepare(env: &ToolEnv, name: &str, input: &Value) -> CmdResult<Prepared> 
         "skill_view" => {
             let n = str_arg(input, "name")?;
             valid_skill_name(&n)?;
-            Ok(Prepared { call: Call::SkillView { name: n }, approval: None })
+            let file = match input.get("file") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(f)) => {
+                    crate::store::skill_import::validate_view_path(f)?;
+                    Some(f.clone())
+                }
+                Some(_) => return Err(err(ErrorCode::EParse, "argument 'file' must be a string")),
+            };
+            Ok(Prepared { call: Call::SkillView { name: n, file }, approval: None })
         }
         "todo_write" => Ok(Prepared { call: Call::TodoWrite { items: parse_todos(input)? }, approval: None }),
         "skill_save" => {
@@ -1041,7 +1056,7 @@ pub async fn execute(env: &ToolEnv<'_>, call: Call) -> CmdResult<ToolOutput> {
                 }
             }
         }
-        Call::SkillView { name } => ok(env.skills.view(&name)?),
+        Call::SkillView { name, file } => ok(env.skills.view_with(&name, file.as_deref())?),
         Call::TodoWrite { items } => ok(todo_summary(&items)),
         Call::SkillSave { name, description, body } => {
             let fill = |e: &mut AuditEntry| {

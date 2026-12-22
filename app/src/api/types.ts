@@ -75,6 +75,11 @@ export interface SessionView { id: string; title: string; createdAt: string; upd
 export type MemoryName = "MEMORY" | "USER";
 export interface MemoryDoc { name: MemoryName; content: string; charCount: number; charLimit: number; exists: boolean; }
 export interface SkillInfo { name: string; description: string; sizeBytes: number; updatedAt: string | null; }
+export interface SkillImportFile { path: string; sizeBytes: number; }
+export interface SkillImportReport {
+  name: string; description: string; files: SkillImportFile[]; totalBytes: number;
+  exists: boolean; installed: boolean; warnings: string[];
+}
 export interface SkillDoc { name: string; description: string; body: string; path: string; }
 
 // ---- Schedules ----
@@ -135,7 +140,8 @@ export interface ApplyResult { auditId: string; blockRef: string; status: BlockS
 export interface DecisionResult { auditId: string; blockRef: string; status: BlockStatus; }
 
 export type AuditAction = "import" | "apply_intent" | "apply" | "apply_failed" | "reject" | "acknowledge" | "undo" | "settings_change"
-  | "agent_write" | "agent_command" | "agent_skill" | "agent_memory" | "agent_denied" | "agent_fetch" | "agent_search";
+  | "agent_write" | "agent_command" | "agent_skill" | "agent_memory" | "agent_denied" | "agent_fetch" | "agent_search"
+  | "skill_import";
 export interface AuditEntry {
   id: string; ts: string; actor: string; action: AuditAction;
   blockRef: string | null; sourcePath: string | null; sourceSha256: string | null;

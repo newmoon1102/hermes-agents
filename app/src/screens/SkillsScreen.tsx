@@ -1,11 +1,13 @@
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { skillGet, skillSave, skillsList } from "../api/commands";
 import type { CommandError, SkillDoc } from "../api/types";
 import { AsyncView } from "../components/AsyncView";
 import { EmptyState } from "../components/EmptyState";
+import { SkillUpload } from "../components/SkillUpload";
 import { ErrorPanel } from "../components/ErrorPanel";
+import { clearInstallFailure, recordInstallFailure, useInstallFailures } from "../state/skillInstallErrors";
 import { useLoad } from "../hooks/useLoad";
-import { t, toCommandError } from "../i18n/vi";
+import { errorText, t, toCommandError } from "../i18n/vi";
 import "../styles/library.css";
 
 export const SKILL_NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -78,14 +80,46 @@ function SkillLoader({ name, onSaved }: { name: string; onSaved: (n: string) => 
 
 export function SkillsScreen() {
   const list = useLoad(skillsList, []);
-  const [selected, setSelected] = useState<string | "new" | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [selected, setSelectedState] = useState<string | "@new" | "@upload" | null>(null);
+  const failures = useInstallFailures();
+  // Id of the upload panel currently on screen (null when it is not shown). Completions from an older panel are "stale".
+  const [uploadId, setUploadId] = useState(0);
+  const activeUpload = useRef<number | null>(null);
+  const seq = useRef(0);
+
+  const select = (v: string | "@new" | "@upload" | null) => {
+    if (v !== "@upload") activeUpload.current = null;
+    setSelectedState(v);
+  };
+  const openUpload = () => {
+    if (activeUpload.current !== null) return;
+    seq.current += 1;
+    activeUpload.current = seq.current;
+    setUploadId(seq.current);
+    setSelectedState("@upload");
+  };
 
   return (
     <section className="screen" aria-labelledby="skills-title">
       <header className="screen-head"><h1 id="skills-title">{t("skills.title")}</h1></header>
       <div className="lib-toolbar">
-        <button type="button" className="btn" onClick={() => setSelected("new")}>{t("skills.new")}</button>
+        <button type="button" className="btn" onClick={() => select("@new")}>{t("skills.new")}</button>
+        <button type="button" className="btn" onClick={openUpload}>{t("skills.upload")}</button>
       </div>
+      {notice && <p className="notice" role="status">{notice}</p>}
+      {failures.map(({ name, error }) => (
+        <div key={name} className="panel panel-error" role="alert">
+          <p className="panel-title"><span aria-hidden="true">⚠ </span>{t("skills.upload.failed", { n: name })}</p>
+          <p className="muted">{errorText(error.code)}</p>
+          <p className="muted">{t("common.errorCode", { code: error.code })}</p>
+          {error.message && <p className="muted">{error.message}</p>}
+          {error.detail && <p className="muted">{t("common.detail", { detail: error.detail })}</p>}
+          <button type="button" className="btn" aria-label={t("skills.upload.dismiss", { n: name })} onClick={() => clearInstallFailure(name)}>
+            {t("common.close")}
+          </button>
+        </div>
+      ))}
       <div className="split">
         <div className="split-list">
           <AsyncView load={list} isEmpty={(d) => d.length === 0} empty={<EmptyState>{t("skills.empty")}</EmptyState>}>
@@ -93,7 +127,7 @@ export function SkillsScreen() {
               <ul className="list" aria-label={t("skills.list")}>
                 {items.map((s) => (
                   <li key={s.name}>
-                    <button type="button" className="list-item" aria-current={selected === s.name} onClick={() => setSelected(s.name)}>
+                    <button type="button" className="list-item" aria-current={selected === s.name} onClick={() => select(s.name)}>
                       <strong>{s.name}</strong>
                       <span className="muted">{s.description}</span>
                       {s.updatedAt && <span className="muted">{t("skills.updated", { ts: s.updatedAt })}</span>}
@@ -106,8 +140,20 @@ export function SkillsScreen() {
         </div>
         <div className="panel">
           {selected === null && <p className="muted">{t("skills.select")}</p>}
-          {selected === "new" && <SkillForm key="new" initial={null} isNew onSaved={() => list.reload()} />}
-          {selected !== null && selected !== "new" && <SkillLoader key={selected} name={selected} onSaved={() => list.reload()} />}
+          {selected === "@new" && <SkillForm key="new" initial={null} isNew onSaved={() => list.reload()} />}
+          {selected === "@upload" && (() => {
+            const id = uploadId;
+            return (
+              <SkillUpload key={id} onInstalled={(n) => {
+                list.reload();
+                clearInstallFailure(n);
+                // Switch to the new skill only if the panel that started this install is still the one on screen.
+                if (activeUpload.current === id) { activeUpload.current = null; setNotice(null); setSelectedState(n); }
+                else { setNotice(t("skills.upload.done", { n })); }
+              }} onFailed={(err, name) => { setNotice(null); recordInstallFailure(name, err); }} onClose={() => select(null)} />
+            );
+          })()}
+          {selected !== null && selected !== "@new" && selected !== "@upload" && <SkillLoader key={selected} name={selected} onSaved={() => list.reload()} />}
         </div>
       </div>
     </section>

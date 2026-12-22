@@ -107,6 +107,13 @@ pub struct MemoryDoc { pub name: String, pub content: String, pub char_count: u3
 pub struct SkillInfo { pub name: String, pub description: String, pub size_bytes: u64, pub updated_at: Option<String> }
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
 pub struct SkillDoc { pub name: String, pub description: String, pub body: String, pub path: String }
+/// One file of an uploaded skill package (relative path inside the skill folder).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]
+pub struct SkillImportFile { pub path: String, pub size_bytes: u64 }
+/// Result of `skill_import`: what the package contains (`installed = false` for a dry run).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]
+pub struct SkillImportReport { pub name: String, pub description: String, pub files: Vec<SkillImportFile>, pub total_bytes: u64,
+  pub exists: bool, pub installed: bool, pub warnings: Vec<String> }
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]
 pub enum ScheduleKind { Interval, Daily }
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]
@@ -173,7 +180,9 @@ pub enum AuditAction { Import, ApplyIntent, Apply, ApplyFailed, Reject, Acknowle
   /// web_fetch intent/result (the URL is logged without its query string).
   AgentFetch,
   /// web_search (Brave) intent/result: the query (clipped) and the result count, never the key.
-  AgentSearch }
+  AgentSearch,
+  /// Skill package (.skill / .md) installed by the user from the Skills screen (intent and result; never the content).
+  SkillImport }
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]
 pub enum AuditResult { Ok, Error }
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
