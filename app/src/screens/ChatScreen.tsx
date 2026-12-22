@@ -1,15 +1,17 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { sessionsList } from "../api/commands";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { sessionsList, skillsList } from "../api/commands";
 import { ApprovalCard } from "../components/ApprovalCard";
 import { ContextMeter } from "../components/ContextMeter";
 import { PlainText } from "../components/PlainText";
+import { SkillSlashMenu, slashOptionId } from "../components/SkillSlashMenu";
 import { QuestionCard } from "../components/QuestionCard";
 import { TodoPanel } from "../components/TodoPanel";
 import { ToolCard } from "../components/ToolCard";
 import { useAgent } from "../hooks/useAgent";
 import { useLoad } from "../hooks/useLoad";
 import { t } from "../i18n/vi";
-import type { Backend, CommandError } from "../api/types";
+import type { Backend, CommandError, SkillInfo } from "../api/types";
+import { complete, filterSkills, parseInvocation, slashQuery } from "../state/slash";
 
 function errorText(e: CommandError, backend: Backend): string {
   if (e.code === "E_AUTH" && backend === "claudeCode") return t("chat.cliLogin");
@@ -27,17 +29,133 @@ export function ChatScreen(
   const [loadError, setLoadError] = useState<CommandError | null>(null);
   const sessions = useLoad(() => sessionsList(null), [state.runState === "done" ? state.sessionId : null]);
   const endRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const listId = useId();
+  const [skills, setSkills] = useState<SkillInfo[]>([]);
+  const [cursor, setCursor] = useState(0);
+  const [active, setActive] = useState(0);
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const [skillsError, setSkillsError] = useState(false);
+  const slashEnabled = backend !== "claudeCode";
+  const mounted = useRef(true);
+  const sending = useRef(false);
+  const skillsReq = useRef(0);
+  const skillsApplied = useRef(0);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  /** Slash-looking text whose send-time skill refresh failed; sending the same text again goes out as plain text. */
+  const failedText = useRef<string | null>(null);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  /** Reloads the skill list; resolves to the fresh list, or null when loading failed. */
+  const refreshSkills = async (): Promise<SkillInfo[] | null> => {
+    const myReq = ++skillsReq.current;
+    try {
+      const list = await skillsList();
+      if (!Array.isArray(list)) return null;
+      // A response older than the last applied one is dropped, so a late answer never overwrites a newer list.
+      if (mounted.current && myReq > skillsApplied.current) {
+        skillsApplied.current = myReq;
+        setSkills(list);
+      }
+      return list;
+    } catch {
+      return null;
+    }
+  };
+
+  useEffect(() => {
+    if (slashEnabled) void refreshSkills();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [slashEnabled]);
+
+  const query = slashEnabled && dismissed !== draft ? slashQuery(draft, cursor) : null;
+  const matches = useMemo(() => (query === null ? [] : filterSkills(skills, query)), [skills, query]);
+  const menuOpen = query !== null;
+  const listOpen = menuOpen && matches.length > 0;
+  const activeIdx = Math.min(active, Math.max(matches.length - 1, 0));
+
+  const pick = (name: string) => {
+    const next = complete(draft, name);
+    const pos = name.length + 2;
+    setDismissed(null);
+    setDraft(next);
+    setCursor(pos);
+    setActive(0);
+    requestAnimationFrame?.(() => {
+      const el = inputRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(pos, pos);
+      }
+    });
+  };
+
+  const onKeyDown = (ev: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (ev.nativeEvent.isComposing || ev.keyCode === 229) return;
+    if (!menuOpen) return;
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      setDismissed(draft);
+      return;
+    }
+    if (!listOpen) return;
+    if (ev.key === "ArrowDown") {
+      ev.preventDefault();
+      setActive((activeIdx + 1) % matches.length);
+    } else if (ev.key === "ArrowUp") {
+      ev.preventDefault();
+      setActive((activeIdx - 1 + matches.length) % matches.length);
+    } else if ((ev.key === "Enter" && !ev.shiftKey) ||
+      (ev.key === "Tab" && !ev.shiftKey && !ev.ctrlKey && !ev.altKey && !ev.metaKey)
+    ) {
+      ev.preventDefault();
+      pick(matches[activeIdx].name);
+    }
+  };
 
   useEffect(() => {
     endRef.current?.scrollIntoView?.({ block: "end" });
   }, [state.items, state.approvals, state.question]);
 
-  const submit = (ev: FormEvent) => {
+  const submit = async (ev: FormEvent) => {
     ev.preventDefault();
+    // Capture everything the send depends on before any await.
     const text = draft.trim();
-    if (!text || running) return;
-    setDraft("");
-    void agent.send(text);
+    if (!text || running || sending.current) return;
+    const sessionId = state.sessionId;
+    let known = skills;
+    const looksSlash = slashEnabled ? /^\/([A-Za-z0-9_-]+)(\s|$)/.exec(text) : null;
+    const retry = looksSlash !== null && failedText.current === text;
+    let plainRetry = false;
+    if (looksSlash && (retry || !skills.some((s) => s.name === looksSlash[1]))) {
+      sending.current = true;
+      const fresh = await refreshSkills();
+      sending.current = false;
+      if (!mounted.current) return;
+      if (!fresh) {
+        if (!retry) {
+          failedText.current = text;
+          setSkillsError(true);
+          return;
+        }
+        plainRetry = true; // second failure for the same text: send it as a normal message
+      } else {
+        known = fresh;
+      }
+    }
+    failedText.current = null;
+    setSkillsError(false);
+    if (draftRef.current.trim() === text) {
+      setDraft("");
+      setCursor(0);
+    }
+    const inv = slashEnabled && !plainRetry ? parseInvocation(text, known) : null;
+    void agent.send(text, inv ? inv.name : undefined, sessionId);
   };
 
   const onSelect = async (id: string) => {
@@ -140,15 +258,35 @@ export function ChatScreen(
       {statusLabel && <p className="chat-status" role="status">{statusLabel}</p>}
       {state.runState === "done" && state.stopReason === "round_limit" && <p role="status">{t("chat.roundLimit")}</p>}
 
-      <form className="composer" onSubmit={submit}>
+      <form className="composer" onSubmit={(ev) => void submit(ev)}>
         <label htmlFor="chat-input">{t("chat.input")}</label>
         <textarea
           id="chat-input"
+          ref={inputRef}
           rows={3}
           value={draft}
           placeholder={t("chat.inputPlaceholder")}
-          onChange={(e) => setDraft(e.target.value)}
+          {...(slashEnabled
+            ? {
+              "aria-autocomplete": "list" as const,
+              "aria-controls": listOpen ? listId : undefined,
+              "aria-activedescendant": listOpen ? slashOptionId(listId, activeIdx) : undefined,
+            }
+            : {})}
+          onChange={(e) => {
+            if (slashEnabled && draft === "" && e.target.value.startsWith("/")) void refreshSkills();
+            setDismissed(null);
+            setSkillsError(false);
+            if (failedText.current !== null && failedText.current !== e.target.value.trim()) failedText.current = null;
+            setDraft(e.target.value);
+            setCursor(e.target.selectionStart ?? e.target.value.length);
+            setActive(0);
+          }}
+          onSelect={(e) => setCursor(e.currentTarget.selectionStart ?? 0)}
+          onKeyDown={onKeyDown}
         />
+        {skillsError && <p role="alert">{t("chat.skillsLoadFailed")}</p>}
+        {menuOpen && <SkillSlashMenu listId={listId} items={matches} activeIndex={activeIdx} onPick={pick} />}
         <div className="composer-actions">
           {running && (
             <button type="button" className="btn btn-danger" onClick={() => void agent.stop()}>

@@ -56,6 +56,14 @@ pub fn start_run(app: &AppHandle, kind: RunKind, req: AgentSendRequest) -> CmdRe
     if !model_ok(&model) {
         return Err(err(ErrorCode::EConfig, "model name is empty or has invalid characters"));
     }
+    // Validate the invoked skill before any session or run exists; an empty field means "no skill".
+    let invoked_skill = match req.skill.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(name) if kind == RunKind::Interactive => {
+            crate::agent::check_invoked_skill(state.skills.as_ref(), name)?;
+            Some(name.to_string())
+        }
+        _ => None,
+    };
     let session_id = match &req.session_id {
         Some(s) => {
             crate::agent::validate_session_id(s)?;
@@ -89,7 +97,7 @@ pub fn start_run(app: &AppHandle, kind: RunKind, req: AgentSendRequest) -> CmdRe
         brave_key,
         brave_base: None,
     };
-    let params = RunParams { run_id: run_id.clone(), session_id: session_id.clone(), kind, text: req.text, model };
+    let params = RunParams { run_id: run_id.clone(), session_id: session_id.clone(), kind, text: req.text, model, invoked_skill };
     let sink: Arc<dyn AgentSink> = Arc::new(TauriSink { app: app.clone(), run_id: run_id.clone() });
     let approvals = Arc::new(Approvals::new());
 

@@ -13,3 +13,5 @@ Format: imperative rule + one clause of why. No incident stories.
 - 20261222-095430: a server-side tool added by default can make the whole request fail when the org lacks it; plan a retry-without-tool path (review/r1/findings.md F2).
 - 20261222-102902: replacing a shared parser (frontmatter) changed how existing saved data reads; always add legacy-format fixtures and a save->parse round trip before swapping a parser (review/r2/findings.md F1).
 - 20261222-102902: caps for uploads must apply to every input path (.md bypassed the per-file cap) (review/r1/findings.md F1).
+- 20261222-131748: building a prompt section from a helper that returns text meant for display lost the supporting-files line; reuse the exact function the matching tool uses and test the same string (review/r1/findings.md F1).
+- 20261222-131748: a cached list loaded once on mount goes stale after other screens change data; refresh at the point of use (review/r1/findings.md F2).

@@ -499,7 +499,7 @@ async fn agent_loop_on_file_stores_persists_reloads_and_injects() {
     };
     let approvals = Arc::new(Approvals::new());
     let quiet = Quiet(approvals.clone());
-    let p = |text: &str| RunParams { run_id: "r".into(), session_id: SID.into(), kind: RunKind::Interactive, text: text.into(), model: "claude-opus-5-5".into() };
+    let p = |text: &str| RunParams { run_id: "r".into(), session_id: SID.into(), kind: RunKind::Interactive, text: text.into(), model: "claude-opus-5-5".into(), invoked_skill: None };
 
     run_agent(&env, &p("please remember tabs"), &quiet, &approvals).await.unwrap();
     // memory_add persisted to MEMORY.md; session saved with the exchanged blocks

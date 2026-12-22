@@ -83,7 +83,14 @@ pub enum ApprovalDecision { Once, Session, Deny }
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]
 pub enum ToolPhase { Requested, AwaitingApproval, Running, Done, Denied, Error }
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
-pub struct AgentSendRequest { pub session_id: Option<String>, pub text: String, pub model: Option<String> }
+pub struct AgentSendRequest {
+    pub session_id: Option<String>,
+    pub text: String,
+    pub model: Option<String>,
+    /// Skill the user invoked with `/<name>` (API backend only; the CLI backend ignores it).
+    #[serde(default)]
+    pub skill: Option<String>,
+}
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
 pub struct AgentStarted { pub run_id: String, pub session_id: String }
 

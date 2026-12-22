@@ -235,7 +235,7 @@ async fn fixture(scripts: Vec<String>, brave: Option<(&str, &str)>, tweak: impl 
 }
 
 fn params(kind: RunKind, text: &str) -> RunParams {
-    RunParams { run_id: "run-1".into(), session_id: SESSION.into(), kind, text: text.into(), model: "claude-opus-5-5".into() }
+    RunParams { run_id: "run-1".into(), session_id: SESSION.into(), kind, text: text.into(), model: "claude-opus-5-5".into(), invoked_skill: None }
 }
 
 async fn run_kind(f: &Fix, kind: RunKind, text: &str) -> CmdResult<RunSummary> {

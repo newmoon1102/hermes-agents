@@ -667,7 +667,7 @@ async fn loop_fix(scripts: Vec<String>, tweak: impl FnOnce(&mut AppSettings)) ->
 const SESSION: &str = "11111111-2222-4333-8444-555555555555";
 
 async fn run(l: &L, kind: RunKind) {
-    let p = RunParams { run_id: "r".into(), session_id: SESSION.into(), kind, text: "go".into(), model: "claude-opus-5-5".into() };
+    let p = RunParams { run_id: "r".into(), session_id: SESSION.into(), kind, text: "go".into(), model: "claude-opus-5-5".into(), invoked_skill: None };
     run_agent(&l.env, &p, l.sink.as_ref(), l.approvals.as_ref()).await.unwrap();
 }
 
