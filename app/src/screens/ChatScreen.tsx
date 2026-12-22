@@ -250,6 +250,7 @@ export function ChatScreen(
         {state.error && (
           <div className="msg bubble-error" role="alert">
             <p>{errorText(state.error, backend)}</p>
+            {state.error.detail && <p className="muted" data-testid="error-detail">{state.error.detail}</p>}
           </div>
         )}
         <div ref={endRef} />
