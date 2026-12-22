@@ -1,6 +1,7 @@
 pub mod agent;
 pub mod anthropic;
 pub mod audit;
+pub mod cli;
 pub mod commands;
 pub mod error;
 pub mod fs_guard;
@@ -37,7 +38,7 @@ pub fn run() {
             proposals_import, proposals_list, proposal_doc_get, proposal_preview, proposal_approve,
             proposal_reject, apply_undo, audit_list, agent_send, agent_stop, agent_approve,
             sessions_list, session_get, memory_get, memory_save, skills_list, skill_get, skill_save,
-            schedules_list, schedule_save, schedule_run_now, schedule_runs, schedule_run_read
+            schedules_list, schedule_save, schedule_run_now, schedule_runs, schedule_run_read, cli_check
         ])
         .run(tauri::generate_context!())
         .expect("error while running Hermes Local Agent");

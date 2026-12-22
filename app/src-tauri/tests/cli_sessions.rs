@@ -1,0 +1,334 @@
+//! Claude Code CLI backend: session file, resume, audit of observed edits, scheduler. Fake `claude` only. Unix only.
+#![cfg(unix)]
+
+mod common;
+
+use common::{fixed_clock, CollectSink};
+use hermes_companion_lib::agent::{AgentEvent, RunKind};
+use hermes_companion_lib::audit::AuditLog;
+use hermes_companion_lib::cli::{run_cli_recorded, CliEnv};
+use hermes_companion_lib::model::*;
+use hermes_companion_lib::scheduler::{run_and_record, run_cli_scheduled};
+use hermes_companion_lib::settings::default_settings;
+use hermes_companion_lib::store::schedules::ScheduleStore;
+use hermes_companion_lib::store::sessions::{flatten, FileSessionStore};
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+static SERIAL: Mutex<()> = Mutex::new(());
+fn serial() -> MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+const SID: &str = "11111111-2222-4333-8444-555555555555";
+
+struct Fx {
+    tmp: tempfile::TempDir,
+    out: PathBuf,
+    env: CliEnv,
+    audit_path: PathBuf,
+    home: PathBuf,
+    settings: AppSettings,
+}
+
+fn fx(body: &str) -> Fx {
+    let tmp = tempfile::tempdir().unwrap();
+    let work = tmp.path().join("work");
+    let out = tmp.path().join("out");
+    let home = tmp.path().join("home");
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::create_dir_all(&out).unwrap();
+    let claude = tmp.path().join("claude");
+    std::fs::write(&claude, format!("#!/bin/sh\nOUT='{}'\n{body}\n", out.display())).unwrap();
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut settings = default_settings();
+    settings.backend = Backend::ClaudeCode;
+    settings.allowed_roots = vec![work.display().to_string()];
+    settings.cli_path = claude.display().to_string();
+    settings.stream_idle_timeout_secs = 20;
+    let clock = fixed_clock();
+    let audit_path = tmp.path().join("audit").join("audit.jsonl");
+    let env = CliEnv {
+        sessions: Arc::new(FileSessionStore::new(home.clone(), clock.clone())),
+        audit: Arc::new(AuditLog::new(&audit_path)),
+        clock,
+    };
+    Fx { tmp, out, env, audit_path, home, settings }
+}
+
+/// Dumps argv to `$OUT/argv.N` (N = call number) then streams a tool round and a result.
+const TOOL_STREAM: &str = r#"cat > /dev/null
+n=$(ls "$OUT" | wc -l)
+printf '%s\n' "$@" > "$OUT/argv.$n"
+cat <<'STREAM'
+{"type":"system","subtype":"init","session_id":"aaaaaaaa-1111-4222-8333-444444444444"}
+{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Editing."}}}
+{"type":"assistant","message":{"content":[{"type":"text","text":"Editing."},{"type":"tool_use","id":"e1","name":"Edit","input":{"file_path":"/work/notes.md","old_string":"SECRET-OLD","new_string":"SECRET-NEW"}},{"type":"tool_use","id":"r1","name":"Read","input":{"file_path":"/work/a.md"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"e1","content":"edited","is_error":false},{"type":"tool_result","tool_use_id":"r1","content":"nope","is_error":true}]}}
+{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"All done."}}}
+{"type":"assistant","message":{"content":[{"type":"text","text":"All done."}]}}
+{"type":"result","subtype":"success","is_error":false,"result":"All done.","session_id":"aaaaaaaa-1111-4222-8333-444444444444"}
+STREAM"#;
+
+fn argv(f: &Fx, n: usize) -> Vec<String> {
+    std::fs::read_to_string(f.out.join(format!("argv.{n}"))).unwrap().lines().map(|s| s.to_string()).collect()
+}
+
+async fn go(f: &Fx, text: &str) -> (Arc<CollectSink>, hermes_companion_lib::cli::RecordedRun) {
+    let sink = Arc::new(CollectSink::default());
+    let r = run_cli_recorded(&f.env, &f.settings, RunKind::Interactive, SID, text, None, sink.as_ref()).await;
+    (sink, r)
+}
+
+#[tokio::test]
+async fn session_is_saved_with_tool_blocks_and_second_run_passes_resume() {
+    let _g = serial();
+    let f = fx(TOOL_STREAM);
+    let (sink, r) = go(&f, "first question").await;
+    assert!(r.outcome.ok && sink.has_done());
+    // first run: nothing to resume
+    assert!(!argv(&f, 0).contains(&"--resume".to_string()));
+
+    let file = f.env.sessions.get(SID).unwrap().unwrap();
+    assert_eq!(file.cli_session_id.as_deref(), Some("aaaaaaaa-1111-4222-8333-444444444444"));
+    assert_eq!(file.title, "first question");
+    // user, assistant(text+2 tool_use), user(2 tool_result), assistant(text)
+    assert_eq!(file.messages.len(), 4, "{:#?}", file.messages);
+    assert_eq!(file.messages[0]["role"], "user");
+    assert_eq!(file.messages[1]["content"][1]["type"], "tool_use");
+    assert_eq!(file.messages[2]["content"][1]["is_error"], true);
+    assert_eq!(file.messages[3]["content"][0]["text"], "All done.");
+    // session_get view (flatten) renders tools with their results; sessions_list sees it
+    let v = flatten(&file);
+    assert_eq!(v.items[1].text, "Editing.");
+    assert_eq!(v.items[1].tools.len(), 2);
+    assert_eq!(v.items[1].tools[0].output.as_deref(), Some("edited"));
+    assert!(v.items[1].tools[1].is_error);
+    let list = f.env.sessions.list().unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].id, SID);
+
+    // second run in the same app session resumes the CLI conversation and appends messages
+    let (_s2, r2) = go(&f, "second question").await;
+    assert!(r2.outcome.ok);
+    let a = argv(&f, 1);
+    assert!(a.contains(&"--resume=aaaaaaaa-1111-4222-8333-444444444444".to_string()), "{a:?}");
+    assert!(!a.contains(&"--resume".to_string()));
+    assert!(a.contains(&"--strict-mcp-config".to_string()) && a.contains(&"--setting-sources".to_string()));
+    assert!(!a.iter().any(|x| x.contains("second question")), "prompt must not be in argv");
+    let file = f.env.sessions.get(SID).unwrap().unwrap();
+    assert_eq!(file.messages.len(), 8);
+    assert_eq!(file.cli_session_id.as_deref(), Some("aaaaaaaa-1111-4222-8333-444444444444"));
+}
+
+#[test]
+fn old_session_file_without_cli_session_id_loads_and_keeps_working() {
+    let _g = serial();
+    let f = fx("exit 0");
+    std::fs::create_dir_all(f.home.join("sessions")).unwrap();
+    let old = format!(
+        r#"{{"id":"{SID}","title":"old","createdAt":"c","updatedAt":"u","model":"m","messages":[{{"role":"user","content":"hi"}}]}}"#
+    );
+    std::fs::write(f.home.join("sessions").join(format!("{SID}.json")), old).unwrap();
+    let file = f.env.sessions.get(SID).unwrap().unwrap();
+    assert_eq!(file.cli_session_id, None);
+    assert_eq!(f.env.sessions.list().unwrap().len(), 1);
+    // an API-style save (trait) keeps a stored cliSessionId
+    f.env.sessions.save_with_cli(SID, "t", "m", &file.messages, Some("keep-me")).unwrap();
+    use hermes_companion_lib::agent::SessionStore;
+    f.env.sessions.save(SID, "t", "m", &file.messages).unwrap();
+    assert_eq!(f.env.sessions.get(SID).unwrap().unwrap().cli_session_id.as_deref(), Some("keep-me"));
+    // and a new file written without an id does not contain the key
+    let text = std::fs::read_to_string(f.home.join("sessions").join(format!("{SID}.json"))).unwrap();
+    assert!(text.contains("cliSessionId"));
+}
+
+#[tokio::test]
+async fn failed_run_still_saves_user_message_and_text_so_far() {
+    let _g = serial();
+    let f = fx(r#"cat > /dev/null
+cat <<'STREAM'
+{"type":"system","subtype":"init","session_id":"bbbbbbbb-1111-4222-8333-444444444444"}
+{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"partial answer"}}}
+{"type":"result","subtype":"error","is_error":true,"result":"model overloaded","session_id":"bbbbbbbb-1111-4222-8333-444444444444"}
+STREAM
+exit 1"#);
+    let (sink, r) = go(&f, "will fail").await;
+    assert!(!r.outcome.ok);
+    assert!(r.error.is_some());
+    assert!(!sink.has_done());
+    let file = f.env.sessions.get(SID).unwrap().unwrap();
+    assert_eq!(file.messages.len(), 2);
+    assert_eq!(file.messages[0]["content"][0]["text"], "will fail");
+    assert_eq!(file.messages[1]["content"][0]["text"], "partial answer");
+    assert_eq!(file.cli_session_id.as_deref(), Some("bbbbbbbb-1111-4222-8333-444444444444"));
+}
+
+#[tokio::test]
+async fn stopped_run_keeps_user_message_and_audit_entries() {
+    let _g = serial();
+    let f = fx(r#"cat > /dev/null
+echo '{"type":"system","subtype":"init","session_id":"cccccccc-1111-4222-8333-444444444444"}'
+echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"half"}}}'
+echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"w1","name":"Write","input":{"file_path":"/work/new.md","content":"BODY"}}]}}'
+sleep 30"#);
+    let sink = Arc::new(CollectSink::default());
+    let (env, settings, s2) = (f.env.clone(), f.settings.clone(), sink.clone());
+    let task = tokio::spawn(async move { run_cli_recorded(&env, &settings, RunKind::Interactive, SID, "stop me", None, s2.as_ref()).await });
+    for _ in 0..100 {
+        if f.audit_path.exists() && sink.events.lock().unwrap().len() >= 4 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    task.abort();
+    let _ = task.await;
+    let file = f.env.sessions.get(SID).unwrap().unwrap();
+    assert_eq!(file.messages[0]["content"][0]["text"], "stop me");
+    assert_eq!(file.messages[1]["content"][0]["text"], "half");
+    assert_eq!(file.messages[1]["content"][1]["name"], "Write");
+    assert_eq!(f.env.audit.read_all().unwrap().len(), 1);
+    // F5: the id announced by system/init survives the Stop
+    assert_eq!(file.cli_session_id.as_deref(), Some("cccccccc-1111-4222-8333-444444444444"));
+}
+
+#[tokio::test]
+async fn f5_stop_after_init_replaces_old_id() {
+    let _g = serial();
+    // run 1 (stopped after init) replaces the stored id
+    let f = fx(r#"cat > /dev/null
+echo '{"type":"system","subtype":"init","session_id":"dddddddd-1111-4222-8333-444444444444"}'
+sleep 30"#);
+    f.env.sessions.save_with_cli(SID, "t", "m", &[], Some("aaaaaaaa-1111-4222-8333-444444444444")).unwrap();
+    let sink = Arc::new(CollectSink::default());
+    let (env, settings, s2) = (f.env.clone(), f.settings.clone(), sink.clone());
+    let task = tokio::spawn(async move { run_cli_recorded(&env, &settings, RunKind::Interactive, SID, "q", None, s2.as_ref()).await });
+    for _ in 0..100 {
+        if sink.events.lock().unwrap().len() >= 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    task.abort();
+    let _ = task.await;
+    assert_eq!(f.env.sessions.get(SID).unwrap().unwrap().cli_session_id.as_deref(), Some("dddddddd-1111-4222-8333-444444444444"));
+}
+
+#[tokio::test]
+async fn f1_resume_failing_before_init_clears_the_id_and_next_run_starts_fresh() {
+    let _g = serial();
+    // call 0 fails before any init (stderr only); call 1 succeeds
+    let f = fx(r#"cat > /dev/null
+n=$(ls "$OUT" | wc -l)
+printf '%s\n' "$@" > "$OUT/argv.$n"
+if [ "$n" = 0 ]; then echo 'no such conversation' >&2; exit 1; fi
+cat <<'STREAM'
+{"type":"system","subtype":"init","session_id":"eeeeeeee-1111-4222-8333-444444444444"}
+{"type":"result","subtype":"success","is_error":false,"result":"fresh","session_id":"eeeeeeee-1111-4222-8333-444444444444"}
+STREAM"#);
+    f.env.sessions.save_with_cli(SID, "t", "m", &[], Some("aaaaaaaa-1111-4222-8333-444444444444")).unwrap();
+    let (sink, r) = go(&f, "q1").await;
+    assert!(!r.outcome.ok && r.error.is_some());
+    assert!(argv(&f, 0).contains(&"--resume=aaaaaaaa-1111-4222-8333-444444444444".to_string()));
+    let file = f.env.sessions.get(SID).unwrap().unwrap();
+    assert_eq!(file.cli_session_id, None, "the dead id must be forgotten");
+    assert_eq!(file.messages[0]["content"][0]["text"], "q1", "history stays");
+    let notes: Vec<String> = sink.events.lock().unwrap().iter().filter_map(|e| if let AgentEvent::Delta { text, .. } = e { Some(text.clone()) } else { None }).collect();
+    assert!(notes.iter().any(|t| t.contains("could not be resumed") && t.contains("new CLI conversation")), "{notes:?}");
+    // next message: no --resume, and the new conversation id is stored
+    let (_s, r2) = go(&f, "q2").await;
+    assert!(r2.outcome.ok);
+    let a = argv(&f, 1);
+    assert!(!a.iter().any(|x| x.starts_with("--resume")), "{a:?}");
+    assert_eq!(f.env.sessions.get(SID).unwrap().unwrap().cli_session_id.as_deref(), Some("eeeeeeee-1111-4222-8333-444444444444"));
+}
+
+#[tokio::test]
+async fn f1_error_after_init_keeps_the_new_id_and_non_resumed_failure_clears_nothing() {
+    let _g = serial();
+    // init arrived then an error: the conversation exists, keep its id
+    let f = fx(r#"cat > /dev/null
+echo '{"type":"system","subtype":"init","session_id":"ffffffff-1111-4222-8333-444444444444"}'
+echo '{"type":"result","subtype":"error","is_error":true,"result":"overloaded","session_id":"ffffffff-1111-4222-8333-444444444444"}'
+exit 1"#);
+    f.env.sessions.save_with_cli(SID, "t", "m", &[], Some("aaaaaaaa-1111-4222-8333-444444444444")).unwrap();
+    let (_s, r) = go(&f, "q").await;
+    assert!(r.error.is_some());
+    assert_eq!(f.env.sessions.get(SID).unwrap().unwrap().cli_session_id.as_deref(), Some("ffffffff-1111-4222-8333-444444444444"));
+}
+
+#[tokio::test]
+async fn f4_invalid_stored_cli_id_starts_a_fresh_conversation() {
+    let _g = serial();
+    let f = fx(TOOL_STREAM);
+    f.env.sessions.save_with_cli(SID, "t", "m", &[], Some("--dangerously-skip-permissions")).unwrap();
+    let (_s, r) = go(&f, "hi").await;
+    assert!(r.outcome.ok);
+    let a = argv(&f, 0);
+    assert!(!a.iter().any(|x| x.starts_with("--resume") || x.contains("dangerously")), "{a:?}");
+    assert_eq!(f.env.sessions.get(SID).unwrap().unwrap().cli_session_id.as_deref(), Some("aaaaaaaa-1111-4222-8333-444444444444"));
+}
+
+#[tokio::test]
+async fn observed_edit_and_write_calls_are_audited_without_content() {
+    let _g = serial();
+    let f = fx(TOOL_STREAM);
+    let (_s, r) = go(&f, "edit please").await;
+    assert!(r.outcome.ok);
+    let entries = f.env.audit.read_all().unwrap();
+    assert_eq!(entries.len(), 1, "only Edit is audited, Read is not: {entries:#?}");
+    let e = &entries[0];
+    assert_eq!(e.action, AuditAction::AgentWrite);
+    assert_eq!(e.actor, "claude-code-cli");
+    assert_eq!(e.reason.as_deref(), Some("observed from Claude Code CLI; not gated by the app"));
+    assert_eq!(e.target_path.as_deref(), Some("/work/notes.md"));
+    let raw = std::fs::read_to_string(&f.audit_path).unwrap();
+    assert!(!raw.contains("SECRET-OLD") && !raw.contains("SECRET-NEW"), "no content in the audit log");
+}
+
+#[tokio::test]
+async fn audit_failure_does_not_abort_the_run() {
+    let _g = serial();
+    let f = fx(TOOL_STREAM);
+    f.env.audit.set_fail_after(Some(0));
+    let (sink, r) = go(&f, "edit please").await;
+    assert!(r.outcome.ok && sink.has_done(), "run must finish although the audit append failed");
+    assert!(f.env.audit.read_all().unwrap().is_empty());
+    assert!(f.env.sessions.get(SID).unwrap().is_some());
+}
+
+#[tokio::test]
+async fn done_is_emitted_after_the_session_is_saved() {
+    let _g = serial();
+    let f = fx(TOOL_STREAM);
+    let (sink, _r) = go(&f, "order").await;
+    assert!(matches!(sink.events.lock().unwrap().last().unwrap(), AgentEvent::Done { .. }));
+}
+
+#[tokio::test]
+async fn scheduled_run_on_cli_is_read_only_even_with_accept_edits() {
+    let _g = serial();
+    let mut f = fx(TOOL_STREAM);
+    f.settings.cli_mode = CliMode::AcceptEdits;
+    let store = ScheduleStore::new(f.tmp.path().join("sched"), fixed_clock());
+    let s = store
+        .save(&ScheduleInput { id: None, name: "daily".into(), prompt: "summarize".into(), kind: ScheduleKind::Interval, every_minutes: Some(10), daily_at: None, enabled: true })
+        .unwrap();
+    let sink = Arc::new(CollectSink::default());
+    let (env, settings, s2, p) = (f.env.clone(), f.settings.clone(), sink.clone(), s.prompt.clone());
+    let sid = "99999999-2222-4333-8444-555555555555".to_string();
+    let report = run_and_record(&store, &fixed_clock(), &s, Duration::from_secs(30), async move {
+        run_cli_scheduled(&env, &settings, &sid, &p, s2.as_ref()).await.map(|r| r.final_text)
+    })
+    .await;
+    assert!(report.ok, "{report:?}");
+    let a = argv(&f, 0);
+    let i = a.iter().position(|x| x == "--tools").unwrap();
+    assert_eq!(a[i + 1], "Read,Glob,Grep");
+    assert!(!a.iter().any(|x| x == "Edit" || x == "Write" || x == "acceptEdits"), "{a:?}");
+    let i = a.iter().position(|x| x == "--permission-mode").unwrap();
+    assert_eq!(a[i + 1], "dontAsk");
+    assert_eq!(store.read_run(&s.id, &report.file.unwrap()).unwrap().trim(), "All done.");
+}

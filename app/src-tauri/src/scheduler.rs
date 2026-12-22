@@ -1,6 +1,6 @@
 //! Scheduler (contract section 9). The core (`due_schedules`, `skip_missed`, `tick`, `run_and_record`) is plain
 //! async Rust over an injected clock, store and runner future, so tests need no Tauri. The Tauri part
-//! (`launch_scheduled`, `spawn`) starts real read-only agent runs (`RunKind::Scheduled`: no write or shell tools,
+//! (`launch_scheduled`, `spawn`) starts real read-only agent runs (on the Claude Code CLI when that backend is selected) (`RunKind::Scheduled`: no write or shell tools,
 //! no approvals).
 
 use crate::agent::approval::Approvals;
@@ -203,11 +203,25 @@ impl ScheduledRun {
     }
 }
 
+/// One scheduled run on the Claude Code CLI backend: read-only whatever `cliMode` says, new session, final text
+/// returned (an error result is returned as `Err`). Shared by `launch_scheduled` and the tests.
+pub async fn run_cli_scheduled(env: &crate::cli::CliEnv, settings: &AppSettings, session_id: &str, prompt: &str, sink: &dyn AgentSink) -> CmdResult<RunSummary> {
+    let r = crate::cli::run_cli_recorded(env, settings, RunKind::Scheduled, session_id, prompt, None, sink).await;
+    match r.error {
+        Some(e) => Err(e),
+        None if !r.outcome.ok => Err(err(ErrorCode::EProtocol, "the Claude Code run did not complete")),
+        None => Ok(RunSummary { stop_reason: "end_turn".into(), rounds: 1, final_text: r.outcome.final_text, usage: None }),
+    }
+}
+
 /// Start `s.prompt` as a read-only `RunKind::Scheduled` run in a new session. Events are the normal `agent:*`
 /// events, and the run is registered in `state.runs` so it can be stopped like any other.
 pub fn launch_scheduled(app: &AppHandle, s: &Schedule) -> CmdResult<ScheduledRun> {
     let state = app.state::<AppState>();
     let settings = state.settings();
+    if settings.backend == Backend::ClaudeCode {
+        return launch_scheduled_cli(app, s, settings);
+    }
     let key = secrets::get(SecretSlotName::AnthropicKey).ok_or_else(|| err(ErrorCode::EConfig, "no API key"))?;
     let model = settings.anthropic_model.clone();
     if !model_ok(&model) {
@@ -239,6 +253,32 @@ pub fn launch_scheduled(app: &AppHandle, s: &Schedule) -> CmdResult<ScheduledRun
             let _ = gate_rx.await;
             let r = run_agent(&env, &params, sink2.as_ref(), approvals2.as_ref()).await;
             app2.state::<AppState>().runs.lock().unwrap_or_else(|p| p.into_inner()).remove(&run_id2);
+            let _ = tx.send(r);
+        })
+    };
+    state.runs.lock().unwrap_or_else(|p| p.into_inner()).insert(run_id.clone(), RunHandle { task, session_id: session_id.clone(), approvals, sink });
+    let _ = gate_tx.send(());
+    Ok(ScheduledRun { started: AgentStarted { run_id: run_id.clone(), session_id }, rx, _abort: AbortOnDrop { app: app.clone(), run_id } })
+}
+
+/// CLI flavour of `launch_scheduled`: no API key, same registry entry and `agent:*` events.
+fn launch_scheduled_cli(app: &AppHandle, s: &Schedule, settings: AppSettings) -> CmdResult<ScheduledRun> {
+    let state = app.state::<AppState>();
+    let run_id = uuid::Uuid::new_v4().to_string();
+    let session_id = uuid::Uuid::new_v4().to_string();
+    let sink: Arc<dyn AgentSink> = Arc::new(TauriSink { app: app.clone(), run_id: run_id.clone() });
+    let approvals = Arc::new(Approvals::new());
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let (gate_tx, gate_rx) = tokio::sync::oneshot::channel::<()>();
+    let prompt = s.prompt.clone();
+    let task = {
+        let (app2, sink2, run_id2, session2) = (app.clone(), sink.clone(), run_id.clone(), session_id.clone());
+        tauri::async_runtime::spawn(async move {
+            let _ = gate_rx.await;
+            let st = app2.state::<AppState>();
+            let env = crate::cli::CliEnv { sessions: st.sessions.clone(), audit: st.audit.clone(), clock: st.clock.clone() };
+            let r = run_cli_scheduled(&env, &settings, &session2, &prompt, sink2.as_ref()).await;
+            st.runs.lock().unwrap_or_else(|p| p.into_inner()).remove(&run_id2);
             let _ = tx.send(r);
         })
     };

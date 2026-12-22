@@ -1,0 +1,214 @@
+//! Records a Claude Code CLI run: saves the app session (API-shaped messages synthesized from the observed
+//! events plus the CLI conversation id for `--resume`) and audits observed Edit/Write tool calls.
+//! Contract: outputs/T1-contract.md section 5.
+
+use super::spawn::{is_valid_cli_session_id, run_cli, CliOutcome, CliRun};
+use crate::agent::{AgentEvent, AgentSink, RunKind};
+use crate::audit::AuditLog;
+use crate::model::*;
+use crate::store::sessions::FileSessionStore;
+use crate::util::Clock;
+use serde_json::{json, Value};
+use std::sync::{Arc, Mutex};
+
+pub const AUDIT_ACTOR: &str = "claude-code-cli";
+/// Shown after a failed `--resume` (the stored CLI conversation id was dropped).
+pub const RESUME_NOTE: &str =
+    "\n[The previous Claude Code CLI conversation could not be resumed. The next message starts a new CLI conversation; this chat history stays visible.]\n";
+/// Sorts after the deltas of the failed run.
+const RESUME_NOTE_SEQ: u64 = 1 << 40;
+pub const AUDIT_REASON: &str = "observed from Claude Code CLI; not gated by the app";
+
+/// What the recorder needs from the app.
+#[derive(Clone)]
+pub struct CliEnv {
+    pub sessions: Arc<FileSessionStore>,
+    pub audit: Arc<AuditLog>,
+    pub clock: Clock,
+}
+
+pub struct RecordedRun {
+    pub outcome: CliOutcome,
+    /// The error the run ended with (also emitted as an `agent:error` event), if any.
+    pub error: Option<CommandError>,
+}
+
+/// Builds API-shaped messages from the event stream.
+#[derive(Default)]
+struct Recorder {
+    messages: Vec<Value>,
+    text: String,
+    assistant: Vec<Value>,
+    results: Vec<Value>,
+    error: Option<CommandError>,
+}
+
+impl Recorder {
+    fn flush_text(&mut self) {
+        if !self.text.is_empty() {
+            let t = std::mem::take(&mut self.text);
+            self.assistant.push(json!({"type":"text","text":t}));
+        }
+    }
+    fn flush_assistant(&mut self) {
+        self.flush_text();
+        if !self.assistant.is_empty() {
+            let c = std::mem::take(&mut self.assistant);
+            self.messages.push(json!({"role":"assistant","content":c}));
+        }
+    }
+    fn flush_results(&mut self) {
+        if !self.results.is_empty() {
+            let c = std::mem::take(&mut self.results);
+            self.messages.push(json!({"role":"user","content":c}));
+        }
+    }
+    fn flush_round(&mut self) {
+        self.flush_assistant();
+        self.flush_results();
+    }
+    fn observe(&mut self, ev: &AgentEvent) {
+        match ev {
+            AgentEvent::Delta { text, .. } => {
+                if !self.results.is_empty() {
+                    self.flush_round();
+                }
+                self.text.push_str(text);
+            }
+            AgentEvent::Tool { call_id, name, phase: ToolPhase::Running, input, .. } => {
+                if !self.results.is_empty() {
+                    self.flush_round();
+                }
+                self.flush_text();
+                self.assistant.push(json!({"type":"tool_use","id":call_id,"name":name,"input":input}));
+            }
+            AgentEvent::Tool { call_id, phase: p @ (ToolPhase::Done | ToolPhase::Error), output, is_error, .. } => {
+                self.flush_assistant();
+                let mut b = json!({"type":"tool_result","tool_use_id":call_id,"content":output.clone().unwrap_or_default()});
+                if *is_error || *p == ToolPhase::Error {
+                    b["is_error"] = json!(true);
+                }
+                self.results.push(b);
+            }
+            AgentEvent::Error(e) => self.error = Some(e.clone()),
+            _ => {}
+        }
+    }
+}
+
+/// Forwards every event to the real sink, records it, and audits observed Edit/Write calls as they happen
+/// (so a Stop mid-run keeps the entries). An audit failure never touches the run.
+struct RecSink<'a> {
+    inner: &'a dyn AgentSink,
+    rec: Arc<Mutex<Recorder>>,
+    /// CLI conversation id, stored the moment `system/init` arrives so a Stop keeps it.
+    cli_id: Arc<Mutex<Option<String>>>,
+    env: &'a CliEnv,
+    /// `Done` is held back until the session is saved, so the UI never reloads a stale session on `agent:done`.
+    done: Mutex<Option<AgentEvent>>,
+}
+
+impl RecSink<'_> {
+    fn audit_edit(&self, name: &str, input: &Value) {
+        let mut e = AuditLog::entry(AuditAction::AgentWrite, crate::util::rfc3339(&(self.env.clock)()));
+        e.actor = AUDIT_ACTOR.to_string();
+        e.reason = Some(AUDIT_REASON.to_string());
+        e.target_path = input.get("file_path").and_then(|p| p.as_str()).map(super::stream::mask_secrets);
+        e.message = Some(super::stream::mask_secrets(&format!("tool {name} (no content recorded)")));
+        let _ = self.env.audit.append(&e);
+    }
+}
+
+impl AgentSink for RecSink<'_> {
+    fn cli_session(&self, id: &str) {
+        *self.cli_id.lock().unwrap_or_else(|p| p.into_inner()) = Some(id.to_string());
+    }
+    fn emit(&self, ev: AgentEvent) {
+        if let AgentEvent::Tool { name, phase: ToolPhase::Running, input, .. } = &ev {
+            if name == "Edit" || name == "Write" {
+                self.audit_edit(name, input);
+            }
+        }
+        self.rec.lock().unwrap_or_else(|p| p.into_inner()).observe(&ev);
+        if matches!(ev, AgentEvent::Done { .. }) {
+            *self.done.lock().unwrap_or_else(|p| p.into_inner()) = Some(ev);
+            return;
+        }
+        self.inner.emit(ev);
+    }
+}
+
+/// Saves the session when dropped, so a finished, failed and stopped (future dropped) run all keep the
+/// user message and whatever was streamed so far.
+struct SaveOnDrop {
+    env: CliEnv,
+    session_id: String,
+    model: String,
+    base: Vec<Value>,
+    rec: Arc<Mutex<Recorder>>,
+    cli_id: Arc<Mutex<Option<String>>>,
+}
+
+impl Drop for SaveOnDrop {
+    fn drop(&mut self) {
+        let mut rec = self.rec.lock().unwrap_or_else(|p| p.into_inner());
+        rec.flush_round();
+        let mut msgs = self.base.clone();
+        msgs.extend(rec.messages.iter().cloned());
+        let cli = self.cli_id.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        let _ = self.env.sessions.save_with_cli(&self.session_id, "", &self.model, &msgs, cli.as_deref());
+    }
+}
+
+/// Run one CLI turn for app session `session_id`: resume the stored CLI conversation, stream to `sink`,
+/// then save the session and audit observed edits.
+pub async fn run_cli_recorded(
+    env: &CliEnv,
+    settings: &AppSettings,
+    kind: RunKind,
+    session_id: &str,
+    text: &str,
+    model: Option<&str>,
+    sink: &dyn AgentSink,
+) -> RecordedRun {
+    let stored = match env.sessions.get(session_id) {
+        Ok(f) => f,
+        Err(e) => {
+            sink.emit(AgentEvent::Error(e.clone()));
+            return RecordedRun { outcome: CliOutcome::default(), error: Some(e) };
+        }
+    };
+    // An invalid stored id (not UUID-shaped) is never passed to `--resume`: start a fresh CLI conversation.
+    let resume = stored.as_ref().and_then(|f| f.cli_session_id.clone()).filter(|id| is_valid_cli_session_id(id));
+    let mut base = stored.map(|f| f.messages).unwrap_or_default();
+    base.push(json!({"role":"user","content":[{"type":"text","text":text}]}));
+    let rec = Arc::new(Mutex::new(Recorder::default()));
+    let cli_id: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let guard = SaveOnDrop {
+        env: env.clone(),
+        session_id: session_id.to_string(),
+        model: model.unwrap_or("claude-code").to_string(),
+        base,
+        rec: rec.clone(),
+        cli_id: cli_id.clone(),
+    };
+    let rsink = RecSink { inner: sink, rec: rec.clone(), cli_id: cli_id.clone(), env, done: Mutex::new(None) };
+    let run = CliRun { settings, kind, app_session_id: session_id, text, model, resume: resume.as_deref() };
+    let outcome = run_cli(&run, &rsink).await;
+    if let Some(id) = outcome.cli_session_id.clone() {
+        *cli_id.lock().unwrap_or_else(|p| p.into_inner()) = Some(id);
+    }
+    let error = rec.lock().unwrap_or_else(|p| p.into_inner()).error.clone();
+    // A resumed run that failed before `system/init` (no conversation id came back) means the stored CLI
+    // conversation cannot be resumed: forget it so the next message starts a new one instead of failing forever.
+    let resume_failed = resume.is_some() && error.is_some() && cli_id.lock().unwrap_or_else(|p| p.into_inner()).is_none();
+    drop(guard);
+    if resume_failed {
+        let _ = env.sessions.clear_cli_session_id(session_id);
+        sink.emit(AgentEvent::Delta { seq: RESUME_NOTE_SEQ, text: RESUME_NOTE.to_string() });
+    }
+    if let Some(done) = rsink.done.lock().unwrap_or_else(|p| p.into_inner()).take() {
+        sink.emit(done);
+    }
+    RecordedRun { outcome, error }
+}

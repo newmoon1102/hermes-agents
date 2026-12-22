@@ -17,6 +17,9 @@ pub fn default_settings() -> AppSettings {
         inject_memory: true,
         schedules_enabled: true,
         theme: Theme::System,
+        backend: Backend::Api,
+        cli_mode: CliMode::ReadOnly,
+        cli_path: String::new(),
     }
 }
 
@@ -40,6 +43,9 @@ pub fn validate(s: &AppSettings) -> CmdResult<()> {
     }
     if s.stream_idle_timeout_secs == 0 || s.stream_idle_timeout_secs > 3600 {
         return Err(err(ErrorCode::EConfig, "streamIdleTimeoutSecs must be 1..3600"));
+    }
+    if s.cli_path.chars().count() > 500 || s.cli_path.contains(['\0', '\n', '\r']) {
+        return Err(err(ErrorCode::EConfig, "cliPath must be at most 500 characters with no NUL or newline"));
     }
     Ok(())
 }

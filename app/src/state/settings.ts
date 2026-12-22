@@ -21,6 +21,7 @@ export function validateSettings(s: AppSettings): FieldErrors {
   }
   if (!posInt(s.connectTimeoutSecs)) errors.connectTimeoutSecs = "settings.invalidNumber";
   if (!posInt(s.streamIdleTimeoutSecs)) errors.streamIdleTimeoutSecs = "settings.invalidNumber";
+  if (s.cliPath.length > 500 || /[\0\r\n]/.test(s.cliPath)) errors.cliPath = "settings.invalidCliPath";
   return errors;
 }
 

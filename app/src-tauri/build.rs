@@ -30,6 +30,7 @@ fn main() {
             "schedule_run_now",
             "schedule_runs",
             "schedule_run_read",
+            "cli_check",
         ])),
     )
     .expect("failed to run tauri-build");

@@ -6,14 +6,18 @@ import { ToolCard } from "../components/ToolCard";
 import { useAgent } from "../hooks/useAgent";
 import { useLoad } from "../hooks/useLoad";
 import { t } from "../i18n/vi";
-import type { CommandError } from "../api/types";
+import type { Backend, CommandError } from "../api/types";
 
-function errorText(e: CommandError): string {
+function errorText(e: CommandError, backend: Backend): string {
+  if (e.code === "E_AUTH" && backend === "claudeCode") return t("chat.cliLogin");
+  if (e.code === "E_CONFIG" && backend === "claudeCode") return t("chat.cliConfigError", { message: e.message });
   if (e.code === "E_CONFIG" || e.code === "E_AUTH") return t("chat.noKey");
   return t("chat.errorBubble", { message: e.message });
 }
 
-export function ChatScreen({ initialSessionId = null }: { initialSessionId?: string | null } = {}) {
+export function ChatScreen(
+  { initialSessionId = null, backend = "api" }: { initialSessionId?: string | null; backend?: Backend } = {},
+) {
   const agent = useAgent(initialSessionId);
   const { state, running } = agent;
   const [draft, setDraft] = useState("");
@@ -74,6 +78,7 @@ export function ChatScreen({ initialSessionId = null }: { initialSessionId?: str
         </div>
       </header>
 
+      {backend === "claudeCode" && <p className="notice" role="note" data-testid="cli-banner">{t("chat.cliBanner")}</p>}
       {sessions.status === "error" && <p role="status">{t("chat.sessionsFailed")}</p>}
       {loadError && <p role="alert">{t("chat.errorBubble", { message: loadError.message })}</p>}
 
@@ -104,7 +109,7 @@ export function ChatScreen({ initialSessionId = null }: { initialSessionId?: str
         ))}
         {state.error && (
           <div className="msg bubble-error" role="alert">
-            <p>{errorText(state.error)}</p>
+            <p>{errorText(state.error, backend)}</p>
           </div>
         )}
         <div ref={endRef} />

@@ -11,6 +11,9 @@ export interface AppInfo {
 }
 
 export type Theme = "system" | "light" | "dark";
+export type Backend = "api" | "claudeCode";
+export type CliMode = "readOnly" | "acceptEdits";
+export interface CliCheck { found: boolean; path: string | null; version: string | null; message: string | null; }
 export interface AppSettings {
   anthropicModel: string;        // default "claude-opus-5-5"
   allowedRoots: string[];        // user workspace folders, default []
@@ -22,6 +25,9 @@ export interface AppSettings {
   injectMemory: boolean;         // default true
   schedulesEnabled: boolean;     // default true
   theme: Theme;                  // default "system"
+  backend: Backend;              // default "api"
+  cliMode: CliMode;              // default "readOnly"
+  cliPath: string;               // default "" (look up `claude` on PATH)
 }
 export type SecretSlotName = "anthropicKey";
 export interface SecretSlot { present: boolean; storage: "keychain" | "env" | "none"; }
