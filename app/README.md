@@ -6,7 +6,7 @@ not connected to, any Hermes server or Nous Research software.
 
 ## What it does
 - **Chat agent**: talks to `https://api.anthropic.com/v1/messages` (streaming, `x-api-key`, `anthropic-version: 2023-06-01`). The model can call tools; you see a timeline of every call.
-- **Tools**: `list_dir`, `read_file`, `search_files` (free), `write_file`, `edit_file`, `run_command`, `skill_save` (each asks your approval), `memory_add`, `skill_view`.
+- **Tools**: free: `list_dir`, `read_file`, `search_files` (substring or regex), `glob_files`, `skill_view`, `todo_write`. Each asks your approval: `write_file`, `edit_file`, `multi_edit`, `run_command`, `web_fetch`, `skill_save`, `memory_add`.
 - **Sessions**: every conversation is saved and can be continued.
 - **Memory**: `MEMORY.md` and `USER.md`, injected into the system prompt (capped); editable in the Memory screen.
 - **Skills**: your own `SKILL.md` files, listed to the model, loaded on demand.
@@ -21,13 +21,21 @@ npm run tauri dev
 ```
 Then open Settings, paste your Anthropic API key (stored in the OS keychain, or set `ANTHROPIC_API_KEY`), and **add at least one workspace folder**. Without a workspace folder the file and shell tools refuse to run.
 
+## Long tasks: planning, verification, context
+- **Todo list**: for tasks of 3+ steps the agent keeps a visible checklist (`todo_write`); it is saved with the session.
+- **Verification**: the system prompt tells the agent to find the project's test/lint command and run it with `run_command` (you approve it) after changing code, to fix failures, and not to claim success when it could not run anything. This is guidance to the model, not something the app enforces.
+- **Context**: the app checks the size of the conversation before the first model call of a run (an estimate) and after every model turn, also after a normal end of turn (the API's token usage). Above 60% of the budget (Settings, default 150000 tokens) the originals of old tool outputs are first appended to `sessions/<id>.archive.jsonl` (records of kind `cleared_tool_results`, one per output, with the `tool_use_id`), then replaced in the conversation by a placeholder; if the archive cannot be written nothing is cleared. When the conversation is still over the budget after that (estimated), the same step also summarises the older conversation with one extra request (its tokens are counted in the run's usage) and replaces it by the summary; the removed messages are appended to the same archive first. The archive is never truncated or deleted. A summary that was cut off or is empty is not used. The newest 2 user messages are kept as they are; when that leaves nothing to summarise (a short chat, or one request with a long tool chain after only one earlier message) the newest 1 is kept. The chat title stays the one the chat had before compaction. If even that cannot shorten the history (one request with a very long tool chain and nothing before it) the run stops with `context_limit`; a finished turn that cannot be shortened is not an error. A 400 error saying the prompt is too long or exceeds the context limit also triggers compaction (up to 3 retries). Prompt caching markers are added to the system prompt, the last tool and the last message block (never on thinking blocks). The Claude Code CLI backend manages its own context and is not affected.
+- **`web_fetch`**: https only, no user name/password, no IP-literal or local hosts, every resolved address must be public (loopback, private, link-local/cloud-metadata, CGNAT, documentation/benchmarking/reserved, multicast, 6to4, Teredo, NAT64 and IPv4-embedded forms of those are refused, also on each of at most 3 redirects). The host name is normalised once (lower case, one trailing dot removed) and the same string is used for the DNS check, the address pin and the request URL, so the connection really goes to the validated address (behind an environment proxy the pin only affects the local connection). 200 KB cap, text only, HTML converted in linear time on a separate thread, approval on every call, can be turned off in Settings. Fetched text is untrusted data.
+- **`multi_edit`**: up to 20 replacements applied all-or-nothing with one backup and one approval showing the combined diff.
+
 ## Security model
-- **Approvals**: `write_file`, `edit_file`, `run_command` and `skill_save` stop and show the exact diff or command. Choices: allow once, allow this exact call for the session, deny. There is no persistent "always" and no wildcard.
+- **Approvals**: `write_file`, `edit_file`, `multi_edit`, `run_command`, `web_fetch`, `skill_save` and `memory_add` stop and show the exact diff, command or URL. Choices: allow once, allow this exact call for the session (the exact command, file change or full URL is remembered for the session, nothing broader), deny. There is no persistent "always" and no wildcard.
+- **Audit**: every write, command, skill/memory save, fetch and denied approval is recorded in the audit log. `web_fetch` entries (also denials) contain host and path only, never the query string, fragment or credentials; memory note text is not logged.
 - **Paths**: file tools only touch the configured workspace folders (and read the app's own data folder). `..`, symlinks/junctions, UNC paths and alternate data streams are refused. Secret-named files (`.env`, `*.pem`, `id_rsa`, `credentials*`, ...) cannot be read.
 - **Writes**: existing files are copied to `<file>.bak.<timestamp>` first and written atomically.
 - **No deletion**: the app has no delete tool, command or UI. Tests (`no_delete`) fail if deletion calls appear in the source.
 - **Shell**: command + working directory shown before approval; working directory must be inside a workspace folder; environment is scrubbed (no `ANTHROPIC_*`, nothing named KEY/TOKEN/SECRET/PASSWORD); timeout (default 60 s, max 300 s); output capped at 20000 characters; the process is killed on Stop. Shell can be turned off in Settings. Approving a command still lets it do whatever a command can do: read it before you allow it.
-- **Limits**: at most 25 tool rounds per message by default.
+- **Limits**: at most 25 tool rounds per message by default. `search_files` stops after 5 s and returns the results found so far (regular expressions only see the first 4096 bytes of a line); Stop cancels it.
 - **Scheduled runs**: the model is only offered read-only tools, and the dispatcher refuses write/shell calls even if asked.
 - **Secrets**: the API key lives in the OS keychain slot `anthropicKey` (service `hermes-companion`); it is never put in settings, sessions, logs, events or the child process environment.
 - Data lives in the app data folder under `agent/` (`sessions/`, `memories/`, `skills/`, `schedules.json`, `schedule_runs/`).
@@ -57,6 +65,8 @@ npm run check:rust
 - The UI was not inspected visually; the new Tauri commands were tested at store/loop level, not through a running webview.
 - `secret_*` commands (OS keychain) have no automated test; check manually.
 - Scheduled runs need the app to stay open; missed runs are not back-filled.
+- Context management and prompt caching were tested only against a mock server: the real API's token accounting, cache behaviour, the "prompt is too long" error wording, and summary quality are unverified. The default 150000-token budget is a guess, not the model's real limit.
+- `web_fetch` was tested with a fake resolver and a local server, never against the internet; behind an environment proxy the address pinning only affects the local connection.
 - Claude Code CLI backend: the CLI in the development container was not logged in, so no real CLI run was made. Tests use a fake `claude`. The stream-json event shapes beyond `system/init`, assistant text and `result` (partial `stream_event` wrapper, `tool_use`, `tool_result`) follow the documented SDK format and are unverified against a live CLI; `--permission-mode dontAsk`, `--permission-prompts none` and `--tools` behaviour is unverified live. Windows launching (`.exe` direct, `.cmd`/`.bat` guard) untested on Windows; `--setting-sources`/`--strict-mcp-config`/`--resume=<id>` follow `claude --help` only.
 
 ## Migration note

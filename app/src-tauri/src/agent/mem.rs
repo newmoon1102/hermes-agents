@@ -13,6 +13,7 @@ pub const USER_CAP: usize = 4000;
 #[derive(Default)]
 pub struct MemSessionStore {
     pub sessions: Mutex<BTreeMap<String, (String, String, Vec<Value>)>>,
+    pub todos: Mutex<BTreeMap<String, Vec<crate::model::TodoItem>>>,
 }
 
 impl SessionStore for MemSessionStore {
@@ -27,6 +28,17 @@ impl SessionStore for MemSessionStore {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .insert(id.to_string(), (title.to_string(), model.to_string(), messages.to_vec()));
+        Ok(())
+    }
+
+    fn load_todos(&self, id: &str) -> CmdResult<Vec<crate::model::TodoItem>> {
+        validate_session_id(id)?;
+        Ok(self.todos.lock().unwrap_or_else(|p| p.into_inner()).get(id).cloned().unwrap_or_default())
+    }
+
+    fn save_todos(&self, id: &str, todos: &[crate::model::TodoItem]) -> CmdResult<()> {
+        validate_session_id(id)?;
+        self.todos.lock().unwrap_or_else(|p| p.into_inner()).insert(id.to_string(), todos.to_vec());
         Ok(())
     }
 }

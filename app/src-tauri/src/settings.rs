@@ -16,6 +16,8 @@ pub fn default_settings() -> AppSettings {
         stream_idle_timeout_secs: 120,
         inject_memory: true,
         schedules_enabled: true,
+        web_fetch_enabled: true,
+        context_budget_tokens: 150_000,
         theme: Theme::System,
         backend: Backend::Api,
         cli_mode: CliMode::ReadOnly,
@@ -43,6 +45,9 @@ pub fn validate(s: &AppSettings) -> CmdResult<()> {
     }
     if s.stream_idle_timeout_secs == 0 || s.stream_idle_timeout_secs > 3600 {
         return Err(err(ErrorCode::EConfig, "streamIdleTimeoutSecs must be 1..3600"));
+    }
+    if !(20_000..=900_000).contains(&s.context_budget_tokens) {
+        return Err(err(ErrorCode::EConfig, "contextBudgetTokens must be 20000..900000"));
     }
     if s.cli_path.chars().count() > 500 || s.cli_path.contains(['\0', '\n', '\r']) {
         return Err(err(ErrorCode::EConfig, "cliPath must be at most 500 characters with no NUL or newline"));

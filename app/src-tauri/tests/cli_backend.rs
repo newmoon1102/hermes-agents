@@ -90,6 +90,8 @@ fn kinds(evs: &[AgentEvent]) -> Vec<String> {
             AgentEvent::Approval { .. } => "approval".into(),
             AgentEvent::Done { stop_reason, .. } => format!("done:{stop_reason}"),
             AgentEvent::Error(e) => format!("error:{:?}", e.code),
+            AgentEvent::Context { .. } => "context".into(),
+            AgentEvent::Todos { .. } => "todos".into(),
         })
         .collect()
 }

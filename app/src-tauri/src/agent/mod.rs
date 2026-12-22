@@ -7,12 +7,14 @@
 //! round), so a stop or crash never leaves a `tool_use` without its `tool_result` on disk.
 
 pub mod approval;
+pub mod context;
 pub mod mem;
 pub mod prompt;
 pub mod shell;
 pub mod tools;
+pub mod web;
 
-use crate::anthropic::{stream_turn, AnthropicConfig, TurnRequest};
+use crate::anthropic::{stream_turn, summarize, AnthropicConfig, TurnRequest};
 use crate::error::{err, redact, redact_error, CmdResult};
 use crate::model::*;
 use crate::util::Clock;
@@ -37,6 +39,20 @@ pub enum AgentEvent {
     Approval { call_id: String, name: String, summary: String, detail: Option<String>, session_allow_key: String },
     Done { session_id: String, stop_reason: String, rounds: u32, usage: Option<Value> },
     Error(CommandError),
+    /// Context meter and context-management progress (contract section 2, `agent:context`).
+    Context { used_tokens: u64, budget_tokens: u64, state: ContextState, note: Option<String> },
+    /// The model replaced its todo list (`agent:todos`).
+    Todos { items: Vec<TodoItem> },
+}
+
+/// State of the context manager as shown to the user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ContextState {
+    Ok,
+    Clearing,
+    Compacting,
+    Compacted,
 }
 
 pub trait AgentSink: Send + Sync {
@@ -64,6 +80,14 @@ pub enum RunKind {
 pub trait SessionStore: Send + Sync {
     fn load(&self, id: &str) -> CmdResult<Option<Vec<Value>>>;
     fn save(&self, id: &str, title: &str, model: &str, messages: &[Value]) -> CmdResult<()>;
+    /// The last todo list of the session (empty when none). Default: stores without todo support.
+    fn load_todos(&self, _id: &str) -> CmdResult<Vec<TodoItem>> {
+        Ok(Vec::new())
+    }
+    /// Replace the todo list of an existing session. Plain `save` calls must keep it.
+    fn save_todos(&self, _id: &str, _todos: &[TodoItem]) -> CmdResult<()> {
+        Ok(())
+    }
 }
 
 /// MEMORY.md / USER.md access. `target` is "memory" or "user".
@@ -183,8 +207,9 @@ fn text_of(content: &Value) -> String {
 fn session_title(messages: &[Value]) -> String {
     let first = messages
         .iter()
-        .find(|m| m.get("role").and_then(|r| r.as_str()) == Some("user") && !text_of(&m["content"]).trim().is_empty())
+        .filter(|m| m.get("role").and_then(|r| r.as_str()) == Some("user"))
         .map(|m| text_of(&m["content"]))
+        .find(|t| !t.trim().is_empty() && !t.starts_with(context::SUMMARY_PREFIX.trim_end()))
         .unwrap_or_default();
     let line = first.lines().next().unwrap_or("").trim().to_string();
     let t: String = line.chars().take(60).collect();
@@ -321,6 +346,15 @@ impl Rt<'_> {
             }
         }
         self.tool_event(&id, &name, ToolPhase::Running, &input, None, false);
+        if let tools::Call::TodoWrite { items } = &prepared.call {
+            // Store first, announce second: the list the UI shows is always the persisted one.
+            if let Err(e) = self.env.sessions.save_todos(&self.p.session_id, items) {
+                let t = error_text(&e, &self.env.key);
+                self.tool_event(&id, &name, ToolPhase::Error, &input, Some(&t), true);
+                return result(t, true);
+            }
+            self.sink.emit(AgentEvent::Todos { items: items.clone() });
+        }
         match tools::execute(&tenv, prepared.call).await {
             Ok(o) => {
                 let phase = if o.is_error { ToolPhase::Error } else { ToolPhase::Done };
@@ -333,6 +367,162 @@ impl Rt<'_> {
                 result(t, true)
             }
         }
+    }
+}
+
+/// Input tokens of the last turn including cached ones (contract section 3).
+fn used_tokens(u: &Value) -> u64 {
+    ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"].iter().map(|k| u.get(*k).and_then(|v| v.as_u64()).unwrap_or(0)).sum()
+}
+
+/// Phrases the API uses when the request does not fit the model's window (checked case-insensitively):
+/// "prompt is too long: N tokens > M maximum" and "input length and `max_tokens` exceed context limit: ...".
+const CONTEXT_PHRASES: &[&str] = &[
+    "prompt is too long",
+    "context window",
+    "context length",
+    "maximum context",
+    "context limit",
+    "exceed context",
+    "exceeds context",
+    "exceed the context",
+    "exceeds the context",
+];
+
+/// The API refused the request because the prompt exceeds the model's window: an `invalid_request_error`
+/// (HTTP 400) whose message uses one of [`CONTEXT_PHRASES`]. Any other 400 is a real error.
+pub fn is_context_too_long(e: &CommandError) -> bool {
+    if e.code != ErrorCode::EHttp {
+        return false;
+    }
+    let d = e.detail.as_deref().unwrap_or("").to_lowercase();
+    d.contains("invalid_request_error") && CONTEXT_PHRASES.iter().any(|k| d.contains(k))
+}
+
+/// Compactions per run are capped so a bad estimate can never loop forever.
+const MAX_COMPACTIONS: u32 = 4;
+/// Failed summary requests (cut off, empty, error) per run; after this many no further summary is tried.
+/// Counted separately from [`MAX_COMPACTIONS`], which only counts successes.
+const MAX_SUMMARY_FAILURES: u32 = 2;
+
+#[derive(Debug, PartialEq, Eq)]
+enum Reduce {
+    /// Something was cleared or compacted: the messages changed and must be saved.
+    Changed,
+    /// Over budget but there is nothing left that can be cleared or summarised.
+    NoCut,
+    /// Compaction was possible but not done (archive or summary failed); the run continues unchanged.
+    Skipped,
+}
+
+struct Ctx<'a> {
+    env: &'a AgentEnv,
+    p: &'a RunParams,
+    sink: &'a dyn AgentSink,
+    budget: u64,
+    compactions: u32,
+    summary_failures: u32,
+}
+
+impl Ctx<'_> {
+    fn emit(&self, state: ContextState, used: u64, note: Option<String>) {
+        self.sink.emit(AgentEvent::Context { used_tokens: used, budget_tokens: self.budget, state, note });
+    }
+
+    fn note_summary_failure(&mut self, used: u64) {
+        self.summary_failures += 1;
+        if self.summary_failures >= MAX_SUMMARY_FAILURES {
+            self.emit(ContextState::Ok, used, Some(format!("Compaction failed {} times in this run; no further summary will be tried.", self.summary_failures)));
+        }
+    }
+
+    /// Step A above 60% of the budget: archive the original outputs, then clear all but the newest few.
+    /// Step B (summary) when, after step A's estimated saving, the usage figure is still above the budget;
+    /// in that case both steps happen in the same call (cleared results first). `used` is the input size
+    /// of the last model call, or an estimate before the first call. The summary request's usage is added
+    /// to `usage`.
+    async fn reduce(&mut self, messages: &mut Vec<Value>, used: u64, usage: &mut serde_json::Map<String, Value>) -> Reduce {
+        let key = self.env.key.as_str();
+        let redact_key = |t: &str| redact(t, Some(key));
+        let archive = context::archive_path(&self.env.agent_home, &self.p.session_id);
+        let archived = archive.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let mut changed = false;
+        let mut current = used;
+        if used * 10 > self.budget * 6 {
+            let records = context::clearable_records(messages, context::KEEP_TOOL_RESULTS);
+            if !records.is_empty() {
+                // The originals go to the append-only archive first; if that fails nothing is cleared.
+                match context::append_archive(&archive, &records, &redact_key) {
+                    Ok(()) => {
+                        let n = context::clear_old_tool_results(messages, context::KEEP_TOOL_RESULTS);
+                        current = used.saturating_sub(context::records_tokens(&records));
+                        self.emit(ContextState::Clearing, used, Some(format!("Cleared {n} old tool output(s) to save context; the originals are kept in {archived}.")));
+                        changed = true;
+                    }
+                    Err(e) => self.emit(ContextState::Ok, used, Some(format!("Clearing skipped: cannot write the archive ({e})."))),
+                }
+            }
+        }
+        let unchanged = if changed { Reduce::Changed } else { Reduce::Skipped };
+        if current <= self.budget {
+            return unchanged;
+        }
+        if self.compactions >= MAX_COMPACTIONS {
+            return if changed { Reduce::Changed } else { Reduce::NoCut };
+        }
+        if self.summary_failures >= MAX_SUMMARY_FAILURES {
+            return unchanged;
+        }
+        let Some(cut) = context::find_cut_with_fallback(messages) else { return if changed { Reduce::Changed } else { Reduce::NoCut } };
+        // Probe first (creates the file, appends nothing) so a broken archive costs no summary request.
+        if let Err(e) = context::append_archive(&archive, &[], &redact_key) {
+            self.emit(ContextState::Ok, used, Some(format!("Compaction skipped: cannot write the archive ({e}).")));
+            return unchanged;
+        }
+        self.emit(ContextState::Compacting, used, Some("Summarising the earlier conversation...".into()));
+        let full = context::render_transcript(&messages[..cut]);
+        let omitted = full.chars().count() > context::TRANSCRIPT_MAX_CHARS;
+        let transcript = context::cap_transcript(full, context::TRANSCRIPT_MAX_CHARS);
+        let summary = match summarize(&self.env.cfg, key, &self.p.model, context::SUMMARY_SYSTEM, &transcript, context::SUMMARY_MAX_TOKENS).await {
+            Ok(r) => {
+                if let Some(u) = &r.usage {
+                    add_usage(usage, u);
+                }
+                if r.stop_reason == "max_tokens" {
+                    self.note_summary_failure(used);
+                    self.emit(ContextState::Ok, used, Some("Compaction skipped: the summary was cut off (too long).".into()));
+                    return unchanged;
+                }
+                if r.text.trim().is_empty() {
+                    self.note_summary_failure(used);
+                    self.emit(ContextState::Ok, used, Some("Compaction skipped: the summary was empty.".into()));
+                    return unchanged;
+                }
+                r.text
+            }
+            Err(e) => {
+                self.note_summary_failure(used);
+                self.emit(ContextState::Ok, used, Some(format!("Compaction skipped: {}", error_text(&e, key))));
+                return unchanged;
+            }
+        };
+        if let Err(e) = context::append_archive(&archive, &messages[..cut], &redact_key) {
+            self.emit(ContextState::Ok, used, Some(format!("Compaction skipped: cannot write the archive ({e}).")));
+            return unchanged;
+        }
+        let next = context::apply_summary(messages, cut, &redact_key(&summary));
+        if !context::check_pairing(&next) || next.len() >= messages.len() {
+            self.emit(ContextState::Ok, used, Some("Compaction skipped: the result would not be a valid history.".into()));
+            return unchanged;
+        }
+        let mut note = format!("Summarised {cut} earlier message(s); the originals are kept in {archived}.");
+        if omitted {
+            note.push_str(" The oldest part was too long to summarise in full.");
+        }
+        *messages = next;
+        self.compactions += 1;
+        self.emit(ContextState::Compacted, context::estimate_tokens(messages), Some(note));
+        Reduce::Changed
     }
 }
 
@@ -363,7 +553,8 @@ async fn run_inner(env: &AgentEnv, p: &RunParams, sink: &dyn AgentSink, approval
     let title = session_title(&messages);
     env.sessions.save(&p.session_id, &title, &p.model, &messages)?;
 
-    let system = prompt::build_system_prompt(p.kind, &env.settings, env.memory.as_ref(), env.skills.as_ref(), (env.clock)());
+    let mut system = prompt::build_system_prompt(p.kind, &env.settings, env.memory.as_ref(), env.skills.as_ref(), (env.clock)());
+    prompt::append_todos(&mut system, &env.sessions.load_todos(&p.session_id).unwrap_or_default());
     let tool_defs = tools::tool_schemas(p.kind, &env.settings);
     let seq_sink = SeqSink { inner: sink, seq: AtomicU64::new(0) };
     let rt = Rt { env, p, sink, approvals };
@@ -371,6 +562,13 @@ async fn run_inner(env: &AgentEnv, p: &RunParams, sink: &dyn AgentSink, approval
     let mut rounds = 0u32;
     let mut usage = serde_json::Map::new();
     let mut final_text;
+    let mut ctx = Ctx { env, p, sink, budget: env.settings.context_budget_tokens as u64, compactions: 0, summary_failures: 0 };
+    // Before the first model call there is no usage figure yet: use an estimate so a long resumed chat is
+    // reduced before it is sent. Nothing to cut is not an error here; the API's own limit still applies.
+    let estimate = context::estimate_tokens(&messages);
+    if ctx.reduce(&mut messages, estimate, &mut usage).await == Reduce::Changed {
+        env.sessions.save(&p.session_id, &title, &p.model, &messages)?;
+    }
     loop {
         if rounds >= max_rounds {
             let note = format!("\n\n[Stopped: reached the limit of {max_rounds} tool rounds.]");
@@ -382,11 +580,29 @@ async fn run_inner(env: &AgentEnv, p: &RunParams, sink: &dyn AgentSink, approval
             return Ok(RunSummary { stop_reason: "round_limit".into(), rounds, final_text: std::mem::take(&mut final_text), usage: u });
         }
         rounds += 1;
-        let req = TurnRequest { model: p.model.clone(), system: system.clone(), messages: messages.clone(), tools: tool_defs.clone() };
-        let turn = stream_turn(&env.cfg, &env.key, &req, &seq_sink).await?;
+        let mut attempts = 0u32;
+        let turn = loop {
+            let req = TurnRequest { model: p.model.clone(), system: system.clone(), messages: messages.clone(), tools: tool_defs.clone() };
+            match stream_turn(&env.cfg, &env.key, &req, &seq_sink).await {
+                Ok(t) => break t,
+                Err(e) if attempts < 3 && is_context_too_long(&e) => {
+                    attempts += 1;
+                    // The API says the prompt is too long: treat it as over budget and retry.
+                    match ctx.reduce(&mut messages, ctx.budget + 1, &mut usage).await {
+                        Reduce::Changed => env.sessions.save(&p.session_id, &title, &p.model, &messages)?,
+                        Reduce::NoCut => return finish_context_limit(env, p, sink, &seq_sink, &title, &messages, rounds, &usage),
+                        Reduce::Skipped => return Err(e),
+                    }
+                }
+                Err(e) => return Err(e),
+            }
+        };
+        let mut used = 0u64;
         if let Some(u) = &turn.usage {
             add_usage(&mut usage, u);
+            used = used_tokens(u);
         }
+        ctx.emit(ContextState::Ok, used, None);
         final_text = text_of(&Value::Array(turn.content.clone()));
         if !turn.content.is_empty() {
             messages.push(json!({"role":"assistant","content":turn.content.clone()}));
@@ -400,12 +616,27 @@ async fn run_inner(env: &AgentEnv, p: &RunParams, sink: &dyn AgentSink, approval
                 }
                 messages.push(json!({"role":"user","content":results}));
                 env.sessions.save(&p.session_id, &title, &p.model, &messages)?;
+                match ctx.reduce(&mut messages, used, &mut usage).await {
+                    Reduce::Changed => env.sessions.save(&p.session_id, &title, &p.model, &messages)?,
+                    Reduce::NoCut => return finish_context_limit(env, p, sink, &seq_sink, &title, &messages, rounds, &usage),
+                    Reduce::Skipped => {}
+                }
             }
             "pause_turn" => {
                 env.sessions.save(&p.session_id, &title, &p.model, &messages)?;
+                match ctx.reduce(&mut messages, used, &mut usage).await {
+                    Reduce::Changed => env.sessions.save(&p.session_id, &title, &p.model, &messages)?,
+                    Reduce::NoCut => return finish_context_limit(env, p, sink, &seq_sink, &title, &messages, rounds, &usage),
+                    Reduce::Skipped => {}
+                }
             }
             other => {
                 env.sessions.save(&p.session_id, &title, &p.model, &messages)?;
+                // A finished turn is checked too, so the next message does not resend an over-budget history.
+                // Nothing to cut must not turn a finished run into context_limit.
+                if ctx.reduce(&mut messages, used, &mut usage).await == Reduce::Changed {
+                    env.sessions.save(&p.session_id, &title, &p.model, &messages)?;
+                }
                 let u = if usage.is_empty() { None } else { Some(Value::Object(usage)) };
                 sink.emit(AgentEvent::Done { session_id: p.session_id.clone(), stop_reason: other.to_string(), rounds, usage: u.clone() });
                 sink.emit(AgentEvent::Status(RunState::Done));
@@ -413,6 +644,27 @@ async fn run_inner(env: &AgentEnv, p: &RunParams, sink: &dyn AgentSink, approval
             }
         }
     }
+}
+
+/// The history cannot be shortened any further: end the run cleanly (not an error) with a note.
+#[allow(clippy::too_many_arguments)]
+fn finish_context_limit(
+    env: &AgentEnv,
+    p: &RunParams,
+    sink: &dyn AgentSink,
+    seq_sink: &SeqSink<'_>,
+    title: &str,
+    messages: &[Value],
+    rounds: u32,
+    usage: &serde_json::Map<String, Value>,
+) -> CmdResult<RunSummary> {
+    let note = "\n\n[Stopped: the conversation is over the context budget and cannot be shortened further. Start a new chat or raise the context budget in Settings.]".to_string();
+    seq_sink.emit(AgentEvent::Delta { seq: 0, text: note.clone() });
+    env.sessions.save(&p.session_id, title, &p.model, messages)?;
+    let u = if usage.is_empty() { None } else { Some(Value::Object(usage.clone())) };
+    sink.emit(AgentEvent::Done { session_id: p.session_id.clone(), stop_reason: "context_limit".into(), rounds, usage: u.clone() });
+    sink.emit(AgentEvent::Status(RunState::Done));
+    Ok(RunSummary { stop_reason: "context_limit".into(), rounds, final_text: note, usage: u })
 }
 
 /// Wire form of an event: (Tauri event name, camelCase payload). Used by the Tauri sink and tests.
@@ -433,6 +685,11 @@ pub fn to_wire(run_id: &str, at: &str, ev: &AgentEvent) -> (&'static str, Value)
             json!({"runId":run_id,"sessionId":session_id,"stopReason":stop_reason,"rounds":rounds,"usage":usage}),
         ),
         AgentEvent::Error(e) => ("agent:error", json!({"runId":run_id,"error":e})),
+        AgentEvent::Todos { items } => ("agent:todos", json!({"runId":run_id,"items":items})),
+        AgentEvent::Context { used_tokens, budget_tokens, state, note } => (
+            "agent:context",
+            json!({"runId":run_id,"usedTokens":used_tokens,"budgetTokens":budget_tokens,"state":state,"note":note}),
+        ),
     }
 }
 

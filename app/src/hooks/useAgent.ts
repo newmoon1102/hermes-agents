@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useReducer, useRef } from "react";
 import { agentApprove, agentSend, agentStop, sessionGet } from "../api/commands";
 import {
-  onAgentApproval, onAgentDelta, onAgentDone, onAgentError, onAgentStatus, onAgentTool,
+  onAgentApproval, onAgentContext, onAgentDelta, onAgentDone, onAgentError, onAgentStatus, onAgentTodos, onAgentTool,
 } from "../api/events";
 import type { ApprovalDecision, CommandError } from "../api/types";
 import { toCommandError } from "../i18n/vi";
@@ -31,6 +31,8 @@ export function useAgent(initialSessionId?: string | null): UseAgent {
       onAgentApproval((event) => dispatch({ type: "approval", event })),
       onAgentDone((event) => dispatch({ type: "done", event })),
       onAgentError((event) => dispatch({ type: "error", event })),
+      onAgentContext((event) => dispatch({ type: "context", event })),
+      onAgentTodos((event) => dispatch({ type: "todos", event })),
     ];
     return () => {
       for (const p of subs) {

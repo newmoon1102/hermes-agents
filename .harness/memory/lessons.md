@@ -6,3 +6,6 @@ Format: imperative rule + one clause of why. No incident stories.
 - A failed audit append must block the side effect; log intent before acting (r1 F1).
 - A tool list is not the whole boundary of a CLI child: project settings/hooks/MCP must be excluded explicitly (run 20261221-150232 review/r1 F1).
 - A stored resume id must be validated and cleared when resume fails (review/r1 F5, r2 F1).
+- 20261222-082423: a budget check placed after an early-return clearing step never ran (review/r1/findings.md F1/F2); test loops with many rounds and no-tool turns, not just one over-budget turn.
+- 20261222-082423: SSRF guards must use the exact same normalised host for validation, pinning and the request (review/r1/findings.md F3, trailing dot).
+- 20261222-082423: context clearing must exclude the not-yet-answered round (review/r2/findings.md F1).

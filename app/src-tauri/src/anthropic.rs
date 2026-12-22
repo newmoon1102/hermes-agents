@@ -56,24 +56,81 @@ pub struct TurnResult {
     pub usage: Option<Value>,
 }
 
-/// `system` goes to the top-level field; messages with empty string content are dropped (the API
-/// rejects them). No sampling parameters, thinking config, prefill or forced tool_choice are sent:
-/// current models reject or ignore them, and the model's defaults apply.
+/// Prompt-caching marker (contract section 3): at most 4 breakpoints per request; we use 3.
+fn cache_marker() -> Value {
+    json!({"type":"ephemeral"})
+}
+
+/// `system` goes to the top-level field as a one-block array carrying a cache breakpoint; the last tool
+/// definition and the last content block of the last message get one too (a plain-string last message
+/// becomes one text block). Messages with empty string content are dropped (the API rejects them). No
+/// sampling parameters, thinking config, prefill or forced tool_choice are sent: current models reject or
+/// ignore them, and the model's defaults apply.
 pub fn build_turn_body(req: &TurnRequest) -> Value {
-    let arr: Vec<Value> = req
+    let mut arr: Vec<Value> = req
         .messages
         .iter()
         .filter(|m| !m.get("content").and_then(|c| c.as_str()).map(|c| c.trim().is_empty()).unwrap_or(false))
         .cloned()
         .collect();
+    if let Some(last) = arr.last_mut() {
+        if let Some(s) = last.get("content").and_then(|c| c.as_str()).map(|s| s.to_string()) {
+            last["content"] = json!([{"type":"text","text":s}]);
+        }
+        // Thinking / redacted_thinking blocks must stay byte-identical and cannot carry cache_control: mark the
+        // last block that may, or skip the message breakpoint when there is none.
+        if let Some(b) = last
+            .get_mut("content")
+            .and_then(|c| c.as_array_mut())
+            .and_then(|a| a.iter_mut().rev().find(|b| matches!(b.get("type").and_then(|t| t.as_str()), Some("text" | "tool_use" | "tool_result" | "image" | "document"))))
+        {
+            b["cache_control"] = cache_marker();
+        }
+    }
     let mut body = json!({"model": req.model, "max_tokens": MAX_TOKENS, "stream": true, "messages": arr});
     if !req.system.trim().is_empty() {
-        body["system"] = Value::String(req.system.clone());
+        body["system"] = json!([{"type":"text","text":req.system,"cache_control":cache_marker()}]);
     }
     if !req.tools.is_empty() {
-        body["tools"] = Value::Array(req.tools.clone());
+        let mut tools = req.tools.clone();
+        if let Some(t) = tools.last_mut().filter(|t| t.is_object()) {
+            t["cache_control"] = cache_marker();
+        }
+        body["tools"] = Value::Array(tools);
     }
     body
+}
+
+/// Body of the separate summarisation request: no tools, no thinking, no caching, plain-string system.
+pub fn build_summary_body(model: &str, system: &str, user_text: &str, max_tokens: u32) -> Value {
+    json!({"model": model, "max_tokens": max_tokens, "stream": true, "system": system, "messages": [{"role":"user","content":user_text}]})
+}
+
+struct NullSink;
+impl AgentSink for NullSink {
+    fn emit(&self, _ev: AgentEvent) {}
+}
+
+/// Reply of the summarisation request: the text, how the reply ended and what it cost.
+#[derive(Debug, Clone)]
+pub struct Summary {
+    pub text: String,
+    pub stop_reason: String,
+    pub usage: Option<Value>,
+}
+
+/// One non-tool request whose reply text is collected and returned; nothing is shown to the user.
+pub async fn summarize(cfg: &AnthropicConfig, key: &str, model: &str, system: &str, user_text: &str, max_tokens: u32) -> CmdResult<Summary> {
+    let body = build_summary_body(model, system, user_text, max_tokens);
+    let r = send_body(cfg, key, &body, &NullSink).await.map_err(|e| redact_error(e, Some(key)))?;
+    let text = r
+        .content
+        .iter()
+        .filter(|b| b.get("type").and_then(|t| t.as_str()) == Some("text"))
+        .filter_map(|b| b.get("text").and_then(|t| t.as_str()))
+        .collect::<Vec<_>>()
+        .join("");
+    Ok(Summary { text, stop_reason: r.stop_reason, usage: r.usage })
 }
 
 fn headers(key: &str) -> CmdResult<HeaderMap> {
@@ -145,13 +202,16 @@ async fn stream_inner(cfg: &AnthropicConfig, key: &str, req: &TurnRequest, sink:
     if !req.messages.iter().any(|m| m.get("role").and_then(|r| r.as_str()) == Some("user")) {
         return Err(err(ErrorCode::EConfig, "no user message to send"));
     }
+    send_body(cfg, key, &build_turn_body(req), sink).await
+}
+
+async fn send_body(cfg: &AnthropicConfig, key: &str, body: &Value, sink: &dyn AgentSink) -> CmdResult<TurnResult> {
     let url = format!("{}/v1/messages", cfg.base.trim_end_matches('/'));
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(cfg.connect_timeout)
         .build()
         .map_err(|e| err(ErrorCode::EConfig, format!("cannot build HTTP client: {e}")))?;
-    let body = build_turn_body(req);
     let send = client.post(url).headers(headers(key)?).body(body.to_string()).send();
     let resp = match tokio::time::timeout(cfg.connect_timeout + cfg.idle_timeout, send).await {
         Err(_) => return Err(err(ErrorCode::ETimeout, "Anthropic did not respond in time")),
@@ -396,7 +456,7 @@ mod tests {
             messages: vec![json!({"role":"user","content":"hi"}), json!({"role":"assistant","content":"  "}), json!({"role":"assistant","content":"yo"})],
             tools: vec![json!({"name":"t","description":"d","input_schema":{"type":"object"}})],
         });
-        assert_eq!(b["system"], "S1");
+        assert_eq!(b["system"][0]["text"], "S1");
         assert_eq!(b["stream"], true);
         assert_eq!(b["max_tokens"], MAX_TOKENS);
         assert_eq!(b["messages"].as_array().unwrap().len(), 2);
@@ -407,6 +467,39 @@ mod tests {
     }
 
     #[test]
+    fn caching_breakpoints_system_last_tool_last_block_at_most_four() {
+        let tools = vec![json!({"name":"a","input_schema":{}}), json!({"name":"b","input_schema":{}})];
+        let b = build_turn_body(&TurnRequest {
+            model: "m".into(),
+            system: "S".into(),
+            messages: vec![json!({"role":"user","content":"one"}), json!({"role":"assistant","content":[{"type":"text","text":"x"}]}), json!({"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":"r"},{"type":"text","text":"q"}]})],
+            tools: tools.clone(),
+        });
+        assert_eq!(b.to_string().matches("cache_control").count(), 3);
+        assert_eq!(b["system"][0]["cache_control"]["type"], "ephemeral");
+        assert!(b["tools"][0].get("cache_control").is_none());
+        assert_eq!(b["tools"][1]["cache_control"]["type"], "ephemeral");
+        assert!(b["messages"][0].to_string().find("cache_control").is_none());
+        assert!(b["messages"][2]["content"][0].get("cache_control").is_none());
+        assert_eq!(b["messages"][2]["content"][1]["cache_control"]["type"], "ephemeral");
+        // No system, no tools: only the message breakpoint.
+        let b = build_turn_body(&TurnRequest { model: "m".into(), system: String::new(), messages: vec![json!({"role":"user","content":"hi"})], tools: vec![] });
+        assert_eq!(b.to_string().matches("cache_control").count(), 1);
+        assert!(b.get("system").is_none() && b.get("tools").is_none());
+    }
+
+    #[test]
+    fn summary_body_has_no_tools_thinking_or_cache() {
+        let b = build_summary_body("m", "SYS", "text", 4000);
+        assert_eq!(b["system"], "SYS");
+        assert_eq!(b["max_tokens"], 4000);
+        for k in ["tools", "thinking", "temperature", "tool_choice"] {
+            assert!(b.get(k).is_none());
+        }
+        assert!(!b.to_string().contains("cache_control"));
+    }
+
+    #[test]
     fn status_mapping() {
         let e = map_status(401, r#"{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"#);
         assert_eq!(e.code, ErrorCode::EAuth);
@@ -414,5 +507,42 @@ mod tests {
         assert_eq!(map_status(529, "{}").code, ErrorCode::EBusy);
         assert_eq!(map_status(429, "x").code, ErrorCode::EBusy);
         assert_eq!(map_status(400, r#"{"error":{"type":"invalid_request_error","message":"bad model"}}"#).code, ErrorCode::EHttp);
+    }
+
+    // F12: thinking blocks never carry cache_control; a pause_turn history ends in an assistant message.
+    #[test]
+    fn r1_f12_cache_control_skips_thinking_blocks() {
+        let body = |last: Value| {
+            build_turn_body(&TurnRequest {
+                model: "m".into(),
+                system: "S".into(),
+                messages: vec![json!({"role":"user","content":"hi"}), last],
+                tools: vec![],
+            })
+        };
+        let marks = |b: &Value| -> Vec<(String, bool)> {
+            b["messages"].as_array().unwrap().last().unwrap()["content"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|c| (c["type"].as_str().unwrap().to_string(), c.get("cache_control").is_some()))
+                .collect()
+        };
+        // text then thinking: the text block gets the breakpoint
+        let b = body(json!({"role":"assistant","content":[{"type":"text","text":"t"},{"type":"thinking","thinking":"x","signature":"s"}]}));
+        assert_eq!(marks(&b), [("text".to_string(), true), ("thinking".to_string(), false)]);
+        // redacted_thinking last, tool_use before it
+        let b = body(json!({"role":"assistant","content":[{"type":"thinking","thinking":"x","signature":"s"},{"type":"tool_use","id":"t","name":"n","input":{}},{"type":"redacted_thinking","data":"d"}]}));
+        assert_eq!(marks(&b), [("thinking".to_string(), false), ("tool_use".to_string(), true), ("redacted_thinking".to_string(), false)]);
+        // only thinking blocks: no message breakpoint at all
+        let b = body(json!({"role":"assistant","content":[{"type":"thinking","thinking":"x","signature":"s"}]}));
+        assert_eq!(marks(&b), [("thinking".to_string(), false)]);
+        assert!(!b["messages"].to_string().contains("cache_control"));
+        assert_eq!(b["system"][0]["cache_control"]["type"], "ephemeral");
+        // the thinking block itself is untouched
+        assert_eq!(b["messages"][1]["content"][0], json!({"type":"thinking","thinking":"x","signature":"s"}));
+        // normal case unchanged: last text block of a user message
+        let b = body(json!({"role":"user","content":[{"type":"text","text":"a"},{"type":"text","text":"b"}]}));
+        assert_eq!(marks(&b), [("text".to_string(), false), ("text".to_string(), true)]);
     }
 }

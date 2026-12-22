@@ -3,7 +3,7 @@ import { t } from "../i18n/vi";
 import type { ToolItem } from "../state/agent";
 import { PlainText } from "./PlainText";
 
-const SUMMARY_KEYS = ["command", "path", "pattern", "name", "text", "target"];
+const SUMMARY_KEYS = ["command", "path", "pattern", "url", "name", "text", "target"];
 
 /** Short one-line summary of a tool input (text only). */
 export function summarizeInput(input: unknown): string {
@@ -35,6 +35,17 @@ function inputText(input: unknown): string {
   }
 }
 
+/** Summary shown in the card head; adds counts for multi_edit and todo_write. */
+export function toolSummary(name: string, input: unknown): string {
+  const o = input && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>) : null;
+  if (name === "multi_edit" && o && Array.isArray(o.edits)) {
+    const path = typeof o.path === "string" ? summarizeInput({ path: o.path }) : "";
+    return `${path} (${t("tool.editsCount", { n: o.edits.length })})`.trim();
+  }
+  if (name === "todo_write" && o && Array.isArray(o.todos)) return t("tool.todoCount", { n: o.todos.length });
+  return summarizeInput(input);
+}
+
 /** Collapsible card for one tool call; collapsed by default. All content is rendered as text. */
 export function ToolCard({ tool }: { tool: ToolItem }) {
   const [open, setOpen] = useState(false);
@@ -51,7 +62,7 @@ export function ToolCard({ tool }: { tool: ToolItem }) {
         onClick={() => setOpen((v) => !v)}
       >
         <span className="tool-name">{tool.name}</span>
-        <span className="tool-summary">{summarizeInput(tool.input)}</span>
+        <span className="tool-summary">{toolSummary(tool.name, tool.input)}</span>
         <span className="chip tool-chip">{t(`tool.phase.${tool.phase}`)}</span>
       </button>
       {open && (

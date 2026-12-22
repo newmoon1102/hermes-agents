@@ -6,6 +6,7 @@ export type FieldErrors = Partial<Record<string, ViKey>>;
 export const LIMITS = {
   shellTimeoutSecs: { min: 1, max: 300 },
   maxToolRounds: { min: 1, max: 100 },
+  contextBudgetTokens: { min: 20000, max: 900000 },
 } as const;
 
 const posInt = (n: number) => Number.isInteger(n) && n > 0;
@@ -14,7 +15,7 @@ const posInt = (n: number) => Number.isInteger(n) && n > 0;
 export function validateSettings(s: AppSettings): FieldErrors {
   const errors: FieldErrors = {};
   if (s.anthropicModel.trim() === "") errors.anthropicModel = "settings.invalidModel";
-  for (const k of ["shellTimeoutSecs", "maxToolRounds"] as const) {
+  for (const k of ["shellTimeoutSecs", "maxToolRounds", "contextBudgetTokens"] as const) {
     const v = s[k];
     if (!Number.isInteger(v)) errors[k] = "settings.invalidNumber";
     else if (v < LIMITS[k].min || v > LIMITS[k].max) errors[k] = "settings.invalidRange";

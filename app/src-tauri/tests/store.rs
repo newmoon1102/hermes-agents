@@ -143,6 +143,7 @@ fn fixture_session() -> SessionFile {
             json!({"role":"user","content":[{"type":"text","text":"thanks"}]}),
         ],
         cli_session_id: None,
+        todos: vec![],
     }
 }
 
@@ -515,7 +516,7 @@ async fn agent_loop_on_file_stores_persists_reloads_and_injects() {
     assert_eq!(bodies.len(), 3);
     assert_eq!(bodies[2]["messages"].as_array().unwrap().len(), 5, "history + new user message");
     assert_eq!(bodies[2]["messages"][0]["content"], "please remember tabs");
-    let sys = bodies[2]["system"].as_str().unwrap();
+    let sys = bodies[2]["system"][0]["text"].as_str().unwrap();
     assert!(sys.contains("deploy-app: How to deploy"), "skill list in the system prompt");
     assert!(sys.contains("project uses tabs") && sys.contains("Prefers Vietnamese"), "memory injected");
     let mem_part = &sys[sys.find("## Memory").unwrap()..];
@@ -538,4 +539,77 @@ async fn memory_injection_is_capped_with_full_stores() {
     let part = &part[..part.find("\n\n## ").map(|i| i + 1).unwrap_or(part.len()).max(1)];
     let letters = part.chars().filter(|c| *c == 'm' || *c == 'u').count();
     assert!(letters <= 8000, "{letters} memory chars injected");
+}
+
+// ---------------------------------------------------------------- todos
+
+#[test]
+fn todos_round_trip_survive_plain_saves_and_reach_the_session_view() {
+    let tmp = tempfile::tempdir().unwrap();
+    let s = FileSessionStore::new(tmp.path(), ticking_clock());
+    let msgs = vec![json!({"role":"user","content":"hi"})];
+    assert!(s.save_todos(SID, &[]).is_err(), "no todos for a session that does not exist");
+    s.save(SID, "t", "m", &msgs).unwrap();
+    assert!(s.load_todos(SID).unwrap().is_empty());
+    let todos = vec![
+        TodoItem { id: "a".into(), content: "one".into(), status: TodoStatus::InProgress },
+        TodoItem { id: "b".into(), content: "two".into(), status: TodoStatus::Pending },
+    ];
+    s.save_todos(SID, &todos).unwrap();
+    assert_eq!(s.load_todos(SID).unwrap(), todos);
+    // a normal save (every loop round) and a CLI-id save keep them
+    let mut m2 = msgs.clone();
+    m2.push(json!({"role":"assistant","content":[{"type":"text","text":"ok"}]}));
+    s.save(SID, "t", "m", &m2).unwrap();
+    s.save_with_cli(SID, "t", "m", &m2, Some("cli-1")).unwrap();
+    assert_eq!(s.load_todos(SID).unwrap(), todos);
+    assert_eq!(s.load(SID).unwrap().unwrap(), m2, "messages untouched by save_todos");
+    let f = s.get(SID).unwrap().unwrap();
+    assert_eq!(f.cli_session_id.as_deref(), Some("cli-1"));
+    assert_eq!(flatten(&f).todos, todos);
+    let raw: Value = serde_json::from_str(&std::fs::read_to_string(tmp.path().join("sessions").join(format!("{SID}.json"))).unwrap()).unwrap();
+    assert_eq!(raw["todos"][0], json!({"id":"a","content":"one","status":"inProgress"}));
+    // clearing
+    s.save_todos(SID, &[]).unwrap();
+    assert!(s.load_todos(SID).unwrap().is_empty());
+}
+
+#[test]
+fn session_files_written_before_todos_existed_still_load() {
+    let tmp = tempfile::tempdir().unwrap();
+    let s = FileSessionStore::new(tmp.path(), ticking_clock());
+    std::fs::create_dir_all(tmp.path().join("sessions")).unwrap();
+    let old = json!({"id":SID,"title":"old","createdAt":"c","updatedAt":"u","model":"m","messages":[{"role":"user","content":"hi"}]});
+    std::fs::write(tmp.path().join("sessions").join(format!("{SID}.json")), old.to_string()).unwrap();
+    let f = s.get(SID).unwrap().unwrap();
+    assert!(f.todos.is_empty());
+    assert!(flatten(&f).todos.is_empty());
+    assert!(s.load_todos(SID).unwrap().is_empty());
+    s.save(SID, "old", "m", &[json!({"role":"user","content":"hi"})]).unwrap();
+    assert!(s.load_todos(SID).unwrap().is_empty());
+}
+
+#[test]
+fn r2_f5_summary_and_ack_are_marked_or_hidden_in_the_session_view() {
+    let mut f = fixture_session();
+    f.messages = vec![
+        json!({"role":"user","content":"[Summary of the earlier conversation]\nThe user wanted X; done Y."}),
+        json!({"role":"assistant","content":"Understood. Continuing."}),
+        json!({"role":"user","content":"next question"}),
+        json!({"role":"assistant","content":[{"type":"text","text":"Understood. Continuing."}]}),
+    ];
+    let v = flatten(&f);
+    assert_eq!(v.items.len(), 3, "the synthetic ack right after the summary is hidden");
+    assert_eq!(v.items[0].kind.as_deref(), Some("summary"));
+    assert_eq!(v.items[0].text, "The user wanted X; done Y.", "prefix stripped");
+    assert_eq!(v.items[1].role, "user");
+    assert_eq!(v.items[1].kind, None);
+    assert_eq!(v.items[2].text, "Understood. Continuing.", "a real later answer with the same words is kept");
+    // wire shape: no `kind` key for ordinary messages, `kind` for the summary
+    let j = serde_json::to_value(&v).unwrap();
+    assert_eq!(j["items"][0]["kind"], "summary");
+    assert!(j["items"][1].get("kind").is_none());
+    // an old payload without `kind` still deserialises
+    let old: ViewMessage = serde_json::from_value(json!({"role":"user","text":"hi","tools":[]})).unwrap();
+    assert_eq!(old.kind, None);
 }

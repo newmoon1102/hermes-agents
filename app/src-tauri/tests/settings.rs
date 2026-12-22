@@ -167,3 +167,22 @@ fn cli_backend_settings_default_load_and_validate() {
         assert_eq!(validate(&s).unwrap_err().code, ErrorCode::EConfig, "{bad:?}");
     }
 }
+
+#[test]
+fn context_budget_default_range_and_old_files() {
+    let d = default_settings();
+    assert_eq!(d.context_budget_tokens, 150_000);
+    assert_eq!(serde_json::to_value(&d).unwrap()["contextBudgetTokens"], 150_000);
+    let old: AppSettings = serde_json::from_str("{}").unwrap();
+    assert_eq!(old.context_budget_tokens, 150_000);
+    for ok in [20_000u32, 150_000, 900_000] {
+        let mut s = default_settings();
+        s.context_budget_tokens = ok;
+        assert!(validate(&s).is_ok(), "{ok}");
+    }
+    for bad in [0u32, 19_999, 900_001, u32::MAX] {
+        let mut s = default_settings();
+        s.context_budget_tokens = bad;
+        assert!(validate(&s).is_err(), "{bad}");
+    }
+}

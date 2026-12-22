@@ -149,7 +149,8 @@ async fn streams_text_deltas_and_sends_expected_request() {
     let body: serde_json::Value = serde_json::from_str(mock.body.lock().unwrap().as_ref().unwrap()).unwrap();
     assert_eq!(body["model"], "claude-opus-5-5");
     assert_eq!(body["stream"], true);
-    assert_eq!(body["messages"][0]["content"], "Xin chào");
+    // The plain-string last message becomes one text block carrying the cache breakpoint.
+    assert_eq!(body["messages"][0]["content"], serde_json::json!([{"type":"text","text":"Xin chào","cache_control":{"type":"ephemeral"}}]));
     for k in ["temperature", "top_p", "top_k", "thinking", "tool_choice"] {
         assert!(body.get(k).is_none(), "{k} must not be sent");
     }
@@ -184,7 +185,11 @@ async fn tool_use_and_thinking_blocks_round_trip_unchanged() {
     let (cfg2, mock2) = start(Mode::Basic).await;
     stream_turn(&cfg2, "k", &req(m.clone()), &CollectSink::default()).await.unwrap();
     let body: serde_json::Value = serde_json::from_str(mock2.body.lock().unwrap().as_ref().unwrap()).unwrap();
-    assert_eq!(body["messages"], serde_json::Value::Array(m));
+    // Verbatim except for the cache breakpoint on the last block of the last message.
+    let mut expected = m.clone();
+    expected[2]["content"][1]["cache_control"] = serde_json::json!({"type":"ephemeral"});
+    assert_eq!(body["messages"], serde_json::Value::Array(expected));
+    assert_eq!(body["messages"][1], m[1], "thinking / tool_use blocks carry no cache_control");
     let _ = mock;
 }
 
