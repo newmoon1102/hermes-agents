@@ -92,6 +92,7 @@ fn kinds(evs: &[AgentEvent]) -> Vec<String> {
             AgentEvent::Error(e) => format!("error:{:?}", e.code),
             AgentEvent::Context { .. } => "context".into(),
             AgentEvent::Todos { .. } => "todos".into(),
+            AgentEvent::Question { .. } => "question".into(),
         })
         .collect()
 }

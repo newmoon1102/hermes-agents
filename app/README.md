@@ -6,7 +6,7 @@ not connected to, any Hermes server or Nous Research software.
 
 ## What it does
 - **Chat agent**: talks to `https://api.anthropic.com/v1/messages` (streaming, `x-api-key`, `anthropic-version: 2023-06-01`). The model can call tools; you see a timeline of every call.
-- **Tools**: free: `list_dir`, `read_file`, `search_files` (substring or regex), `glob_files`, `skill_view`, `todo_write`. Each asks your approval: `write_file`, `edit_file`, `multi_edit`, `run_command`, `web_fetch`, `skill_save`, `memory_add`.
+- **Tools**: free: `ask_user` (waits for you), `list_dir`, `read_file`, `search_files` (substring or regex), `glob_files`, `skill_view`, `todo_write`. Each asks your approval: `write_file`, `edit_file`, `multi_edit`, `run_command`, `web_fetch`, `web_search` (with a Brave key), `skill_save`, `memory_add`.
 - **Sessions**: every conversation is saved and can be continued.
 - **Memory**: `MEMORY.md` and `USER.md`, injected into the system prompt (capped); editable in the Memory screen.
 - **Skills**: your own `SKILL.md` files, listed to the model, loaded on demand.
@@ -28,16 +28,20 @@ Then open Settings, paste your Anthropic API key (stored in the OS keychain, or 
 - **`web_fetch`**: https only, no user name/password, no IP-literal or local hosts, every resolved address must be public (loopback, private, link-local/cloud-metadata, CGNAT, documentation/benchmarking/reserved, multicast, 6to4, Teredo, NAT64 and IPv4-embedded forms of those are refused, also on each of at most 3 redirects). The host name is normalised once (lower case, one trailing dot removed) and the same string is used for the DNS check, the address pin and the request URL, so the connection really goes to the validated address (behind an environment proxy the pin only affects the local connection). 200 KB cap, text only, HTML converted in linear time on a separate thread, approval on every call, can be turned off in Settings. Fetched text is untrusted data.
 - **`multi_edit`**: up to 20 replacements applied all-or-nothing with one backup and one approval showing the combined diff.
 
+## Asking and searching
+- **`ask_user`**: the agent can pause and ask you a question (optionally with up to 6 choices); your answer is returned to it as the tool result. Stopping the run or finishing it cancels a pending question. Not available in scheduled runs.
+- **`web_search`**: with a Brave Search key (Settings, stored in the OS keychain, or env `BRAVE_API_KEY`) the agent calls the Brave API; every search asks your approval and shows the query, and is audited as `agent_search` (query only, never the key). Without a Brave key the app offers Anthropic's server-side `web_search` tool instead (no approval: the query goes to the same provider as the chat). If your organisation has not enabled web search, the API rejects the request: the app then retries once without the tool, switches it off for that run and shows a note. Can be turned off in Settings. Scheduled runs get neither. Search results are untrusted data.
+
 ## Security model
-- **Approvals**: `write_file`, `edit_file`, `multi_edit`, `run_command`, `web_fetch`, `skill_save` and `memory_add` stop and show the exact diff, command or URL. Choices: allow once, allow this exact call for the session (the exact command, file change or full URL is remembered for the session, nothing broader), deny. There is no persistent "always" and no wildcard.
-- **Audit**: every write, command, skill/memory save, fetch and denied approval is recorded in the audit log. `web_fetch` entries (also denials) contain host and path only, never the query string, fragment or credentials; memory note text is not logged.
+- **Approvals**: `write_file`, `edit_file`, `multi_edit`, `run_command`, `web_fetch`, Brave `web_search`, `skill_save` and `memory_add` stop and show the exact diff, command, URL or search query. `ask_user` only waits for your typed answer; an answer is never an approval. Choices: allow once, allow this exact call for the session (the exact command, file change or full URL is remembered for the session, nothing broader), deny. There is no persistent "always" and no wildcard.
+- **Audit**: every write, command, skill/memory save, fetch, Brave search (query only) and denied approval is recorded in the audit log. `web_fetch` entries (also denials) contain host and path only, never the query string, fragment or credentials; memory note text is not logged.
 - **Paths**: file tools only touch the configured workspace folders (and read the app's own data folder). `..`, symlinks/junctions, UNC paths and alternate data streams are refused. Secret-named files (`.env`, `*.pem`, `id_rsa`, `credentials*`, ...) cannot be read.
 - **Writes**: existing files are copied to `<file>.bak.<timestamp>` first and written atomically.
 - **No deletion**: the app has no delete tool, command or UI. Tests (`no_delete`) fail if deletion calls appear in the source.
 - **Shell**: command + working directory shown before approval; working directory must be inside a workspace folder; environment is scrubbed (no `ANTHROPIC_*`, nothing named KEY/TOKEN/SECRET/PASSWORD); timeout (default 60 s, max 300 s); output capped at 20000 characters; the process is killed on Stop. Shell can be turned off in Settings. Approving a command still lets it do whatever a command can do: read it before you allow it.
 - **Limits**: at most 25 tool rounds per message by default. `search_files` stops after 5 s and returns the results found so far (regular expressions only see the first 4096 bytes of a line); Stop cancels it.
 - **Scheduled runs**: the model is only offered read-only tools, and the dispatcher refuses write/shell calls even if asked.
-- **Secrets**: the API key lives in the OS keychain slot `anthropicKey` (service `hermes-companion`); it is never put in settings, sessions, logs, events or the child process environment.
+- **Secrets**: the API key lives in the OS keychain slot `anthropicKey` and the optional Brave key in `braveKey` (service `hermes-companion`); it is never put in settings, sessions, logs, events or the child process environment.
 - Data lives in the app data folder under `agent/` (`sessions/`, `memories/`, `skills/`, `schedules.json`, `schedule_runs/`).
 
 ## Claude Code CLI backend (optional)
@@ -66,6 +70,7 @@ npm run check:rust
 - `secret_*` commands (OS keychain) have no automated test; check manually.
 - Scheduled runs need the app to stay open; missed runs are not back-filled.
 - Context management and prompt caching were tested only against a mock server: the real API's token accounting, cache behaviour, the "prompt is too long" error wording, and summary quality are unverified. The default 150000-token budget is a guess, not the model's real limit.
+- `ask_user`, Brave search and Anthropic server search were tested only with mock servers: the real Brave API, the real Anthropic server tool (including how its result blocks round-trip through compaction), keychain access for the Brave key, and the `agent_answer` command through a real webview are unverified.
 - `web_fetch` was tested with a fake resolver and a local server, never against the internet; behind an environment proxy the address pinning only affects the local connection.
 - Claude Code CLI backend: the CLI in the development container was not logged in, so no real CLI run was made. Tests use a fake `claude`. The stream-json event shapes beyond `system/init`, assistant text and `result` (partial `stream_event` wrapper, `tool_use`, `tool_result`) follow the documented SDK format and are unverified against a live CLI; `--permission-mode dontAsk`, `--permission-prompts none` and `--tools` behaviour is unverified live. Windows launching (`.exe` direct, `.cmd`/`.bat` guard) untested on Windows; `--setting-sources`/`--strict-mcp-config`/`--resume=<id>` follow `claude --help` only.
 

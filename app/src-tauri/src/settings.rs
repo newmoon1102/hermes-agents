@@ -17,6 +17,7 @@ pub fn default_settings() -> AppSettings {
         inject_memory: true,
         schedules_enabled: true,
         web_fetch_enabled: true,
+        web_search_enabled: true,
         context_budget_tokens: 150_000,
         theme: Theme::System,
         backend: Backend::Api,

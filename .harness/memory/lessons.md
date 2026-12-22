@@ -9,3 +9,5 @@ Format: imperative rule + one clause of why. No incident stories.
 - 20261222-082423: a budget check placed after an early-return clearing step never ran (review/r1/findings.md F1/F2); test loops with many rounds and no-tool turns, not just one over-budget turn.
 - 20261222-082423: SSRF guards must use the exact same normalised host for validation, pinning and the request (review/r1/findings.md F3, trailing dot).
 - 20261222-082423: context clearing must exclude the not-yet-answered round (review/r2/findings.md F1).
+- 20261222-095430: making a missing optional secret an error blocks users who never configured it; absent store or key must mean "not configured" (review/r2/findings.md F1).
+- 20261222-095430: a server-side tool added by default can make the whole request fail when the org lacks it; plan a retry-without-tool path (review/r1/findings.md F2).

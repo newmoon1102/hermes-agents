@@ -19,6 +19,7 @@ const table: [string, () => Promise<unknown>, string, Record<string, unknown> | 
   ["agentSend", () => api.agentSend(req), "agent_send", { req }],
   ["agentStop", () => api.agentStop("r1"), "agent_stop", { runId: "r1" }],
   ["agentApprove", () => api.agentApprove("r1", "c1", "once"), "agent_approve", { runId: "r1", callId: "c1", decision: "once" }],
+  ["agentAnswer", () => api.agentAnswer("r1", "c1", "ok"), "agent_answer", { runId: "r1", callId: "c1", answer: "ok" }],
   ["sessionsList", () => api.sessionsList("q"), "sessions_list", { query: "q" }],
   ["sessionGet", () => api.sessionGet("id1"), "session_get", { sessionId: "id1" }],
   ["memoryGet", () => api.memoryGet(), "memory_get", undefined],
@@ -43,11 +44,11 @@ const table: [string, () => Promise<unknown>, string, Record<string, unknown> | 
 ];
 
 describe("commands contract", () => {
-  it("covers_all_30_wrappers", () => {
+  it("covers_all_31_wrappers", () => {
     const wrappers = Object.keys(api).sort();
-    expect(table).toHaveLength(30);
+    expect(table).toHaveLength(31);
     expect(table.map((r) => r[0]).sort()).toEqual(wrappers);
-    expect(new Set(table.map((r) => r[2])).size).toBe(30);
+    expect(new Set(table.map((r) => r[2])).size).toBe(31);
   });
 
   it.each(table)("every_wrapper_invokes_expected_command: %s", async (_name, call, cmd, args) => {

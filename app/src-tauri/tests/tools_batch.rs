@@ -66,6 +66,8 @@ impl T {
             session_id: "s1",
             protected: &self.protected,
             key: "sk-ant-FAKE",
+            brave_key: None,
+            brave_base: None,
         }
     }
 
@@ -656,6 +658,8 @@ async fn loop_fix(scripts: Vec<String>, tweak: impl FnOnce(&mut AppSettings)) ->
         session_allow: Arc::new(SessionAllow::new()),
         audit: audit.clone(),
         protected: vec![],
+        brave_key: None,
+        brave_base: None,
     };
     L { _tmp: tmp, env, sink, approvals, audit, mock: mock_state }
 }

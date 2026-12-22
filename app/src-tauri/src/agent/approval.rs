@@ -12,6 +12,70 @@ use tokio::sync::oneshot;
 #[derive(Default)]
 pub struct Approvals {
     pending: Mutex<HashMap<String, oneshot::Sender<ApprovalDecision>>>,
+    /// Pending `ask_user` questions of the same run (dropped together with the approvals on stop).
+    pub answers: Answers,
+}
+
+/// Longest answer handed to the model (characters); longer text is clipped.
+pub const MAX_ANSWER_CHARS: usize = 4000;
+
+/// Pending `ask_user` questions of one run, keyed by callId, one-shot.
+#[derive(Default)]
+pub struct Answers {
+    pending: Mutex<HashMap<String, oneshot::Sender<String>>>,
+    /// Calls whose answer was clipped to [`MAX_ANSWER_CHARS`] (read once by the loop).
+    truncated: Mutex<HashSet<String>>,
+}
+
+impl Answers {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, oneshot::Sender<String>>> {
+        self.pending.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Register a pending question; the receiver resolves with the answer (or errors when dropped).
+    pub fn register(&self, call_id: &str) -> oneshot::Receiver<String> {
+        let (tx, rx) = oneshot::channel();
+        self.lock().insert(call_id.to_string(), tx);
+        rx
+    }
+
+    /// Deliver the user's answer (clipped to [`MAX_ANSWER_CHARS`]). False when no such question is pending.
+    pub fn answer(&self, call_id: &str, text: &str) -> bool {
+        let clipped = text.chars().count() > MAX_ANSWER_CHARS;
+        let text: String = text.chars().take(MAX_ANSWER_CHARS).collect();
+        match self.lock().remove(call_id) {
+            Some(tx) => {
+                if clipped {
+                    self.truncated.lock().unwrap_or_else(|p| p.into_inner()).insert(call_id.to_string());
+                }
+                tx.send(text).is_ok()
+            }
+            None => false,
+        }
+    }
+
+    /// True once when the answer to `call_id` was clipped; the mark is consumed.
+    pub fn take_truncated(&self, call_id: &str) -> bool {
+        self.truncated.lock().unwrap_or_else(|p| p.into_inner()).remove(call_id)
+    }
+
+    pub fn forget(&self, call_id: &str) {
+        self.lock().remove(call_id);
+        self.truncated.lock().unwrap_or_else(|p| p.into_inner()).remove(call_id);
+    }
+
+    /// Drop every pending sender: waiting questions see a closed channel and end as cancelled.
+    pub fn clear(&self) {
+        self.lock().clear();
+    }
+
+    pub fn pending_count(&self) -> usize {
+        self.lock().len()
+    }
 }
 
 impl Approvals {
@@ -45,6 +109,7 @@ impl Approvals {
     /// Drop every pending sender (stop/abort): waiting calls see a closed channel and count as denied.
     pub fn clear(&self) {
         self.lock().clear();
+        self.answers.clear();
     }
 
     pub fn pending_count(&self) -> usize {

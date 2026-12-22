@@ -241,6 +241,9 @@ pub fn launch_scheduled(app: &AppHandle, s: &Schedule) -> CmdResult<ScheduledRun
         session_allow: state.session_allow.clone(),
         audit: state.audit.clone(),
         protected: state.protected_paths(),
+        // Scheduled runs never get web_search or ask_user.
+        brave_key: None,
+        brave_base: None,
     };
     let params = RunParams { run_id: run_id.clone(), session_id: session_id.clone(), kind: RunKind::Scheduled, text: s.prompt.clone(), model };
     let sink: Arc<dyn AgentSink> = Arc::new(TauriSink { app: app.clone(), run_id: run_id.clone() });

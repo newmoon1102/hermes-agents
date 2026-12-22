@@ -18,6 +18,7 @@ fn main() {
             "agent_send",
             "agent_stop",
             "agent_approve",
+            "agent_answer",
             "sessions_list",
             "session_get",
             "memory_get",

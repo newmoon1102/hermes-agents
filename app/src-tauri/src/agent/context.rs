@@ -215,6 +215,22 @@ fn result_text(content: &Value) -> String {
     }
 }
 
+/// `title (url)` lines of a `web_search_tool_result` content array, or its error code.
+fn web_results_text(content: &Value) -> String {
+    match content {
+        Value::Array(a) => a
+            .iter()
+            .filter_map(|r| {
+                let url = r.get("url").and_then(|u| u.as_str())?;
+                Some(format!("{} ({url})", r.get("title").and_then(|t| t.as_str()).unwrap_or("")))
+            })
+            .collect::<Vec<_>>()
+            .join("; "),
+        Value::Object(o) => format!("[error: {}]", o.get("error_code").and_then(|e| e.as_str()).unwrap_or("unknown")),
+        _ => String::new(),
+    }
+}
+
 /// Plain-text transcript for the summarisation request. Thinking blocks are left out; tool inputs and
 /// outputs are clipped to [`TRANSCRIPT_CLIP`] characters each.
 pub fn render_transcript(messages: &[Value]) -> String {
@@ -232,6 +248,12 @@ pub fn render_transcript(messages: &[Value]) -> String {
                             b.get("name").and_then(|t| t.as_str()).unwrap_or("?"),
                             clip(&b.get("input").map(|i| i.to_string()).unwrap_or_default(), TRANSCRIPT_CLIP)
                         )),
+                        // Anthropic-run web search: a short note, results clipped (the blocks themselves stay in the archive).
+                        Some("server_tool_use") => out.push_str(&format!(
+                            "Assistant [web search: {}]\n\n",
+                            clip(b.pointer("/input/query").and_then(|q| q.as_str()).unwrap_or("?"), 300)
+                        )),
+                        Some("web_search_tool_result") => out.push_str(&format!("Web search results: {}\n\n", clip(&web_results_text(&b["content"]), TRANSCRIPT_CLIP))),
                         Some("tool_result") => {
                             let err = if b.get("is_error").and_then(|e| e.as_bool()) == Some(true) { " (error)" } else { "" };
                             out.push_str(&format!("Tool result{err}: {}\n\n", clip(&result_text(&b["content"]), TRANSCRIPT_CLIP)));

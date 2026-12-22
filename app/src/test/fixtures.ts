@@ -75,7 +75,7 @@ export function defaultSettings(over: Partial<AppSettings> = {}): AppSettings {
     anthropicModel: "claude-opus-5-5", allowedRoots: ["C:\\w"], shellEnabled: true, shellTimeoutSecs: 60,
     maxToolRounds: 25, connectTimeoutSecs: 10, streamIdleTimeoutSecs: 120, injectMemory: true,
     schedulesEnabled: true, theme: "system", backend: "api", cliMode: "readOnly", cliPath: "",
-    contextBudgetTokens: 150000, webFetchEnabled: true,
+    contextBudgetTokens: 150000, webFetchEnabled: true, webSearchEnabled: true,
     ...over,
   };
 }

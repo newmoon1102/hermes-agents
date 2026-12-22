@@ -205,6 +205,8 @@ async fn fixture_status(scripts: Vec<String>, repeat_last: bool, status: Option<
         session_allow: Arc::new(SessionAllow::new()),
         audit: audit.clone(),
         protected: vec![],
+        brave_key: None,
+        brave_base: None,
     };
     Fix { _tmp: tmp, root, env, sessions, memory, skills, approvals, sink, mock, audit }
 }

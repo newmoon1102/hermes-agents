@@ -169,6 +169,8 @@ async fn fixture_s(replies: Vec<Reply>, seed: Vec<Value>, summary: Option<Reply>
         session_allow: Arc::new(SessionAllow::new()),
         audit: Arc::new(hermes_companion_lib::audit::AuditLog::new(tmp.path().join("audit").join("audit.jsonl"))),
         protected: vec![],
+        brave_key: None,
+        brave_base: None,
     };
     Fix { _tmp: tmp, home, env, sessions, sink: Arc::new(Rec::default()), mock, approvals: Arc::new(Approvals::new()) }
 }

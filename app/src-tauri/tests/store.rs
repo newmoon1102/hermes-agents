@@ -494,6 +494,8 @@ async fn agent_loop_on_file_stores_persists_reloads_and_injects() {
         session_allow: Arc::new(SessionAllow::new()),
         audit: Arc::new(hermes_companion_lib::audit::AuditLog::new(tmp.path().join("audit.jsonl"))),
         protected: vec![],
+        brave_key: None,
+        brave_base: None,
     };
     let approvals = Arc::new(Approvals::new());
     let quiet = Quiet(approvals.clone());

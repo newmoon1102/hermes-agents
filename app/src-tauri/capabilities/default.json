@@ -23,6 +23,7 @@
     "allow-agent-send",
     "allow-agent-stop",
     "allow-agent-approve",
+    "allow-agent-answer",
     "allow-sessions-list",
     "allow-session-get",
     "allow-memory-get",
