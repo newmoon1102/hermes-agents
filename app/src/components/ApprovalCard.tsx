@@ -44,11 +44,13 @@ export function ApprovalCard({
 }: { approval: PendingApproval; onDecide: (decision: ApprovalDecision) => void }) {
   const disabled = approval.decided !== null;
   const titleId = `approval-title-${approval.callId}`;
+  const agentId = `approval-agent-${approval.callId}`;
   return (
-    <section className="approval-card" role="group" aria-labelledby={titleId} data-call-id={approval.callId}>
+    <section className="approval-card" role="group" aria-labelledby={approval.agent ? `${agentId} ${titleId}` : titleId} data-call-id={approval.callId}>
       <h3 id={titleId} className="approval-title">
         {t("approval.title")}: <span className="tool-name">{approval.name}</span>
       </h3>
+      {approval.agent ? <p className="approval-agent"><span id={agentId} className="chip agent-chip">{t("agents.by", { name: approval.agent })}</span></p> : null}
       {approval.name === "web_fetch" ? (
         <p className="approval-summary">
           <span className="approval-url-label">{t("approval.fetchUrl")}: </span>

@@ -58,10 +58,11 @@ export function ToolCard({ tool }: { tool: ToolItem }) {
         className="btn tool-card-head"
         aria-expanded={open}
         aria-controls={bodyId}
-        aria-label={`${tool.name}: ${open ? t("tool.collapse") : t("tool.expand")}`}
+        aria-label={`${tool.agent ? `${t("agents.by", { name: tool.agent })} - ` : ""}${tool.name}: ${open ? t("tool.collapse") : t("tool.expand")}`}
         onClick={() => setOpen((v) => !v)}
       >
         <span className="tool-name">{tool.name}</span>
+        {tool.agent ? <span className="chip agent-chip">{t("agents.by", { name: tool.agent })}</span> : null}
         <span className="tool-summary">{toolSummary(tool.name, tool.input)}</span>
         <span className="chip tool-chip">{t(`tool.phase.${tool.phase}`)}</span>
       </button>

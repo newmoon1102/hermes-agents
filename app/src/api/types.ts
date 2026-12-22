@@ -48,10 +48,16 @@ export interface AgentDeltaEvent { runId: string; seq: number; text: string; }
 export interface AgentToolEvent {
   runId: string; callId: string; name: string; phase: ToolPhase;
   input: unknown; output: string | null; isError: boolean;
+  /** Sub agent name when the call belongs to a sub agent; absent or null for the main agent. */
+  agent?: string | null;
 }
 export interface AgentApprovalEvent {
   runId: string; callId: string; name: string; summary: string; detail: string | null; sessionAllowKey: string;
+  /** Sub agent name when the approval belongs to a sub agent; absent or null for the main agent. */
+  agent?: string | null;
 }
+export type SubAgentState = "started" | "done" | "error";
+export interface SubAgentEvent { runId: string; agentId: string; name: string; state: SubAgentState; rounds: number; }
 export interface AgentDoneEvent {
   runId: string; sessionId: string; stopReason: string; rounds: number; usage: unknown | null;
 }

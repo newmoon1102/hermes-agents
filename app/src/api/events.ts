@@ -2,7 +2,7 @@
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AgentApprovalEvent, AgentDeltaEvent, AgentDoneEvent, AgentErrorEvent, AgentQuestionEvent, AgentStatusEvent, AgentToolEvent,
-  ContextEvent, TodosEvent,
+  ContextEvent, SubAgentEvent, TodosEvent,
 } from "./types";
 
 export const EVENT_NAMES = {
@@ -15,6 +15,7 @@ export const EVENT_NAMES = {
   context: "agent:context",
   todos: "agent:todos",
   question: "agent:question",
+  sub: "agent:sub",
 } as const;
 
 export const onAgentStatus = (cb: (e: AgentStatusEvent) => void): Promise<UnlistenFn> =>
@@ -35,3 +36,5 @@ export const onAgentTodos = (cb: (e: TodosEvent) => void): Promise<UnlistenFn> =
   listen<TodosEvent>(EVENT_NAMES.todos, (ev) => cb(ev.payload));
 export const onAgentQuestion = (cb: (e: AgentQuestionEvent) => void): Promise<UnlistenFn> =>
   listen<AgentQuestionEvent>(EVENT_NAMES.question, (ev) => cb(ev.payload));
+export const onAgentSub = (cb: (e: SubAgentEvent) => void): Promise<UnlistenFn> =>
+  listen<SubAgentEvent>(EVENT_NAMES.sub, (ev) => cb(ev.payload));

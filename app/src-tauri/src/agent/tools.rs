@@ -90,6 +90,21 @@ pub enum Call {
     Ask { question: String, options: Vec<String> },
     /// Brave web search (client tool).
     WebSearch { query: String, count: u32 },
+    /// `run_agents`: validated sub agent tasks; the run loop starts them (`execute` never sees it).
+    RunAgents { tasks: Vec<SubTask> },
+}
+
+/// Most sub agents one `run_agents` call may start.
+pub const MAX_SUB_TASKS: usize = 4;
+/// Limits of one sub agent task: name 1..=40 characters, prompt 1..=8000 characters.
+pub const MAX_SUB_NAME_CHARS: usize = 40;
+pub const MAX_SUB_PROMPT_CHARS: usize = 8000;
+
+/// One task of `run_agents`.
+#[derive(Debug, Clone)]
+pub struct SubTask {
+    pub name: String,
+    pub prompt: String,
 }
 
 /// Validated `search_files` arguments.
@@ -152,7 +167,7 @@ pub fn tool_available_with(kind: RunKind, settings: &AppSettings, brave: bool, n
             "run_command" => settings.shell_enabled,
             "web_fetch" => settings.web_fetch_enabled,
             "web_search" => settings.web_search_enabled && brave,
-            "ask_user" => true,
+            "ask_user" | "run_agents" => true,
             n => READ_ONLY.contains(&n) || matches!(n, "write_file" | "edit_file" | "multi_edit" | "memory_add" | "skill_save"),
         },
     }
@@ -286,6 +301,15 @@ pub fn tool_schemas_with(kind: RunKind, settings: &AppSettings, brave: bool) -> 
             "Ask the user one question and wait for the answer. Use it sparingly, only when a decision cannot be inferred from the request or the files and a wrong guess would be costly. Optionally offer up to 6 short answer choices (the user can also type something else).",
             json!({"question": {"type": "string", "description": "1..1000 characters"}, "options": {"type": "array", "maxItems": 6, "items": {"type": "string", "description": "At most 80 characters"}}}),
             &["question"],
+        ),
+        schema(
+            "run_agents",
+            "Start 1..4 sub agents that work at the same time, each on one self-contained task, and get one report per task back. A sub agent sees nothing of this conversation: put all context it needs in its prompt. Sub agents use the same tools and approval rules as you (they cannot ask the user, plan, save memory or skills, or start agents). Use it for 2..4 independent pieces of work or research, not for small or dependent steps.",
+            json!({"tasks": {"type": "array", "minItems": 1, "maxItems": 4, "items": {"type": "object", "properties": {
+                "name": {"type": "string", "description": "Short label, 1..40 characters"},
+                "prompt": {"type": "string", "description": "Complete task text, 1..8000 characters"}
+            }, "required": ["name", "prompt"]}}}),
+            &["tasks"],
         ),
     ];
     all.into_iter().filter(|t| tool_available_with(kind, settings, brave, t["name"].as_str().unwrap_or(""))).collect()
@@ -488,6 +512,7 @@ pub fn prepare(env: &ToolEnv, name: &str, input: &Value) -> CmdResult<Prepared> 
                 | "web_fetch"
                 | "web_search"
                 | "ask_user"
+                | "run_agents"
         );
         let msg = if !known {
             format!("unknown tool '{name}'")
@@ -563,6 +588,7 @@ pub fn prepare(env: &ToolEnv, name: &str, input: &Value) -> CmdResult<Prepared> 
             let (question, options) = parse_question(input)?;
             Ok(Prepared { call: Call::Ask { question, options }, approval: None })
         }
+        "run_agents" => Ok(Prepared { call: Call::RunAgents { tasks: parse_subtasks(input)? }, approval: None }),
         "web_search" => {
             let (query, count) = parse_web_search(input)?;
             let summary = format!("Search: {query}");
@@ -693,6 +719,38 @@ pub fn parse_question(input: &Value) -> CmdResult<(String, Vec<String>)> {
         Some(_) => return Err(err(ErrorCode::EParse, "options must be an array of strings")),
     };
     Ok((question, options))
+}
+
+/// Validate `run_agents` input: 1..=4 tasks, name trimmed 1..=40 characters without control or invisible
+/// characters, prompt 1..=8000 characters.
+pub fn parse_subtasks(input: &Value) -> CmdResult<Vec<SubTask>> {
+    let count_msg = "run_agents takes 1 to 4 tasks";
+    let arr = match input.get("tasks") {
+        Some(Value::Array(a)) => a,
+        _ => return Err(err(ErrorCode::EParse, count_msg)),
+    };
+    if arr.is_empty() || arr.len() > MAX_SUB_TASKS {
+        return Err(err(ErrorCode::EParse, count_msg));
+    }
+    let mut out = Vec::with_capacity(arr.len());
+    for (i, t) in arr.iter().enumerate() {
+        let n = i + 1;
+        let name = t.get("name").and_then(|v| v.as_str()).map(|s| s.trim().to_string());
+        let prompt = t.get("prompt").and_then(|v| v.as_str());
+        let (Some(name), Some(prompt)) = (name, prompt) else {
+            return Err(err(ErrorCode::EParse, format!("task #{n} needs a string name and a string prompt")));
+        };
+        let nc = name.chars().count();
+        if nc == 0 || nc > MAX_SUB_NAME_CHARS || name.chars().any(|c| c.is_control()) || neutralize_for_display(&name) != name {
+            return Err(err(ErrorCode::EParse, format!("task #{n}: name must be 1..{MAX_SUB_NAME_CHARS} characters without control or invisible characters")));
+        }
+        let pc = prompt.chars().count();
+        if prompt.trim().is_empty() || pc > MAX_SUB_PROMPT_CHARS {
+            return Err(err(ErrorCode::EParse, format!("task #{n}: prompt must be 1..{MAX_SUB_PROMPT_CHARS} characters")));
+        }
+        out.push(SubTask { name, prompt: prompt.to_string() });
+    }
+    Ok(out)
 }
 
 /// Validate `web_search` input: query 1..=300 chars (trimmed), count 1..=10 (default 5).
@@ -965,6 +1023,7 @@ pub async fn execute(env: &ToolEnv<'_>, call: Call) -> CmdResult<ToolOutput> {
             }
         }
         Call::Ask { .. } => Err(err(ErrorCode::EInvalidState, "ask_user is handled by the run loop")),
+        Call::RunAgents { .. } => Err(err(ErrorCode::EInvalidState, "run_agents is handled by the run loop")),
         Call::WebSearch { query, count } => {
             let Some(key) = env.brave_key.filter(|k| !k.trim().is_empty()) else {
                 return Err(err(ErrorCode::EConfig, "no Brave Search key is configured"));

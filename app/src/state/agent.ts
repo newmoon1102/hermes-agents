@@ -1,7 +1,7 @@
 // Pure reducer over the agent:* events (T1 contract section 4) building the chat transcript.
 import type {
   AgentApprovalEvent, AgentDeltaEvent, AgentDoneEvent, AgentErrorEvent, AgentQuestionEvent, AgentStatusEvent, AgentToolEvent,
-  ApprovalDecision, CommandError, ContextEvent, TodoItem, TodosEvent, RunState, SessionView, ToolPhase,
+  ApprovalDecision, CommandError, ContextEvent, SubAgentEvent, SubAgentState, TodoItem, TodosEvent, RunState, SessionView, ToolPhase,
 } from "../api/types";
 
 export interface UserItem { kind: "user"; id: number; text: string }
@@ -15,11 +15,15 @@ export interface AssistantItem {
 export interface ToolItem {
   kind: "tool"; id: number; callId: string; name: string; input: unknown;
   phase: ToolPhase; output: string | null; isError: boolean;
+  /** Sub agent name, or null for the main agent. */
+  agent?: string | null;
 }
 export type ChatItem = UserItem | SummaryItem | AssistantItem | ToolItem;
 
 export interface PendingApproval {
   callId: string; name: string; summary: string; detail: string | null; sessionAllowKey: string;
+  /** Sub agent name, or null for the main agent. */
+  agent?: string | null;
   /** Set once the user clicked; the card's buttons are then disabled. */
   decided: ApprovalDecision | null;
 }
@@ -30,11 +34,17 @@ export interface PendingQuestion {
   sending: boolean;
 }
 
+/** "stopped" is display-only: the run ended while the sub agent was still running. */
+export type SubAgentDisplayState = SubAgentState | "stopped";
+export interface SubAgentInfo { agentId: string; name: string; state: SubAgentDisplayState; rounds: number }
+
 export interface ContextInfo { usedTokens: number; budgetTokens: number; state: ContextEvent["state"]; note: string | null }
 
 export interface AgentState {
   context: ContextInfo | null;
   todos: TodoItem[];
+  /** Sub agents of the current run, in start order. */
+  subAgents: SubAgentInfo[];
   items: ChatItem[];
   approvals: Record<string, PendingApproval>;
   /** The ask_user question waiting for an answer, if any. */
@@ -54,7 +64,7 @@ export interface AgentState {
 }
 
 export const initialAgentState: AgentState = {
-  context: null, todos: [], items: [], approvals: {}, question: null, runId: null, starting: false, sessionId: null, runState: "idle",
+  context: null, todos: [], subAgents: [], items: [], approvals: {}, question: null, runId: null, starting: false, sessionId: null, runState: "idle",
   seenSeq: {}, stopReason: null, rounds: null, error: null, nextId: 1, buffered: [],
 };
 
@@ -71,6 +81,7 @@ export type AgentAction =
   | { type: "context"; event: ContextEvent }
   | { type: "todos"; event: TodosEvent }
   | { type: "question"; event: AgentQuestionEvent }
+  | { type: "sub"; event: SubAgentEvent }
   | { type: "questionSending"; callId: string }
   | { type: "questionAnswered"; callId: string }
   | { type: "questionFailed"; callId: string }
@@ -79,7 +90,7 @@ export type AgentAction =
   | { type: "loadHistory"; view: SessionView }
   | { type: "newChat" };
 
-type AgentEventAction = Extract<AgentAction, { type: "status" | "delta" | "tool" | "approval" | "done" | "error" | "context" | "todos" | "question" }>;
+type AgentEventAction = Extract<AgentAction, { type: "status" | "delta" | "tool" | "approval" | "done" | "error" | "context" | "todos" | "question" | "sub" }>;
 
 export function isRunning(s: AgentState): boolean {
   return s.runState === "connecting" || s.runState === "streaming" || s.runState === "awaitingApproval" || s.runState === "awaitingInput";
@@ -113,6 +124,11 @@ function settleContext(c: ContextInfo | null): ContextInfo | null {
   return { ...c, state: "ok", note: null };
 }
 
+/** A finished run cannot have running sub agents: settle those still "started" as stopped. */
+function settleSubs(list: SubAgentInfo[]): SubAgentInfo[] {
+  return list.some((a) => a.state === "started") ? list.map((a) => (a.state === "started" ? { ...a, state: "stopped" as const } : a)) : list;
+}
+
 function dropResolvedApprovals(a: Record<string, PendingApproval>, keep: (id: string) => boolean) {
   const out: Record<string, PendingApproval> = {};
   for (const k of Object.keys(a)) if (keep(k)) out[k] = a[k];
@@ -129,7 +145,7 @@ export function agentReducer(state: AgentState, action: AgentAction): AgentState
 
 function isEventAction(a: AgentAction): a is AgentEventAction {
   return a.type === "status" || a.type === "delta" || a.type === "tool"
-    || a.type === "approval" || a.type === "done" || a.type === "error" || a.type === "context" || a.type === "todos" || a.type === "question";
+    || a.type === "approval" || a.type === "done" || a.type === "error" || a.type === "context" || a.type === "todos" || a.type === "question" || a.type === "sub";
 }
 
 function reduce(state: AgentState, action: AgentAction): AgentState {
@@ -138,7 +154,7 @@ function reduce(state: AgentState, action: AgentAction): AgentState {
       const items = [...finalize(state.items), { kind: "user" as const, id: state.nextId, text: action.text }];
       return {
         ...state, items, nextId: state.nextId + 1, runId: null, starting: true, runState: "connecting", buffered: [],
-        seenSeq: {}, approvals: {}, question: null, error: null, stopReason: null, rounds: null, context: null,
+        seenSeq: {}, approvals: {}, question: null, error: null, stopReason: null, rounds: null, context: null, subAgents: [],
       };
     }
     case "runStarted": {
@@ -154,7 +170,7 @@ function reduce(state: AgentState, action: AgentAction): AgentState {
       const s = state;
       if (terminal(s.runState)) return s;
       if (e.state === "stopped") {
-        return { ...s, runState: "stopped", items: finalize(s.items), approvals: {}, question: null, context: settleContext(s.context) };
+        return { ...s, runState: "stopped", items: finalize(s.items), approvals: {}, question: null, context: settleContext(s.context), subAgents: settleSubs(s.subAgents) };
       }
       return { ...s, runState: e.state };
     }
@@ -186,7 +202,7 @@ function reduce(state: AgentState, action: AgentAction): AgentState {
       if (idx === -1) {
         items = [...finalize(s.items), {
           kind: "tool", id: nextId, callId: e.callId, name: e.name, input: e.input,
-          phase: e.phase, output: e.output, isError: e.isError,
+          phase: e.phase, output: e.output, isError: e.isError, agent: e.agent ?? null,
         }];
         nextId += 1;
       } else {
@@ -198,6 +214,7 @@ function reduce(state: AgentState, action: AgentAction): AgentState {
           input: e.input ?? cur.input,
           output: e.output ?? cur.output,
           isError: advance ? e.isError || cur.isError : cur.isError,
+          agent: e.agent ?? cur.agent ?? null,
         };
         items = s.items.map((it, i) => (i === idx ? next : it));
       }
@@ -220,7 +237,7 @@ function reduce(state: AgentState, action: AgentAction): AgentState {
           ...s.approvals,
           [e.callId]: {
             callId: e.callId, name: e.name, summary: e.summary, detail: e.detail,
-            sessionAllowKey: e.sessionAllowKey, decided: prev?.decided ?? null,
+            sessionAllowKey: e.sessionAllowKey, agent: e.agent ?? null, decided: prev?.decided ?? null,
           },
         },
       };
@@ -231,14 +248,14 @@ function reduce(state: AgentState, action: AgentAction): AgentState {
       const s = state;
       return {
         ...s, runState: "done", sessionId: e.sessionId, items: finalize(s.items), approvals: {}, question: null,
-        stopReason: e.stopReason, rounds: e.rounds, starting: false, context: settleContext(s.context),
+        stopReason: e.stopReason, rounds: e.rounds, starting: false, context: settleContext(s.context), subAgents: settleSubs(s.subAgents),
       };
     }
     case "error": {
       const e = action.event;
       if (!accepts(state, e.runId)) return state;
       const s = state;
-      return { ...s, runState: "error", error: e.error, items: finalize(s.items), approvals: {}, question: null, starting: false, context: settleContext(s.context) };
+      return { ...s, runState: "error", error: e.error, items: finalize(s.items), approvals: {}, question: null, starting: false, context: settleContext(s.context), subAgents: settleSubs(s.subAgents) };
     }
     case "context": {
       const e = action.event;
@@ -262,6 +279,18 @@ function reduce(state: AgentState, action: AgentAction): AgentState {
         ...state, runState: "awaitingInput",
         question: { callId: e.callId, question: e.question, options: e.options, sending: prev?.sending ?? false },
       };
+    }
+    case "sub": {
+      const e = action.event;
+      if (!accepts(state, e.runId)) return state;
+      const idx = state.subAgents.findIndex((a) => a.agentId === e.agentId);
+      const late = terminal(state.runState) && e.state === "started";
+      const info: SubAgentInfo = { agentId: e.agentId, name: e.name, state: late ? "stopped" : e.state, rounds: e.rounds };
+      if (idx === -1) return { ...state, subAgents: [...state.subAgents, info] };
+      // A late "started" never undoes a finished sub agent.
+      if (e.state === "started" && state.subAgents[idx].state !== "started") return state;
+      if (late) return state;
+      return { ...state, subAgents: state.subAgents.map((a, i) => (i === idx ? info : a)) };
     }
     case "questionSending": {
       if (state.question?.callId !== action.callId) return state;

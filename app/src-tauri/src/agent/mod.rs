@@ -12,6 +12,7 @@ pub mod mem;
 pub mod prompt;
 pub mod search;
 pub mod shell;
+pub(crate) mod sub;
 pub mod tools;
 pub mod web;
 
@@ -23,7 +24,7 @@ use approval::{Approvals, SessionAllow};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 /// Tool output sent in `agent:tool` events is cut to this many characters.
@@ -37,8 +38,9 @@ pub const DENIED_TEXT: &str = "The user denied this action.";
 pub enum AgentEvent {
     Status(RunState),
     Delta { seq: u64, text: String },
-    Tool { call_id: String, name: String, phase: ToolPhase, input: Value, output: Option<String>, is_error: bool },
-    Approval { call_id: String, name: String, summary: String, detail: Option<String>, session_allow_key: String },
+    /// `agent` is the label of the sub agent that made the call (None for the main agent).
+    Tool { call_id: String, name: String, phase: ToolPhase, input: Value, output: Option<String>, is_error: bool, agent: Option<String> },
+    Approval { call_id: String, name: String, summary: String, detail: Option<String>, session_allow_key: String, agent: Option<String> },
     Done { session_id: String, stop_reason: String, rounds: u32, usage: Option<Value> },
     Error(CommandError),
     /// Context meter and context-management progress (contract section 2, `agent:context`).
@@ -47,6 +49,23 @@ pub enum AgentEvent {
     Todos { items: Vec<TodoItem> },
     /// `ask_user`: the run waits for `agent_answer` (`agent:question`).
     Question { call_id: String, question: String, options: Vec<String> },
+    /// Progress of one sub agent started by `run_agents` (`agent:sub`).
+    SubAgent { agent_id: String, name: String, state: SubState, rounds: u32 },
+}
+
+/// State of a sub agent as shown to the user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SubState {
+    Started,
+    Done,
+    Error,
+}
+
+/// Who a tool call belongs to when a sub agent makes it: the label shown to the user and the prefix of its call ids.
+pub(crate) struct SubTag {
+    pub label: String,
+    pub prefix: String,
 }
 
 /// State of the context manager as shown to the user.
@@ -341,11 +360,19 @@ fn error_text(e: &CommandError, key: &str) -> String {
     }
 }
 
-struct Rt<'a> {
+pub(crate) struct Rt<'a> {
     env: &'a AgentEnv,
     p: &'a RunParams,
     sink: &'a dyn AgentSink,
     approvals: &'a Approvals,
+    /// Approvals waiting in the main loop and in every sub agent; the status returns to streaming only at zero.
+    pending_approvals: &'a AtomicUsize,
+    /// Held around the file-writing tools of sub agents so two of them never write at the same moment.
+    write_lock: &'a tokio::sync::Mutex<()>,
+    /// Sub agents started so far in this run; agent ids and call-id prefixes (`s<n>`) never repeat within a run.
+    sub_counter: &'a AtomicU32,
+    /// Token usage of finished sub agents, added to the run's usage by the loop.
+    sub_usage: &'a std::sync::Mutex<serde_json::Map<String, Value>>,
 }
 
 impl Rt<'_> {
@@ -355,6 +382,11 @@ impl Rt<'_> {
     }
 
     fn tool_event(&self, id: &str, name: &str, phase: ToolPhase, input: &Value, output: Option<&str>, is_error: bool) {
+        self.tool_event_a(None, id, name, phase, input, output, is_error);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn tool_event_a(&self, agent: Option<&str>, id: &str, name: &str, phase: ToolPhase, input: &Value, output: Option<&str>, is_error: bool) {
         self.sink.emit(AgentEvent::Tool {
             call_id: id.to_string(),
             name: name.to_string(),
@@ -362,6 +394,7 @@ impl Rt<'_> {
             input: input.clone(),
             output: output.map(|o| truncate(&self.red(o), EVENT_OUTPUT_CAP)),
             is_error,
+            agent: agent.map(|a| a.to_string()),
         });
     }
 
@@ -423,11 +456,31 @@ impl Rt<'_> {
         }
     }
 
-    /// Run one `tool_use` block and return its `tool_result` block (same `tool_use_id`).
+    /// Run one `tool_use` block of the main agent and return its `tool_result` block (same `tool_use_id`).
     async fn run_tool(&self, block: &Value) -> Value {
+        self.run_tool_tagged(block, None).await
+    }
+
+    /// A tool call that is refused before it starts (a sub agent asked for a tool it does not have).
+    fn refuse_tool(&self, block: &Value, tag: &SubTag, text: &str) -> Value {
+        let id = block.get("id").and_then(|v| v.as_str()).unwrap_or("");
+        let name = block.get("name").and_then(|v| v.as_str()).unwrap_or("");
+        let input = block.get("input").cloned().unwrap_or_else(|| json!({}));
+        let cid = format!("{}{id}", tag.prefix);
+        self.tool_event_a(Some(&tag.label), &cid, name, ToolPhase::Requested, &input, None, false);
+        self.tool_event_a(Some(&tag.label), &cid, name, ToolPhase::Error, &input, Some(text), true);
+        json!({"type":"tool_result","tool_use_id":id,"content":text,"is_error":true})
+    }
+
+    /// Run one `tool_use` block. With a tag the events and the approval registry use `prefix + id` as call id
+    /// and carry the agent label; the returned `tool_result` always keeps the original `tool_use_id`.
+    async fn run_tool_tagged(&self, block: &Value, tag: Option<&SubTag>) -> Value {
         let id = block.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
         let name = block.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
         let input = block.get("input").cloned().unwrap_or_else(|| json!({}));
+        let cid = format!("{}{id}", tag.map(|t| t.prefix.as_str()).unwrap_or(""));
+        let agent = tag.map(|t| t.label.as_str());
+        let ev = |phase: ToolPhase, output: Option<&str>, is_error: bool| self.tool_event_a(agent, &cid, &name, phase, &input, output, is_error);
         let result = |text: String, is_error: bool| {
             let mut v = json!({"type":"tool_result","tool_use_id":id,"content":truncate(&self.red(&text), RESULT_CAP)});
             if is_error {
@@ -435,7 +488,7 @@ impl Rt<'_> {
             }
             v
         };
-        self.tool_event(&id, &name, ToolPhase::Requested, &input, None, false);
+        ev(ToolPhase::Requested, None, false);
         let tenv = tools::ToolEnv {
             settings: &self.env.settings,
             agent_home: &self.env.agent_home,
@@ -454,35 +507,45 @@ impl Rt<'_> {
             Ok(p) => p,
             Err(e) => {
                 let t = error_text(&e, &self.env.key);
-                self.tool_event(&id, &name, ToolPhase::Error, &input, Some(&t), true);
+                ev(ToolPhase::Error, Some(&t), true);
                 return result(t, true);
             }
         };
+        if tag.is_some() && matches!(prepared.call, tools::Call::Ask { .. } | tools::Call::TodoWrite { .. } | tools::Call::RunAgents { .. }) {
+            let t = sub::NOT_AVAILABLE.to_string();
+            ev(ToolPhase::Error, Some(&t), true);
+            return result(t, true);
+        }
         if let Some(info) = &prepared.approval {
             let key = tools::session_key(&name, &input);
             if !self.env.session_allow.is_allowed(&self.p.session_id, &key) {
-                let rx = self.approvals.register(&id);
+                let rx = self.approvals.register(&cid);
+                self.pending_approvals.fetch_add(1, Ordering::SeqCst);
                 self.sink.emit(AgentEvent::Approval {
-                    call_id: id.clone(),
+                    call_id: cid.clone(),
                     name: name.clone(),
                     summary: self.red(&info.summary),
                     detail: info.detail.as_ref().map(|d| self.red(d)),
                     session_allow_key: key.clone(),
+                    agent: agent.map(|a| a.to_string()),
                 });
-                self.tool_event(&id, &name, ToolPhase::AwaitingApproval, &input, None, false);
+                ev(ToolPhase::AwaitingApproval, None, false);
                 self.sink.emit(AgentEvent::Status(RunState::AwaitingApproval));
                 // A dropped sender (stop/abort, registry cleared) counts as a denial.
                 let decision = rx.await.unwrap_or(ApprovalDecision::Deny);
-                self.approvals.forget(&id);
-                self.sink.emit(AgentEvent::Status(RunState::Streaming));
+                self.approvals.forget(&cid);
+                // Streaming again only when no other call (main or sub agent) is still waiting.
+                if self.pending_approvals.fetch_sub(1, Ordering::SeqCst) == 1 {
+                    self.sink.emit(AgentEvent::Status(RunState::Streaming));
+                }
                 match decision {
                     ApprovalDecision::Deny => {
                         if let Err(e) = tools::audit_denied(&tenv, &name, &info.summary) {
                             let t = error_text(&e, &self.env.key);
-                            self.tool_event(&id, &name, ToolPhase::Error, &input, Some(&t), true);
+                            ev(ToolPhase::Error, Some(&t), true);
                             return result(t, true);
                         }
-                        self.tool_event(&id, &name, ToolPhase::Denied, &input, Some(DENIED_TEXT), true);
+                        ev(ToolPhase::Denied, Some(DENIED_TEXT), true);
                         return result(DENIED_TEXT.to_string(), true);
                     }
                     ApprovalDecision::Session => self.env.session_allow.allow(&self.p.session_id, &key),
@@ -493,25 +556,40 @@ impl Rt<'_> {
         if let tools::Call::Ask { question, options } = &prepared.call {
             return self.ask_user(&id, &name, &input, question, options).await;
         }
-        self.tool_event(&id, &name, ToolPhase::Running, &input, None, false);
+        ev(ToolPhase::Running, None, false);
         if let tools::Call::TodoWrite { items } = &prepared.call {
             // Store first, announce second: the list the UI shows is always the persisted one.
             if let Err(e) = self.env.sessions.save_todos(&self.p.session_id, items) {
                 let t = error_text(&e, &self.env.key);
-                self.tool_event(&id, &name, ToolPhase::Error, &input, Some(&t), true);
+                ev(ToolPhase::Error, Some(&t), true);
                 return result(t, true);
             }
             self.sink.emit(AgentEvent::Todos { items: items.clone() });
         }
+        if let tools::Call::RunAgents { tasks } = &prepared.call {
+            let (text, is_error, usage) = sub::run_subagents(self, &cid, tasks).await;
+            {
+                let mut total = self.sub_usage.lock().unwrap_or_else(|p| p.into_inner());
+                add_usage(&mut total, &Value::Object(usage));
+            }
+            ev(if is_error { ToolPhase::Error } else { ToolPhase::Done }, Some(&text), is_error);
+            return result(text, is_error);
+        }
+        // Sub agents never write files at the same moment (the approval is checked against the file state at write time).
+        let _write_guard = if tag.is_some() && matches!(prepared.call, tools::Call::Write { .. } | tools::Call::Edit { .. } | tools::Call::MultiEdit { .. }) {
+            Some(self.write_lock.lock().await)
+        } else {
+            None
+        };
         match tools::execute(&tenv, prepared.call).await {
             Ok(o) => {
                 let phase = if o.is_error { ToolPhase::Error } else { ToolPhase::Done };
-                self.tool_event(&id, &name, phase, &input, Some(&o.text), o.is_error);
+                ev(phase, Some(&o.text), o.is_error);
                 result(o.text, o.is_error)
             }
             Err(e) => {
                 let t = error_text(&e, &self.env.key);
-                self.tool_event(&id, &name, ToolPhase::Error, &input, Some(&t), true);
+                ev(ToolPhase::Error, Some(&t), true);
                 result(t, true)
             }
         }
@@ -741,6 +819,9 @@ async fn run_inner(env: &AgentEnv, p: &RunParams, sink: &dyn AgentSink, approval
 
     let mut system = prompt::build_system_prompt(p.kind, &env.settings, env.memory.as_ref(), env.skills.as_ref(), (env.clock)());
     prompt::append_todos(&mut system, &env.sessions.load_todos(&p.session_id).unwrap_or_default());
+    if p.kind == RunKind::Interactive {
+        prompt::append_subagent_guidance(&mut system);
+    }
     if let (Some(name), RunKind::Interactive) = (p.invoked_skill.as_deref(), p.kind) {
         if valid_skill_name(name).is_ok() {
             if let Ok((text, files)) = env.skills.view_parts(name) {
@@ -753,7 +834,11 @@ async fn run_inner(env: &AgentEnv, p: &RunParams, sink: &dyn AgentSink, approval
     let mut tool_defs = tools::server_tools(p.kind, &env.settings, brave);
     tool_defs.extend(tools::tool_schemas_with(p.kind, &env.settings, brave));
     let seq_sink = SeqSink { inner: sink, seq: AtomicU64::new(0) };
-    let rt = Rt { env, p, sink, approvals };
+    let pending_approvals = AtomicUsize::new(0);
+    let write_lock = tokio::sync::Mutex::new(());
+    let sub_usage = std::sync::Mutex::new(serde_json::Map::new());
+    let sub_counter = AtomicU32::new(0);
+    let rt = Rt { env, p, sink, approvals, pending_approvals: &pending_approvals, write_lock: &write_lock, sub_counter: &sub_counter, sub_usage: &sub_usage };
     let max_rounds = env.settings.max_tool_rounds.max(1);
     let mut rounds = 0u32;
     let mut usage = serde_json::Map::new();
@@ -819,6 +904,12 @@ async fn run_inner(env: &AgentEnv, p: &RunParams, sink: &dyn AgentSink, approval
                 for b in uses {
                     results.push(rt.run_tool(b).await);
                 }
+                {
+                    let mut su = sub_usage.lock().unwrap_or_else(|p| p.into_inner());
+                    if !su.is_empty() {
+                        add_usage(&mut usage, &Value::Object(std::mem::take(&mut *su)));
+                    }
+                }
                 messages.push(json!({"role":"user","content":results}));
                 env.sessions.save(&p.session_id, &title, &p.model, &messages)?;
                 match ctx.reduce(&mut messages, used, &mut usage).await {
@@ -877,13 +968,17 @@ pub fn to_wire(run_id: &str, at: &str, ev: &AgentEvent) -> (&'static str, Value)
     match ev {
         AgentEvent::Status(s) => ("agent:status", json!({"runId":run_id,"state":s,"at":at})),
         AgentEvent::Delta { seq, text } => ("agent:delta", json!({"runId":run_id,"seq":seq,"text":text})),
-        AgentEvent::Tool { call_id, name, phase, input, output, is_error } => (
+        AgentEvent::Tool { call_id, name, phase, input, output, is_error, agent } => (
             "agent:tool",
-            json!({"runId":run_id,"callId":call_id,"name":name,"phase":phase,"input":input,"output":output,"isError":is_error}),
+            json!({"runId":run_id,"callId":call_id,"name":name,"phase":phase,"input":input,"output":output,"isError":is_error,"agent":agent}),
         ),
-        AgentEvent::Approval { call_id, name, summary, detail, session_allow_key } => (
+        AgentEvent::Approval { call_id, name, summary, detail, session_allow_key, agent } => (
             "agent:approval",
-            json!({"runId":run_id,"callId":call_id,"name":name,"summary":summary,"detail":detail,"sessionAllowKey":session_allow_key}),
+            json!({"runId":run_id,"callId":call_id,"name":name,"summary":summary,"detail":detail,"sessionAllowKey":session_allow_key,"agent":agent}),
+        ),
+        AgentEvent::SubAgent { agent_id, name, state, rounds } => (
+            "agent:sub",
+            json!({"runId":run_id,"agentId":agent_id,"name":name,"state":state,"rounds":rounds}),
         ),
         AgentEvent::Done { session_id, stop_reason, rounds, usage } => (
             "agent:done",
@@ -932,7 +1027,7 @@ mod tests {
 
     #[test]
     fn wire_names_are_camel_case() {
-        let (n, v) = to_wire("r", "t", &AgentEvent::Approval { call_id: "c".into(), name: "n".into(), summary: "s".into(), detail: None, session_allow_key: "k".into() });
+        let (n, v) = to_wire("r", "t", &AgentEvent::Approval { call_id: "c".into(), name: "n".into(), summary: "s".into(), detail: None, session_allow_key: "k".into(), agent: None });
         assert_eq!(n, "agent:approval");
         assert_eq!(v["sessionAllowKey"], "k");
         let (_, v) = to_wire("r", "t", &AgentEvent::Status(RunState::AwaitingApproval));

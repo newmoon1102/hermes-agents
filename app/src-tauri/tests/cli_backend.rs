@@ -93,6 +93,7 @@ fn kinds(evs: &[AgentEvent]) -> Vec<String> {
             AgentEvent::Context { .. } => "context".into(),
             AgentEvent::Todos { .. } => "todos".into(),
             AgentEvent::Question { .. } => "question".into(),
+            AgentEvent::SubAgent { .. } => "sub".into(),
         })
         .collect()
 }
