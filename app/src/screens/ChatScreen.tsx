@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { sessionsList } from "../api/commands";
 import { ApprovalCard } from "../components/ApprovalCard";
+import { ContextMeter } from "../components/ContextMeter";
 import { PlainText } from "../components/PlainText";
+import { TodoPanel } from "../components/TodoPanel";
 import { ToolCard } from "../components/ToolCard";
 import { useAgent } from "../hooks/useAgent";
 import { useLoad } from "../hooks/useLoad";
@@ -82,6 +84,9 @@ export function ChatScreen(
       {sessions.status === "error" && <p role="status">{t("chat.sessionsFailed")}</p>}
       {loadError && <p role="alert">{t("chat.errorBubble", { message: loadError.message })}</p>}
 
+      {state.context && <ContextMeter context={state.context} />}
+      <TodoPanel items={state.todos} />
+
       <div className="messages" role="log" aria-label={t("chat.messages")} aria-live="polite">
         {state.items.length === 0 && <p className="empty-hint">{t("chat.empty")}</p>}
         {state.items.map((it) => {
@@ -94,6 +99,14 @@ export function ChatScreen(
                 </ul>
                 {ap && <ApprovalCard approval={ap} onDecide={(d) => void agent.approve(ap.callId, d)} />}
               </div>
+            );
+          }
+          if (it.kind === "summary") {
+            return (
+              <details key={it.id} className="msg msg-summary" data-testid="summary-note">
+                <summary>{t("chat.summary")}</summary>
+                <PlainText text={it.text} />
+              </details>
             );
           }
           const user = it.kind === "user";

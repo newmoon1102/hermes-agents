@@ -37,6 +37,7 @@ fn d_shell_timeout() -> u32 { 60 }
 fn d_max_rounds() -> u32 { 25 }
 fn d_connect() -> u32 { 10 }
 fn d_idle() -> u32 { 120 }
+fn d_context_budget() -> u32 { 150_000 }
 
 /// Every field has a serde default and unknown fields are ignored, so an old settings.json
 /// (with the former Hermes keys) still loads.
@@ -52,6 +53,10 @@ pub struct AppSettings {
   #[serde(default = "d_idle")] pub stream_idle_timeout_secs: u32,
   #[serde(default = "d_true")] pub inject_memory: bool,
   #[serde(default = "d_true")] pub schedules_enabled: bool,
+  /// Whether the agent may offer the web_fetch tool (every call still needs approval).
+  #[serde(default = "d_true")] pub web_fetch_enabled: bool,
+  /// Soft context budget in tokens (20000..=900000); the loop clears old tool output at 60% and compacts above it.
+  #[serde(default = "d_context_budget")] pub context_budget_tokens: u32,
   #[serde(default)] pub theme: Theme,
   /// Chat backend; `api` keeps the existing behaviour.
   #[serde(default)] pub backend: Backend,
@@ -86,9 +91,14 @@ pub struct SessionSummary { pub id: String, pub title: String, pub created_at: S
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
 pub struct ViewTool { pub call_id: String, pub name: String, pub input: Value, pub output: Option<String>, pub is_error: bool }
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
-pub struct ViewMessage { pub role: String, pub text: String, pub tools: Vec<ViewTool> }
+pub struct ViewMessage { pub role: String, pub text: String, pub tools: Vec<ViewTool>, #[serde(default, skip_serializing_if = "Option::is_none")] pub kind: Option<String> }
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
-pub struct SessionView { pub id: String, pub title: String, pub created_at: String, pub updated_at: String, pub model: String, pub items: Vec<ViewMessage> }
+pub struct SessionView { pub id: String, pub title: String, pub created_at: String, pub updated_at: String, pub model: String, pub items: Vec<ViewMessage>, #[serde(default)] pub todos: Vec<TodoItem> }
+/// Status of one todo item. The tool input uses `in_progress`; events and stored data use camelCase (`inProgress`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
+pub enum TodoStatus { Pending, InProgress, Completed }
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
+pub struct TodoItem { pub id: String, pub content: String, pub status: TodoStatus }
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
 pub struct MemoryDoc { pub name: String, pub content: String, pub char_count: u32, pub char_limit: u32, pub exists: bool }
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
@@ -157,7 +167,9 @@ pub struct DecisionResult { pub audit_id: String, pub block_ref: String, pub sta
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "snake_case")]
 pub enum AuditAction { Import, ApplyIntent, Apply, ApplyFailed, Reject, Acknowledge, Undo, SettingsChange,
   /// Agent side effects (actor "agent"): file write/edit, shell command, skill save, memory add, denied approval.
-  AgentWrite, AgentCommand, AgentSkill, AgentMemory, AgentDenied }
+  AgentWrite, AgentCommand, AgentSkill, AgentMemory, AgentDenied,
+  /// web_fetch intent/result (the URL is logged without its query string).
+  AgentFetch }
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]
 pub enum AuditResult { Ok, Error }
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]

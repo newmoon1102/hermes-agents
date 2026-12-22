@@ -82,7 +82,7 @@ export function SettingsScreen({ onSaved }: Props) {
   const [savedCliPath, setSavedCliPath] = useState("");
   const ids = {
     model: useId(), root: useId(), shellTimeout: useId(), rounds: useId(),
-    ct: useId(), idle: useId(), theme: useId(), cliMode: useId(), cliPath: useId(),
+    ct: useId(), ctx: useId(), idle: useId(), theme: useId(), cliMode: useId(), cliPath: useId(),
   };
 
   const load = () => {
@@ -247,6 +247,18 @@ export function SettingsScreen({ onSaved }: Props) {
           <Field id={ids.rounds} label={t("settings.maxToolRounds")} error={fieldErrors.maxToolRounds} params={LIMITS.maxToolRounds}>
             <input id={ids.rounds} type="number" min={LIMITS.maxToolRounds.min} max={LIMITS.maxToolRounds.max}
               value={numValue(draft.maxToolRounds)} onChange={(e) => set("maxToolRounds", num(e.target.value))} />
+          </Field>
+          <div className="field">
+            <label className="check">
+              <input type="checkbox" checked={draft.webFetchEnabled} onChange={(e) => set("webFetchEnabled", e.target.checked)} />
+              {t("settings.webFetchEnabled")}
+            </label>
+          </div>
+          <Field id={ids.ctx} label={t("settings.contextBudget")} error={fieldErrors.contextBudgetTokens} params={LIMITS.contextBudgetTokens}>
+            <input id={ids.ctx} type="number" min={LIMITS.contextBudgetTokens.min} max={LIMITS.contextBudgetTokens.max}
+              value={numValue(draft.contextBudgetTokens)} onChange={(e) => set("contextBudgetTokens", num(e.target.value))}
+              aria-describedby={`${ids.ctx}-hint`} aria-invalid={fieldErrors.contextBudgetTokens ? true : undefined} />
+            <p className="muted" id={`${ids.ctx}-hint`}>{t("settings.contextBudgetHint")}</p>
           </Field>
         </fieldset>
 

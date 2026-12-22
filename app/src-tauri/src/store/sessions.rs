@@ -25,6 +25,9 @@ pub struct SessionFile {
     /// Claude Code CLI conversation id (for `--resume`); absent in files written before the CLI backend existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cli_session_id: Option<String>,
+    /// Last todo list of the agent (`todo_write`); absent in older files.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub todos: Vec<TodoItem>,
 }
 
 pub struct FileSessionStore {
@@ -46,13 +49,18 @@ fn user_text(content: &Value) -> String {
     }
 }
 
+/// The synthetic message that compaction puts first is never a title.
+fn is_summary_text(t: &str) -> bool {
+    t.starts_with(crate::agent::context::SUMMARY_PREFIX.trim_end())
+}
+
 /// Title = first non-empty line of the first user text, at most 80 chars; `fallback` if there is none.
 pub fn title_from(messages: &[Value], fallback: &str) -> String {
     let first = messages
         .iter()
         .filter(|m| m.get("role").and_then(|r| r.as_str()) == Some("user"))
         .map(|m| user_text(&m["content"]))
-        .find(|t| !t.trim().is_empty())
+        .find(|t| !t.trim().is_empty() && !is_summary_text(t))
         .unwrap_or_default();
     let line = first.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
     let t: String = line.chars().take(TITLE_MAX).collect();
@@ -124,6 +132,23 @@ impl SessionStore for FileSessionStore {
     fn save(&self, id: &str, title: &str, model: &str, messages: &[Value]) -> CmdResult<()> {
         self.save_with_cli(id, title, model, messages, None)
     }
+
+    fn load_todos(&self, id: &str) -> CmdResult<Vec<TodoItem>> {
+        let _g = self.lock.lock().unwrap_or_else(|p| p.into_inner());
+        Ok(self.get(id)?.map(|f| f.todos).unwrap_or_default())
+    }
+
+    fn save_todos(&self, id: &str, todos: &[TodoItem]) -> CmdResult<()> {
+        let path = self.path(id)?;
+        let _g = self.lock.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(mut f) = self.get(id)? else {
+            return Err(err(ErrorCode::ENotFound, "session does not exist"));
+        };
+        f.todos = todos.to_vec();
+        f.updated_at = crate::util::rfc3339(&(self.clock)());
+        let bytes = serde_json::to_vec_pretty(&f).map_err(|e| err(ErrorCode::EIo, format!("serialize session: {e}")))?;
+        write_file(&path, &bytes, false, &self.clock)
+    }
 }
 
 impl FileSessionStore {
@@ -150,15 +175,23 @@ impl FileSessionStore {
         // An existing corrupt file stops the save (EParse) instead of being overwritten.
         let existing = self.get(id)?;
         let created_at = existing.as_ref().map(|f| f.created_at.clone()).unwrap_or_else(|| now.clone());
+        let todos = existing.as_ref().map(|f| f.todos.clone()).unwrap_or_default();
+        // After compaction the first message is the summary: the title keeps the one the chat already had.
+        let compacted = messages.first().map(|m| m.get("role").and_then(|r| r.as_str()) == Some("user") && is_summary_text(&user_text(&m["content"]))).unwrap_or(false);
+        let title_out = match (&existing, compacted) {
+            (Some(f), true) if !f.title.trim().is_empty() => f.title.clone(),
+            _ => title_from(messages, title),
+        };
         let cli = cli_session_id.map(|s| s.to_string()).or_else(|| if keep_existing { existing.and_then(|f| f.cli_session_id) } else { None });
         let file = SessionFile {
             id: id.to_string(),
-            title: title_from(messages, title),
+            title: title_out,
             created_at,
             updated_at: now,
             model: model.to_string(),
             messages: messages.to_vec(),
             cli_session_id: cli,
+            todos,
         };
         let bytes = serde_json::to_vec_pretty(&file).map_err(|e| err(ErrorCode::EIo, format!("serialize session: {e}")))?;
         ensure_dir(&self.dir)?;
@@ -185,11 +218,22 @@ fn result_text(content: &Value) -> String {
 pub fn flatten(f: &SessionFile) -> SessionView {
     let mut items: Vec<ViewMessage> = Vec::new();
     let mut by_id: HashMap<String, (usize, usize)> = HashMap::new();
+    let mut after_summary = false;
     for m in &f.messages {
         let role = m.get("role").and_then(|r| r.as_str()).unwrap_or("");
         let content = &m["content"];
+        let was_summary = after_summary;
+        after_summary = false;
+        let after_summary_prev = was_summary;
         match (role, content) {
-            ("user", Value::String(s)) => items.push(ViewMessage { role: "user".into(), text: s.clone(), tools: vec![] }),
+            ("user", Value::String(s)) if s.starts_with(crate::agent::context::SUMMARY_PREFIX.trim_end()) => {
+                // The agent's own compaction note, not something the user typed.
+                let body = s.trim_start_matches(crate::agent::context::SUMMARY_PREFIX.trim_end()).trim().to_string();
+                items.push(ViewMessage { role: "user".into(), text: body, tools: vec![], kind: Some("summary".into()) });
+                after_summary = true;
+                continue;
+            }
+            ("user", Value::String(s)) => items.push(ViewMessage { role: "user".into(), text: s.clone(), tools: vec![], kind: None }),
             ("user", Value::Array(blocks)) => {
                 let mut text = String::new();
                 for b in blocks {
@@ -207,10 +251,11 @@ pub fn flatten(f: &SessionFile) -> SessionView {
                     }
                 }
                 if !text.trim().is_empty() {
-                    items.push(ViewMessage { role: "user".into(), text, tools: vec![] });
+                    items.push(ViewMessage { role: "user".into(), text, tools: vec![], kind: None });
                 }
             }
-            ("assistant", Value::String(s)) => items.push(ViewMessage { role: "assistant".into(), text: s.clone(), tools: vec![] }),
+            ("assistant", Value::String(s)) if after_summary_prev && s == crate::agent::context::ACK => {} // synthetic reply, hidden
+            ("assistant", Value::String(s)) => items.push(ViewMessage { role: "assistant".into(), text: s.clone(), tools: vec![], kind: None }),
             ("assistant", Value::Array(blocks)) => {
                 let mut text = String::new();
                 let mut tools = Vec::new();
@@ -234,10 +279,10 @@ pub fn flatten(f: &SessionFile) -> SessionView {
                 for (j, t) in tools.iter().enumerate() {
                     by_id.insert(t.call_id.clone(), (idx, j));
                 }
-                items.push(ViewMessage { role: "assistant".into(), text, tools });
+                items.push(ViewMessage { role: "assistant".into(), text, tools, kind: None });
             }
             _ => {}
         }
     }
-    SessionView { id: f.id.clone(), title: f.title.clone(), created_at: f.created_at.clone(), updated_at: f.updated_at.clone(), model: f.model.clone(), items }
+    SessionView { id: f.id.clone(), title: f.title.clone(), created_at: f.created_at.clone(), updated_at: f.updated_at.clone(), model: f.model.clone(), items, todos: f.todos.clone() }
 }

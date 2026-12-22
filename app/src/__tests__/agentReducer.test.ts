@@ -138,7 +138,7 @@ describe("agentReducer", () => {
     const s = run([{
       type: "loadHistory",
       view: {
-        id: "s5", title: "t", createdAt: "a", updatedAt: "b", model: "m",
+        id: "s5", title: "t", createdAt: "a", updatedAt: "b", model: "m", todos: [{ id: "1", content: "x", status: "pending" }],
         items: [
           { role: "user", text: "q", tools: [] },
           { role: "assistant", text: "a", tools: [
@@ -149,6 +149,7 @@ describe("agentReducer", () => {
       },
     }]);
     expect(s.sessionId).toBe("s5");
+    expect(s.todos).toEqual([{ id: "1", content: "x", status: "pending" }]);
     expect(s.items.map((i) => i.kind)).toEqual(["user", "assistant", "tool", "tool"]);
     expect((s.items[2] as ToolItem).phase).toBe("done");
     expect((s.items[3] as ToolItem).phase).toBe("error");

@@ -28,6 +28,8 @@ export interface AppSettings {
   backend: Backend;              // default "api"
   cliMode: CliMode;              // default "readOnly"
   cliPath: string;               // default "" (look up `claude` on PATH)
+  contextBudgetTokens: number;   // default 150000, 20000..=900000
+  webFetchEnabled: boolean;      // default true
 }
 export type SecretSlotName = "anthropicKey";
 export interface SecretSlot { present: boolean; storage: "keychain" | "env" | "none"; }
@@ -52,13 +54,20 @@ export interface AgentApprovalEvent {
 export interface AgentDoneEvent {
   runId: string; sessionId: string; stopReason: string; rounds: number; usage: unknown | null;
 }
+export type ContextState = "ok" | "clearing" | "compacting" | "compacted";
+export interface ContextEvent {
+  runId: string; usedTokens: number; budgetTokens: number; state: ContextState; note: string | null;
+}
+export type TodoStatus = "pending" | "inProgress" | "completed";
+export interface TodoItem { id: string; content: string; status: TodoStatus; }
+export interface TodosEvent { runId: string; items: TodoItem[]; }
 export interface AgentErrorEvent { runId: string; error: CommandError; }
 
 // ---- Sessions ----
 export interface SessionSummary { id: string; title: string; createdAt: string; updatedAt: string; model: string; messageCount: number; }
 export interface ViewTool { callId: string; name: string; input: unknown; output: string | null; isError: boolean; }
-export interface ViewMessage { role: "user" | "assistant"; text: string; tools: ViewTool[]; }
-export interface SessionView { id: string; title: string; createdAt: string; updatedAt: string; model: string; items: ViewMessage[]; }
+export interface ViewMessage { role: "user" | "assistant"; text: string; tools: ViewTool[]; kind?: "summary"; }
+export interface SessionView { id: string; title: string; createdAt: string; updatedAt: string; model: string; items: ViewMessage[]; todos: TodoItem[]; }
 
 // ---- Memory / skills ----
 export type MemoryName = "MEMORY" | "USER";
@@ -124,7 +133,7 @@ export interface ApplyResult { auditId: string; blockRef: string; status: BlockS
 export interface DecisionResult { auditId: string; blockRef: string; status: BlockStatus; }
 
 export type AuditAction = "import" | "apply_intent" | "apply" | "apply_failed" | "reject" | "acknowledge" | "undo" | "settings_change"
-  | "agent_write" | "agent_command" | "agent_skill" | "agent_memory" | "agent_denied";
+  | "agent_write" | "agent_command" | "agent_skill" | "agent_memory" | "agent_denied" | "agent_fetch";
 export interface AuditEntry {
   id: string; ts: string; actor: string; action: AuditAction;
   blockRef: string | null; sourcePath: string | null; sourceSha256: string | null;

@@ -32,7 +32,7 @@ export function parseUnifiedDiff(text: string): DiffHunk[] {
   return hunks;
 }
 
-const DIFF_TOOLS = new Set(["write_file", "edit_file"]);
+const DIFF_TOOLS = new Set(["write_file", "edit_file", "multi_edit"]);
 
 /** The renderer is chosen by tool name, never by sniffing text the model controls. */
 export function showsDiff(name: string, detail: string): boolean {
@@ -49,7 +49,14 @@ export function ApprovalCard({
       <h3 id={titleId} className="approval-title">
         {t("approval.title")}: <span className="tool-name">{approval.name}</span>
       </h3>
-      <p className="approval-summary">{approval.summary}</p>
+      {approval.name === "web_fetch" ? (
+        <p className="approval-summary">
+          <span className="approval-url-label">{t("approval.fetchUrl")}: </span>
+          <strong className="approval-url">{approval.summary}</strong>
+        </p>
+      ) : (
+        <p className="approval-summary">{approval.summary}</p>
+      )}
       {approval.detail && (
         <div className="approval-detail">
           <h4 className="tool-sub">{t("approval.detail")}</h4>
