@@ -1,4 +1,4 @@
-// Typed invoke wrappers for the 30 Tauri commands (T1 contract section 3).
+// Typed invoke wrappers for the 31 Tauri commands (T1 contract section 3).
 // JS arg keys are camelCase; Tauri maps them to snake_case Rust parameters.
 import { invoke } from "@tauri-apps/api/core";
 import type {
@@ -24,6 +24,9 @@ export const agentStop = (runId: string): Promise<boolean> =>
   invoke<boolean>("agent_stop", { runId });
 export const agentApprove = (runId: string, callId: string, decision: ApprovalDecision): Promise<boolean> =>
   invoke<boolean>("agent_approve", { runId, callId, decision });
+
+export const agentAnswer = (runId: string, callId: string, answer: string): Promise<boolean> =>
+  invoke<boolean>("agent_answer", { runId, callId, answer });
 
 export const sessionsList = (query: string | null): Promise<SessionSummary[]> =>
   invoke<SessionSummary[]>("sessions_list", { query });

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useReducer, useRef } from "react";
-import { agentApprove, agentSend, agentStop, sessionGet } from "../api/commands";
+import { agentAnswer, agentApprove, agentSend, agentStop, sessionGet } from "../api/commands";
 import {
-  onAgentApproval, onAgentContext, onAgentDelta, onAgentDone, onAgentError, onAgentStatus, onAgentTodos, onAgentTool,
+  onAgentApproval, onAgentContext, onAgentDelta, onAgentDone, onAgentError, onAgentQuestion, onAgentStatus, onAgentTodos, onAgentTool,
 } from "../api/events";
 import type { ApprovalDecision, CommandError } from "../api/types";
 import { toCommandError } from "../i18n/vi";
@@ -13,6 +13,8 @@ export interface UseAgent {
   send: (text: string) => Promise<void>;
   stop: () => Promise<void>;
   approve: (callId: string, decision: ApprovalDecision) => Promise<void>;
+  /** Resolves true when the backend accepted the answer, false when sending failed or the backend reported the question is no longer pending. */
+  answer: (callId: string, text: string) => Promise<boolean>;
   newChat: () => void;
   loadSession: (id: string) => Promise<CommandError | null>;
 }
@@ -33,6 +35,7 @@ export function useAgent(initialSessionId?: string | null): UseAgent {
       onAgentError((event) => dispatch({ type: "error", event })),
       onAgentContext((event) => dispatch({ type: "context", event })),
       onAgentTodos((event) => dispatch({ type: "todos", event })),
+      onAgentQuestion((event) => dispatch({ type: "question", event })),
     ];
     return () => {
       for (const p of subs) {
@@ -89,7 +92,26 @@ export function useAgent(initialSessionId?: string | null): UseAgent {
     }
   }, []);
 
+  const answer = useCallback(async (callId: string, text: string) => {
+    const runId = stateRef.current.runId;
+    if (!runId) return false;
+    dispatch({ type: "questionSending", callId });
+    try {
+      const accepted = await agentAnswer(runId, callId, text);
+      if (accepted === false) {
+        // The run or the question no longer exists: keep the card (a done/error event closes it) and the typed text.
+        dispatch({ type: "questionFailed", callId });
+        return false;
+      }
+      dispatch({ type: "questionAnswered", callId });
+      return true;
+    } catch {
+      dispatch({ type: "questionFailed", callId });
+      return false;
+    }
+  }, []);
+
   const newChat = useCallback(() => dispatch({ type: "newChat" }), []);
 
-  return { state, running: isRunning(state), send, stop, approve, newChat, loadSession };
+  return { state, running: isRunning(state), send, stop, approve, answer, newChat, loadSession };
 }

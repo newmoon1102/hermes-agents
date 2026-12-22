@@ -3,6 +3,7 @@ import { sessionsList } from "../api/commands";
 import { ApprovalCard } from "../components/ApprovalCard";
 import { ContextMeter } from "../components/ContextMeter";
 import { PlainText } from "../components/PlainText";
+import { QuestionCard } from "../components/QuestionCard";
 import { TodoPanel } from "../components/TodoPanel";
 import { ToolCard } from "../components/ToolCard";
 import { useAgent } from "../hooks/useAgent";
@@ -29,7 +30,7 @@ export function ChatScreen(
 
   useEffect(() => {
     endRef.current?.scrollIntoView?.({ block: "end" });
-  }, [state.items, state.approvals]);
+  }, [state.items, state.approvals, state.question]);
 
   const submit = (ev: FormEvent) => {
     ev.preventDefault();
@@ -52,6 +53,7 @@ export function ChatScreen(
     state.runState === "connecting" ? t("chat.connecting")
     : state.runState === "streaming" ? t("chat.streaming")
     : state.runState === "awaitingApproval" ? t("chat.awaitingApproval")
+    : state.runState === "awaitingInput" ? t("chat.awaitingInput")
     : state.runState === "stopped" ? t("chat.stopped")
     : state.runState === "done" ? t("chat.done")
     : "";
@@ -120,6 +122,13 @@ export function ChatScreen(
         {orphanApprovals.map((ap) => (
           <ApprovalCard key={ap.callId} approval={ap} onDecide={(d) => void agent.approve(ap.callId, d)} />
         ))}
+        {state.question && (
+          <QuestionCard
+            key={state.question.callId}
+            question={state.question}
+            onAnswer={(a) => agent.answer(state.question!.callId, a)}
+          />
+        )}
         {state.error && (
           <div className="msg bubble-error" role="alert">
             <p>{errorText(state.error, backend)}</p>

@@ -344,6 +344,8 @@ async fn scheduled_run_can_never_write_or_run_commands() {
         session_allow: Arc::new(SessionAllow::new()),
         audit: Arc::new(hermes_companion_lib::audit::AuditLog::new(ws.path().join("audit.jsonl"))),
         protected: vec![],
+        brave_key: None,
+        brave_base: None,
     });
     let sink = Arc::new(Rec::default());
     f.advance(5);

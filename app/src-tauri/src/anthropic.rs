@@ -93,12 +93,18 @@ pub fn build_turn_body(req: &TurnRequest) -> Value {
     }
     if !req.tools.is_empty() {
         let mut tools = req.tools.clone();
-        if let Some(t) = tools.last_mut().filter(|t| t.is_object()) {
+        // The breakpoint goes on the last CLIENT tool; Anthropic server tools (`web_search_20250305` ...) never carry it.
+        if let Some(t) = tools.iter_mut().rev().find(|t| t.is_object() && !is_server_tool(t)) {
             t["cache_control"] = cache_marker();
         }
         body["tools"] = Value::Array(tools);
     }
     body
+}
+
+/// A server tool definition has a versioned `type` such as `web_search_20250305`; client tools have an `input_schema`.
+pub fn is_server_tool(t: &Value) -> bool {
+    t.get("type").and_then(|x| x.as_str()).is_some_and(|ty| ty != "custom") && t.get("input_schema").is_none()
 }
 
 /// Body of the separate summarisation request: no tools, no thinking, no caching, plain-string system.
@@ -287,7 +293,9 @@ impl TurnState {
             return Ok(());
         }
         let Some(block) = self.blocks.get_mut(&idx) else { return Ok(()) };
-        if block.get("type").and_then(|t| t.as_str()) != Some("tool_use") {
+        // `server_tool_use` (Anthropic-run web search) streams its input like `tool_use`, but is only kept
+        // for replay: the loop never dispatches it.
+        if !matches!(block.get("type").and_then(|t| t.as_str()), Some("tool_use" | "server_tool_use")) {
             return Ok(());
         }
         let buf = self.json_bufs.remove(&idx).unwrap_or_default();
@@ -361,6 +369,12 @@ fn handle_event(ev: SseEvent, st: &mut TurnState, sink: &dyn AgentSink) -> Step 
                     Some("thinking") if b.get("thinking").is_none() => b["thinking"] = json!(""),
                     _ => {}
                 }
+                // A null `citations` placeholder would be replayed as null; citation deltas fill the array.
+                if b.get("citations").is_some_and(|c| c.is_null()) {
+                    if let Some(o) = b.as_object_mut() {
+                        o.remove("citations");
+                    }
+                }
                 st.blocks.insert(idx, b);
             }
         }
@@ -380,6 +394,16 @@ fn handle_event(ev: SseEvent, st: &mut TurnState, sink: &dyn AgentSink) -> Step 
                 "input_json_delta" => {
                     if let Some(p) = v.pointer("/delta/partial_json").and_then(|t| t.as_str()) {
                         st.json_bufs.entry(idx).or_default().push_str(p);
+                    }
+                }
+                "citations_delta" => {
+                    if let (Some(c), Some(b)) = (v.pointer("/delta/citation"), st.blocks.get_mut(&idx)) {
+                        if b.get("type").and_then(|t| t.as_str()) == Some("text") {
+                            match b.get_mut("citations").and_then(|x| x.as_array_mut()) {
+                                Some(arr) => arr.push(c.clone()),
+                                None => b["citations"] = json!([c]),
+                            }
+                        }
                     }
                 }
                 "thinking_delta" => {

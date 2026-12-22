@@ -10,16 +10,18 @@ pub mod approval;
 pub mod context;
 pub mod mem;
 pub mod prompt;
+pub mod search;
 pub mod shell;
 pub mod tools;
 pub mod web;
 
-use crate::anthropic::{stream_turn, summarize, AnthropicConfig, TurnRequest};
+use crate::anthropic::{is_server_tool, stream_turn, summarize, AnthropicConfig, TurnRequest};
 use crate::error::{err, redact, redact_error, CmdResult};
 use crate::model::*;
 use crate::util::Clock;
-use approval::{allow_key, Approvals, SessionAllow};
+use approval::{Approvals, SessionAllow};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -43,6 +45,8 @@ pub enum AgentEvent {
     Context { used_tokens: u64, budget_tokens: u64, state: ContextState, note: Option<String> },
     /// The model replaced its todo list (`agent:todos`).
     Todos { items: Vec<TodoItem> },
+    /// `ask_user`: the run waits for `agent_answer` (`agent:question`).
+    Question { call_id: String, question: String, options: Vec<String> },
 }
 
 /// State of the context manager as shown to the user.
@@ -146,6 +150,11 @@ pub struct AgentEnv {
     /// Config dir, data dir and the settings/audit/inbox paths: the agent's write tools refuse them even
     /// when an allowed root contains them.
     pub protected: Vec<PathBuf>,
+    /// Brave Search key (keychain or BRAVE_API_KEY). `Some` => the `web_search` client tool is offered instead
+    /// of Anthropic's server tool. Never logged, audited, evented or stored.
+    pub brave_key: Option<String>,
+    /// Test seam for the Brave base URL; always `None` in production.
+    pub brave_base: Option<String>,
 }
 
 pub struct RunParams {
@@ -236,6 +245,53 @@ fn repair_dangling(messages: &mut Vec<Value>) {
     messages.push(json!({"role":"user","content":results}));
 }
 
+/// A `server_tool_use` (Anthropic-run search) whose `*_tool_result` is not in the same or any later message
+/// makes the API answer 400 ("found without a corresponding ... result"). That is what a stop, an error or
+/// the round limit leaves behind after a mixed or `pause_turn` turn. Drop such blocks (and a message that
+/// becomes empty). Returns true when the history changed. Not used while a run is resuming its own turn.
+pub fn repair_server_blocks(messages: &mut Vec<Value>) -> bool {
+    let btype = |b: &Value| b.get("type").and_then(|t| t.as_str()).unwrap_or("").to_string();
+    let mut drops: Vec<(usize, usize)> = Vec::new();
+    for (i, m) in messages.iter().enumerate() {
+        if m.get("role").and_then(|r| r.as_str()) != Some("assistant") {
+            continue;
+        }
+        let Some(blocks) = m.get("content").and_then(|c| c.as_array()) else { continue };
+        for (j, b) in blocks.iter().enumerate() {
+            if btype(b) != "server_tool_use" {
+                continue;
+            }
+            let id = b.get("id").and_then(|x| x.as_str()).unwrap_or("");
+            let answered = messages[i..].iter().filter_map(|m| m.get("content").and_then(|c| c.as_array())).flatten().any(|r| {
+                btype(r).ends_with("_tool_result") && r.get("tool_use_id").and_then(|x| x.as_str()) == Some(id) && !id.is_empty()
+            });
+            if !answered {
+                drops.push((i, j));
+            }
+        }
+    }
+    if drops.is_empty() {
+        return false;
+    }
+    for (i, j) in drops.iter().rev() {
+        if let Some(a) = messages[*i].get_mut("content").and_then(|c| c.as_array_mut()) {
+            a.remove(*j);
+        }
+    }
+    let mut idx = 0usize;
+    messages.retain(|m| {
+        let keep = !(m.get("role").and_then(|r| r.as_str()) == Some("assistant")
+            && m.get("content").and_then(|c| c.as_array()).is_some_and(|a| drops_touch(idx, &drops) && a.iter().all(|b| matches!(b.get("type").and_then(|t| t.as_str()), Some("thinking" | "redacted_thinking")) || b.is_null())));
+        idx += 1;
+        keep
+    });
+    true
+}
+
+fn drops_touch(i: usize, drops: &[(usize, usize)]) -> bool {
+    drops.iter().any(|(d, _)| *d == i)
+}
+
 fn add_usage(total: &mut serde_json::Map<String, Value>, u: &Value) {
     if let Some(o) = u.as_object() {
         for (k, v) in o {
@@ -269,15 +325,78 @@ struct Rt<'a> {
 }
 
 impl Rt<'_> {
+    /// Remove the Anthropic key and the Brave key from text that leaves the loop.
+    fn red(&self, s: &str) -> String {
+        redact(&redact(s, Some(&self.env.key)), self.env.brave_key.as_deref())
+    }
+
     fn tool_event(&self, id: &str, name: &str, phase: ToolPhase, input: &Value, output: Option<&str>, is_error: bool) {
         self.sink.emit(AgentEvent::Tool {
             call_id: id.to_string(),
             name: name.to_string(),
             phase,
             input: input.clone(),
-            output: output.map(|o| truncate(&redact(o, Some(&self.env.key)), EVENT_OUTPUT_CAP)),
+            output: output.map(|o| truncate(&self.red(o), EVENT_OUTPUT_CAP)),
             is_error,
         });
+    }
+
+    /// `ask_user`: show the question, wait for `agent_answer`. A dropped wait (Stop, registry cleared) is a
+    /// cancelled call, not an error of the run.
+    async fn ask_user(&self, id: &str, name: &str, input: &Value, question: &str, options: &[String]) -> Value {
+        struct Forget<'a>(&'a Approvals, &'a str);
+        impl Drop for Forget<'_> {
+            fn drop(&mut self) {
+                self.0.answers.forget(self.1);
+            }
+        }
+        let rx = self.approvals.answers.register(id);
+        let _forget = Forget(self.approvals, id);
+        self.sink.emit(AgentEvent::Question {
+            call_id: id.to_string(),
+            question: self.red(question),
+            options: options.iter().map(|o| self.red(o)).collect(),
+        });
+        self.sink.emit(AgentEvent::Status(RunState::AwaitingInput));
+        let answer = rx.await.ok().filter(|a| !a.trim().is_empty());
+        let clipped = self.approvals.answers.take_truncated(id);
+        self.sink.emit(AgentEvent::Status(RunState::Streaming));
+        let (text, is_error) = match answer {
+            Some(a) if clipped => (format!("User answered: {a}\n[answer truncated]"), false),
+            Some(a) => (format!("User answered: {a}"), false),
+            None => ("No answer (cancelled)".to_string(), true),
+        };
+        let phase = if is_error { ToolPhase::Error } else { ToolPhase::Done };
+        self.tool_event(id, name, phase, input, Some(&text), is_error);
+        let mut v = json!({"type":"tool_result","tool_use_id":id,"content":truncate(&self.red(&text), RESULT_CAP)});
+        if is_error {
+            v["is_error"] = json!(true);
+        }
+        v
+    }
+
+    /// Display-only events for Anthropic-run searches: requested when the block arrives, done (or error) when
+    /// its result arrives, which may be in a later turn. Nothing is dispatched, approved or audited.
+    fn server_events(&self, content: &[Value], pending: &mut HashMap<String, (String, Value)>) {
+        for b in content {
+            let ty = b.get("type").and_then(|t| t.as_str()).unwrap_or("");
+            if ty == "server_tool_use" {
+                let id = b.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let name = b.get("name").and_then(|v| v.as_str()).unwrap_or("web_search").to_string();
+                let input = b.get("input").cloned().unwrap_or_else(|| json!({}));
+                self.tool_event(&id, &name, ToolPhase::Requested, &input, None, false);
+                pending.insert(id, (name, input));
+            } else if ty == "web_search_tool_result" {
+                let id = b.get("tool_use_id").and_then(|v| v.as_str()).unwrap_or("");
+                if let Some((name, input)) = pending.remove(id) {
+                    let (text, is_error) = match &b["content"] {
+                        Value::Array(a) => (format!("{} result{}", a.len(), if a.len() == 1 { "" } else { "s" }), false),
+                        other => (format!("search failed: {}", other.get("error_code").and_then(|e| e.as_str()).unwrap_or("unknown")), true),
+                    };
+                    self.tool_event(id, &name, if is_error { ToolPhase::Error } else { ToolPhase::Done }, &input, Some(&text), is_error);
+                }
+            }
+        }
     }
 
     /// Run one `tool_use` block and return its `tool_result` block (same `tool_use_id`).
@@ -286,7 +405,7 @@ impl Rt<'_> {
         let name = block.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
         let input = block.get("input").cloned().unwrap_or_else(|| json!({}));
         let result = |text: String, is_error: bool| {
-            let mut v = json!({"type":"tool_result","tool_use_id":id,"content":truncate(&redact(&text, Some(&self.env.key)), RESULT_CAP)});
+            let mut v = json!({"type":"tool_result","tool_use_id":id,"content":truncate(&self.red(&text), RESULT_CAP)});
             if is_error {
                 v["is_error"] = json!(true);
             }
@@ -304,6 +423,8 @@ impl Rt<'_> {
             session_id: &self.p.session_id,
             protected: &self.env.protected,
             key: &self.env.key,
+            brave_key: self.env.brave_key.as_deref(),
+            brave_base: self.env.brave_base.as_deref(),
         };
         let prepared = match tools::prepare(&tenv, &name, &input) {
             Ok(p) => p,
@@ -314,14 +435,14 @@ impl Rt<'_> {
             }
         };
         if let Some(info) = &prepared.approval {
-            let key = allow_key(&name, &input);
+            let key = tools::session_key(&name, &input);
             if !self.env.session_allow.is_allowed(&self.p.session_id, &key) {
                 let rx = self.approvals.register(&id);
                 self.sink.emit(AgentEvent::Approval {
                     call_id: id.clone(),
                     name: name.clone(),
-                    summary: redact(&info.summary, Some(&self.env.key)),
-                    detail: info.detail.as_ref().map(|d| redact(d, Some(&self.env.key))),
+                    summary: self.red(&info.summary),
+                    detail: info.detail.as_ref().map(|d| self.red(d)),
                     session_allow_key: key.clone(),
                 });
                 self.tool_event(&id, &name, ToolPhase::AwaitingApproval, &input, None, false);
@@ -344,6 +465,9 @@ impl Rt<'_> {
                     ApprovalDecision::Once => {}
                 }
             }
+        }
+        if let tools::Call::Ask { question, options } = &prepared.call {
+            return self.ask_user(&id, &name, &input, question, options).await;
         }
         self.tool_event(&id, &name, ToolPhase::Running, &input, None, false);
         if let tools::Call::TodoWrite { items } = &prepared.call {
@@ -373,6 +497,40 @@ impl Rt<'_> {
 /// Input tokens of the last turn including cached ones (contract section 3).
 fn used_tokens(u: &Value) -> u64 {
     ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"].iter().map(|k| u.get(*k).and_then(|v| v.as_u64()).unwrap_or(0)).sum()
+}
+
+/// Context size after a turn. The usage of a turn with Anthropic-run searches is cumulative over its internal
+/// iterations (the prompt is re-read per search), so it is not the context size: use the last iteration when
+/// the API lists them, else an estimate of the history.
+fn turn_context_tokens(content: &[Value], usage: Option<&Value>, messages: &[Value]) -> u64 {
+    let Some(u) = usage else { return 0 };
+    let server_blocks = content.iter().any(|b| b.get("type").and_then(|t| t.as_str()) == Some("server_tool_use"));
+    let searches = u.pointer("/server_tool_use/web_search_requests").and_then(|v| v.as_u64()).unwrap_or(0) > 0;
+    let iters = u.get("iterations").and_then(|i| i.as_array());
+    let multi = iters.is_some_and(|a| a.len() > 1);
+    if !(server_blocks || searches || multi) {
+        return used_tokens(u);
+    }
+    let last = iters.and_then(|a| a.last()).map(used_tokens).unwrap_or(0);
+    if last > 0 { last } else { context::estimate_tokens(messages) }
+}
+
+/// The API refused the request because the Anthropic web search tool is not enabled for the organisation:
+/// HTTP 400 `invalid_request_error` whose message says web search is not enabled/available/supported/permitted.
+/// Other 400s that merely mention web_search (bad encrypted_content, max_uses, malformed blocks) are real errors.
+pub fn is_search_unavailable(e: &CommandError) -> bool {
+    if e.code != ErrorCode::EHttp {
+        return false;
+    }
+    let d = e.detail.as_deref().unwrap_or("").to_lowercase();
+    const REFUSALS: &[&str] = &["not enabled", "not available", "not supported", "disabled", "not permitted", "not allowed"];
+    d.contains("http 400")
+        && d.contains("invalid_request_error")
+        && (d.contains("web_search") || d.contains("web search"))
+        && !d.contains("web_search_tool_result")
+        && !d.contains("encrypted_content")
+        && !d.contains("corresponding")
+        && REFUSALS.iter().any(|p| d.contains(p))
 }
 
 /// Phrases the API uses when the request does not fit the model's window (checked case-insensitively):
@@ -530,7 +688,10 @@ impl Ctx<'_> {
 /// returned (already redacted) after `Error` + `Status(Error)` were emitted. Cancellation is dropping
 /// this future (the task is aborted): the HTTP stream closes and any child shell is killed.
 pub async fn run_agent(env: &AgentEnv, p: &RunParams, sink: &dyn AgentSink, approvals: &Approvals) -> CmdResult<RunSummary> {
-    match run_inner(env, p, sink, approvals).await {
+    let r = run_inner(env, p, sink, approvals).await;
+    // Whatever ends the run, no question stays waiting.
+    approvals.answers.clear();
+    match r {
         Ok(s) => Ok(s),
         Err(e) => {
             let e = redact_error(e, Some(&env.key));
@@ -548,6 +709,7 @@ async fn run_inner(env: &AgentEnv, p: &RunParams, sink: &dyn AgentSink, approval
     }
     sink.emit(AgentEvent::Status(RunState::Connecting));
     let mut messages = env.sessions.load(&p.session_id)?.unwrap_or_default();
+    repair_server_blocks(&mut messages);
     repair_dangling(&mut messages);
     messages.push(json!({"role":"user","content":p.text}));
     let title = session_title(&messages);
@@ -555,12 +717,16 @@ async fn run_inner(env: &AgentEnv, p: &RunParams, sink: &dyn AgentSink, approval
 
     let mut system = prompt::build_system_prompt(p.kind, &env.settings, env.memory.as_ref(), env.skills.as_ref(), (env.clock)());
     prompt::append_todos(&mut system, &env.sessions.load_todos(&p.session_id).unwrap_or_default());
-    let tool_defs = tools::tool_schemas(p.kind, &env.settings);
+    let brave = env.brave_key.as_deref().is_some_and(|k| !k.trim().is_empty());
+    // The server tool goes first so the last tool stays a client tool, which carries the cache breakpoint.
+    let mut tool_defs = tools::server_tools(p.kind, &env.settings, brave);
+    tool_defs.extend(tools::tool_schemas_with(p.kind, &env.settings, brave));
     let seq_sink = SeqSink { inner: sink, seq: AtomicU64::new(0) };
     let rt = Rt { env, p, sink, approvals };
     let max_rounds = env.settings.max_tool_rounds.max(1);
     let mut rounds = 0u32;
     let mut usage = serde_json::Map::new();
+    let mut server_pending: HashMap<String, (String, Value)> = HashMap::new();
     let mut final_text;
     let mut ctx = Ctx { env, p, sink, budget: env.settings.context_budget_tokens as u64, compactions: 0, summary_failures: 0 };
     // Before the first model call there is no usage figure yet: use an estimate so a long resumed chat is
@@ -585,6 +751,14 @@ async fn run_inner(env: &AgentEnv, p: &RunParams, sink: &dyn AgentSink, approval
             let req = TurnRequest { model: p.model.clone(), system: system.clone(), messages: messages.clone(), tools: tool_defs.clone() };
             match stream_turn(&env.cfg, &env.key, &req, &seq_sink).await {
                 Ok(t) => break t,
+                Err(e) if is_search_unavailable(&e) && tool_defs.iter().any(is_server_tool) => {
+                    // Anthropic web search is not enabled for the organisation: retry once without it and
+                    // run on without search. Not an error; any other 400 is unaffected.
+                    tool_defs.retain(|t| !is_server_tool(t));
+                    let note = "Tìm kiếm của Anthropic chưa được bật cho tổ chức; chạy tiếp không có tìm kiếm";
+                    ctx.emit(ContextState::Ok, context::estimate_tokens(&messages), Some(note.to_string()));
+                    seq_sink.emit(AgentEvent::Delta { seq: 0, text: format!("[{note}]\n\n") });
+                }
                 Err(e) if attempts < 3 && is_context_too_long(&e) => {
                     attempts += 1;
                     // The API says the prompt is too long: treat it as over budget and retry.
@@ -597,16 +771,16 @@ async fn run_inner(env: &AgentEnv, p: &RunParams, sink: &dyn AgentSink, approval
                 Err(e) => return Err(e),
             }
         };
-        let mut used = 0u64;
         if let Some(u) = &turn.usage {
             add_usage(&mut usage, u);
-            used = used_tokens(u);
         }
-        ctx.emit(ContextState::Ok, used, None);
         final_text = text_of(&Value::Array(turn.content.clone()));
         if !turn.content.is_empty() {
             messages.push(json!({"role":"assistant","content":turn.content.clone()}));
         }
+        let used = turn_context_tokens(&turn.content, turn.usage.as_ref(), &messages);
+        ctx.emit(ContextState::Ok, used, None);
+        rt.server_events(&turn.content, &mut server_pending);
         let uses: Vec<&Value> = turn.content.iter().filter(|b| b.get("type").and_then(|t| t.as_str()) == Some("tool_use")).collect();
         match turn.stop_reason.as_str() {
             "tool_use" if !uses.is_empty() => {
@@ -686,6 +860,10 @@ pub fn to_wire(run_id: &str, at: &str, ev: &AgentEvent) -> (&'static str, Value)
         ),
         AgentEvent::Error(e) => ("agent:error", json!({"runId":run_id,"error":e})),
         AgentEvent::Todos { items } => ("agent:todos", json!({"runId":run_id,"items":items})),
+        AgentEvent::Question { call_id, question, options } => (
+            "agent:question",
+            json!({"runId":run_id,"callId":call_id,"question":question,"options":options}),
+        ),
         AgentEvent::Context { used_tokens, budget_tokens, state, note } => (
             "agent:context",
             json!({"runId":run_id,"usedTokens":used_tokens,"budgetTokens":budget_tokens,"state":state,"note":note}),

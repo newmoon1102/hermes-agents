@@ -269,6 +269,24 @@ pub fn flatten(f: &SessionFile) -> SessionView {
                             output: None,
                             is_error: false,
                         }),
+                        // Anthropic-run web search: shown as a tool card named web_search; its result block fills the output.
+                        "server_tool_use" => tools.push(ViewTool {
+                            call_id: b.get("id").and_then(|t| t.as_str()).unwrap_or("").to_string(),
+                            name: b.get("name").and_then(|t| t.as_str()).unwrap_or("web_search").to_string(),
+                            input: b.get("input").cloned().unwrap_or(Value::Null),
+                            output: None,
+                            is_error: false,
+                        }),
+                        "web_search_tool_result" => {
+                            let id = b.get("tool_use_id").and_then(|t| t.as_str()).unwrap_or("");
+                            // The result of a mixed turn arrives in the next assistant message: look in this
+                            // message first, then at the cards of earlier ones.
+                            if let Some(t) = tools.iter_mut().find(|t| t.call_id == id) {
+                                fill_search(t, &b["content"]);
+                            } else if let Some((i, j)) = by_id.get(id).copied() {
+                                fill_search(&mut items[i].tools[j], &b["content"]);
+                            }
+                        }
                         _ => {} // thinking / redacted_thinking and unknown blocks are not shown
                     }
                 }
@@ -285,4 +303,22 @@ pub fn flatten(f: &SessionFile) -> SessionView {
         }
     }
     SessionView { id: f.id.clone(), title: f.title.clone(), created_at: f.created_at.clone(), updated_at: f.updated_at.clone(), model: f.model.clone(), items, todos: f.todos.clone() }
+}
+
+/// Fill a web search card from the content of its `web_search_tool_result` (result list or error object).
+fn fill_search(t: &mut ViewTool, content: &Value) {
+    match content {
+        Value::Array(a) => {
+            t.output = Some(
+                a.iter()
+                    .filter_map(|r| Some(format!("{} ({})", r.get("title").and_then(|x| x.as_str()).unwrap_or(""), r.get("url").and_then(|x| x.as_str())?)))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            )
+        }
+        other => {
+            t.output = Some(format!("search failed: {}", other.get("error_code").and_then(|e| e.as_str()).unwrap_or("unknown")));
+            t.is_error = true;
+        }
+    }
 }

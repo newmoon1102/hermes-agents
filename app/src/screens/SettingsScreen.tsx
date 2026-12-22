@@ -146,6 +146,8 @@ export function SettingsScreen({ onSaved }: Props) {
         <p className="muted">{t("settings.apiKeyHint")}</p>
         <p className="muted">{t("settings.apiKeyOnlyApi")}</p>
         <SecretField slot="anthropicKey" label={t("settings.anthropicKey")} status={secrets} onChanged={setSecrets} onError={setSaveError} />
+        <p className="muted">{t("settings.braveKeyHint")}</p>
+        <SecretField slot="braveKey" label={t("settings.braveKey")} status={secrets} onChanged={setSecrets} onError={setSaveError} />
       </fieldset>
 
       <form className="form" onSubmit={(e) => { e.preventDefault(); void save(); }} noValidate>
@@ -253,6 +255,13 @@ export function SettingsScreen({ onSaved }: Props) {
               <input type="checkbox" checked={draft.webFetchEnabled} onChange={(e) => set("webFetchEnabled", e.target.checked)} />
               {t("settings.webFetchEnabled")}
             </label>
+          </div>
+          <div className="field">
+            <label className="check">
+              <input type="checkbox" checked={draft.webSearchEnabled} onChange={(e) => set("webSearchEnabled", e.target.checked)} />
+              {t("settings.webSearchEnabled")}
+            </label>
+            <p className="muted">{t("settings.webSearchNote")}</p>
           </div>
           <Field id={ids.ctx} label={t("settings.contextBudget")} error={fieldErrors.contextBudgetTokens} params={LIMITS.contextBudgetTokens}>
             <input id={ids.ctx} type="number" min={LIMITS.contextBudgetTokens.min} max={LIMITS.contextBudgetTokens.max}

@@ -55,6 +55,8 @@ pub struct AppSettings {
   #[serde(default = "d_true")] pub schedules_enabled: bool,
   /// Whether the agent may offer the web_fetch tool (every call still needs approval).
   #[serde(default = "d_true")] pub web_fetch_enabled: bool,
+  /// Whether the agent may search the web (Brave Search API when a key is set, else Anthropic's server tool).
+  #[serde(default = "d_true")] pub web_search_enabled: bool,
   /// Soft context budget in tokens (20000..=900000); the loop clears old tool output at 60% and compacts above it.
   #[serde(default = "d_context_budget")] pub context_budget_tokens: u32,
   #[serde(default)] pub theme: Theme,
@@ -65,17 +67,17 @@ pub struct AppSettings {
   #[serde(default)] pub cli_path: String }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]
-pub enum SecretSlotName { AnthropicKey }
+pub enum SecretSlotName { AnthropicKey, BraveKey }
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]
 pub enum SecretStorage { Keychain, Env, None }
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
 pub struct SecretSlot { pub present: bool, pub storage: SecretStorage }
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
-pub struct SecretStatus { pub anthropic_key: SecretSlot }
+pub struct SecretStatus { pub anthropic_key: SecretSlot, pub brave_key: SecretSlot }
 
 // ---- Agent runs (contract sections 2 and 4) ----
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]
-pub enum RunState { Connecting, Streaming, AwaitingApproval, Done, Stopped, Error }
+pub enum RunState { Connecting, Streaming, AwaitingApproval, AwaitingInput, Done, Stopped, Error }
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]
 pub enum ApprovalDecision { Once, Session, Deny }
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]
@@ -169,7 +171,9 @@ pub enum AuditAction { Import, ApplyIntent, Apply, ApplyFailed, Reject, Acknowle
   /// Agent side effects (actor "agent"): file write/edit, shell command, skill save, memory add, denied approval.
   AgentWrite, AgentCommand, AgentSkill, AgentMemory, AgentDenied,
   /// web_fetch intent/result (the URL is logged without its query string).
-  AgentFetch }
+  AgentFetch,
+  /// web_search (Brave) intent/result: the query (clipped) and the result count, never the key.
+  AgentSearch }
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]
 pub enum AuditResult { Ok, Error }
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]

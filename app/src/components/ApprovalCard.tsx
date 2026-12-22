@@ -54,6 +54,11 @@ export function ApprovalCard({
           <span className="approval-url-label">{t("approval.fetchUrl")}: </span>
           <strong className="approval-url">{approval.summary}</strong>
         </p>
+      ) : approval.name === "web_search" ? (
+        <p className="approval-summary">
+          <span className="approval-url-label">{t("approval.searchQuery")}: </span>
+          <strong className="approval-url">{approval.summary}</strong>
+        </p>
       ) : (
         <p className="approval-summary">{approval.summary}</p>
       )}

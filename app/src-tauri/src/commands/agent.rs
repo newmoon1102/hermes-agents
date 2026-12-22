@@ -28,6 +28,18 @@ pub fn model_ok(m: &str) -> bool {
     !m.is_empty() && m.len() <= 100 && m.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':' | '@'))
 }
 
+/// Brave key for a run. Only a keychain that exists but cannot be read fails the run; an absent key or a platform
+/// without a secret store means "no Brave key" (the run falls back to Anthropic's server search tool).
+pub fn brave_key_for_run(web_search: bool, lookup: impl FnOnce() -> CmdResult<Option<String>>) -> CmdResult<Option<String>> {
+    if !web_search {
+        return Ok(None);
+    }
+    lookup().map_err(|e| {
+        err(ErrorCode::EConfig, "Cannot read the Brave Search key from the OS keychain. Set BRAVE_API_KEY, fix the keychain, or turn off web search in Settings.")
+            .with_detail(e.detail.unwrap_or(e.message))
+    })
+}
+
 /// Shared by `agent_send` and (T5) the scheduler: validate, resolve the key, register the run, start it.
 pub fn start_run(app: &AppHandle, kind: RunKind, req: AgentSendRequest) -> CmdResult<AgentStarted> {
     let state = app.state::<AppState>();
@@ -58,6 +70,10 @@ pub fn start_run(app: &AppHandle, kind: RunKind, req: AgentSendRequest) -> CmdRe
             return Err(err(ErrorCode::EBusy, "this session already has a run in progress"));
         }
     }
+    let settings_web_search = settings.web_search_enabled && kind == RunKind::Interactive;
+    // An unreadable keychain must not silently switch from Brave (approval) to Anthropic's search (none):
+    // the run does not start and the message says what to fix.
+    let brave_key = brave_key_for_run(settings_web_search, || secrets::get_checked(SecretSlotName::BraveKey))?;
     let env = AgentEnv {
         cfg: AnthropicConfig::from_settings(&settings),
         key,
@@ -70,6 +86,8 @@ pub fn start_run(app: &AppHandle, kind: RunKind, req: AgentSendRequest) -> CmdRe
         session_allow: state.session_allow.clone(),
         audit: state.audit.clone(),
         protected: state.protected_paths(),
+        brave_key,
+        brave_base: None,
     };
     let params = RunParams { run_id: run_id.clone(), session_id: session_id.clone(), kind, text: req.text, model };
     let sink: Arc<dyn AgentSink> = Arc::new(TauriSink { app: app.clone(), run_id: run_id.clone() });
@@ -166,4 +184,12 @@ pub async fn agent_stop(state: State<'_, AppState>, run_id: String) -> Result<bo
 pub async fn agent_approve(state: State<'_, AppState>, run_id: String, call_id: String, decision: ApprovalDecision) -> Result<bool, CommandError> {
     let approvals = state.runs.lock().unwrap_or_else(|p| p.into_inner()).get(&run_id).map(|h| h.approvals.clone());
     Ok(approvals.map(|a| a.resolve(&call_id, decision)).unwrap_or(false))
+}
+
+/// Deliver the user's answer to a pending `ask_user` question of a run (clipped to 4000 characters).
+/// False when the run or the question no longer exists.
+#[tauri::command]
+pub async fn agent_answer(state: State<'_, AppState>, run_id: String, call_id: String, answer: String) -> Result<bool, CommandError> {
+    let approvals = state.runs.lock().unwrap_or_else(|p| p.into_inner()).get(&run_id).map(|h| h.approvals.clone());
+    Ok(approvals.map(|a| a.answers.answer(&call_id, &answer)).unwrap_or(false))
 }

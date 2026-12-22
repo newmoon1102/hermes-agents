@@ -30,13 +30,14 @@ export interface AppSettings {
   cliPath: string;               // default "" (look up `claude` on PATH)
   contextBudgetTokens: number;   // default 150000, 20000..=900000
   webFetchEnabled: boolean;      // default true
+  webSearchEnabled: boolean;     // default true
 }
-export type SecretSlotName = "anthropicKey";
+export type SecretSlotName = "anthropicKey" | "braveKey";
 export interface SecretSlot { present: boolean; storage: "keychain" | "env" | "none"; }
-export interface SecretStatus { anthropicKey: SecretSlot; }
+export interface SecretStatus { anthropicKey: SecretSlot; braveKey: SecretSlot; }
 
 // ---- Agent run ----
-export type RunState = "connecting" | "streaming" | "awaitingApproval" | "done" | "stopped" | "error";
+export type RunState = "connecting" | "streaming" | "awaitingApproval" | "awaitingInput" | "done" | "stopped" | "error";
 export type ApprovalDecision = "once" | "session" | "deny";
 export type ToolPhase = "requested" | "awaitingApproval" | "running" | "done" | "denied" | "error";
 export interface AgentSendRequest { sessionId: string | null; text: string; model: string | null; }
@@ -54,6 +55,7 @@ export interface AgentApprovalEvent {
 export interface AgentDoneEvent {
   runId: string; sessionId: string; stopReason: string; rounds: number; usage: unknown | null;
 }
+export interface AgentQuestionEvent { runId: string; callId: string; question: string; options: string[]; }
 export type ContextState = "ok" | "clearing" | "compacting" | "compacted";
 export interface ContextEvent {
   runId: string; usedTokens: number; budgetTokens: number; state: ContextState; note: string | null;
@@ -133,7 +135,7 @@ export interface ApplyResult { auditId: string; blockRef: string; status: BlockS
 export interface DecisionResult { auditId: string; blockRef: string; status: BlockStatus; }
 
 export type AuditAction = "import" | "apply_intent" | "apply" | "apply_failed" | "reject" | "acknowledge" | "undo" | "settings_change"
-  | "agent_write" | "agent_command" | "agent_skill" | "agent_memory" | "agent_denied" | "agent_fetch";
+  | "agent_write" | "agent_command" | "agent_skill" | "agent_memory" | "agent_denied" | "agent_fetch" | "agent_search";
 export interface AuditEntry {
   id: string; ts: string; actor: string; action: AuditAction;
   blockRef: string | null; sourcePath: string | null; sourceSha256: string | null;
