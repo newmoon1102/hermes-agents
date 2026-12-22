@@ -627,25 +627,33 @@ impl SkillStore for FileSkillStore {
         read_text_opt(&path)?.ok_or_else(|| err(ErrorCode::ENotFound, format!("skill '{name}' not found")))
     }
 
+    fn view_parts(&self, name: &str) -> CmdResult<(String, Option<String>)> {
+        let text = self.view(name)?;
+        let files = self.supporting_files(name).unwrap_or_default();
+        // The list comes last and the tool result is cut at its end, so cap the text, not the list.
+        let text = if text.chars().count() > VIEW_TEXT_MAX_CHARS {
+            let cut: String = text.chars().take(VIEW_TEXT_MAX_CHARS).collect();
+            format!("{cut}\n...[SKILL.md cut at {VIEW_TEXT_MAX_CHARS} characters]")
+        } else {
+            text
+        };
+        if files.is_empty() {
+            return Ok((text, None));
+        }
+        let shown: Vec<String> = files.iter().take(SUPPORT_LIST_MAX).map(|s| neutralize_for_display(s)).collect();
+        let more = if files.len() > SUPPORT_LIST_MAX { format!(" (+{} more)", files.len() - SUPPORT_LIST_MAX) } else { String::new() };
+        Ok((text, Some(format!("Supporting files: {}{more}", shown.join(", ")))))
+    }
+
     fn view_with(&self, name: &str, file: Option<&str>) -> CmdResult<String> {
         match file {
             Some(f) => self.view_file(name, f),
             None => {
-                let text = self.view(name)?;
-                let files = self.supporting_files(name).unwrap_or_default();
-                // The list comes last and the tool result is cut at its end, so cap the text, not the list.
-                let text = if text.chars().count() > VIEW_TEXT_MAX_CHARS {
-                    let cut: String = text.chars().take(VIEW_TEXT_MAX_CHARS).collect();
-                    format!("{cut}\n...[SKILL.md cut at {VIEW_TEXT_MAX_CHARS} characters]")
-                } else {
-                    text
-                };
-                if files.is_empty() {
-                    return Ok(text);
-                }
-                let shown: Vec<String> = files.iter().take(SUPPORT_LIST_MAX).map(|s| neutralize_for_display(s)).collect();
-                let more = if files.len() > SUPPORT_LIST_MAX { format!(" (+{} more)", files.len() - SUPPORT_LIST_MAX) } else { String::new() };
-                Ok(format!("{}\n\nSupporting files: {}{more}", text.trim_end_matches('\n'), shown.join(", ")))
+                let (text, files) = self.view_parts(name)?;
+                Ok(match files {
+                    Some(l) => format!("{}\n\n{l}", text.trim_end_matches('\n')),
+                    None => text,
+                })
             }
         }
     }

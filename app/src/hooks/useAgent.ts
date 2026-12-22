@@ -10,7 +10,8 @@ import { agentReducer, initialAgentState, isRunning, type AgentState } from "../
 export interface UseAgent {
   state: AgentState;
   running: boolean;
-  send: (text: string) => Promise<void>;
+  /** `targetSession`: undefined = the session shown now; null = a new session; string = that session. */
+  send: (text: string, skill?: string | null, targetSession?: string | null) => Promise<void>;
   stop: () => Promise<void>;
   approve: (callId: string, decision: ApprovalDecision) => Promise<void>;
   /** Resolves true when the backend accepted the answer, false when sending failed or the backend reported the question is no longer pending. */
@@ -58,13 +59,13 @@ export function useAgent(initialSessionId?: string | null): UseAgent {
     if (initialSessionId) void loadSession(initialSessionId);
   }, [initialSessionId, loadSession]);
 
-  const send = useCallback(async (text: string) => {
+  const send = useCallback(async (text: string, skill?: string | null, targetSession?: string | null) => {
     const trimmed = text.trim();
     if (!trimmed || isRunning(stateRef.current)) return;
-    const sessionId = stateRef.current.sessionId;
+    const sessionId = targetSession === undefined ? stateRef.current.sessionId : targetSession;
     dispatch({ type: "sending", text: trimmed });
     try {
-      const started = await agentSend({ sessionId, text: trimmed, model: null });
+      const started = await agentSend(skill ? { sessionId, text: trimmed, model: null, skill } : { sessionId, text: trimmed, model: null });
       dispatch({ type: "runStarted", runId: started.runId, sessionId: started.sessionId });
     } catch (e) {
       dispatch({ type: "sendFailed", error: toCommandError(e) });

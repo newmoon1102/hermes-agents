@@ -107,6 +107,11 @@ pub trait SkillStore: Send + Sync {
     fn list(&self) -> CmdResult<Vec<(String, String)>>;
     /// The SKILL.md text.
     fn view(&self, name: &str) -> CmdResult<String>;
+    /// The skill text and, separately, the "Supporting files: ..." line the store builds (None when there are none).
+    /// `view_with(name, None)` is these two joined; callers that cap the text use the parts so a body cannot pose as the list.
+    fn view_parts(&self, name: &str) -> CmdResult<(String, Option<String>)> {
+        Ok((self.view(name)?, None))
+    }
     /// `skill_view` with the optional supporting `file` (relative path inside the skill, text only).
     /// Without `file` this is `view`; stores without supporting files reject a `file`.
     fn view_with(&self, name: &str, file: Option<&str>) -> CmdResult<String> {
@@ -142,6 +147,15 @@ pub fn valid_skill_name(name: &str) -> CmdResult<()> {
     }
 }
 
+/// The skill named by the user must be well-formed and exist; otherwise EParse (before any session or run exists).
+pub fn check_invoked_skill(skills: &dyn SkillStore, name: &str) -> CmdResult<()> {
+    let missing = || err(ErrorCode::EParse, format!("skill '{}' not found", name.chars().take(64).collect::<String>()));
+    if valid_skill_name(name).is_err() {
+        return Err(missing());
+    }
+    skills.view(name).map(|_| ()).map_err(|_| missing())
+}
+
 /// Everything a run needs from the outside.
 pub struct AgentEnv {
     pub cfg: AnthropicConfig,
@@ -171,6 +185,8 @@ pub struct RunParams {
     pub kind: RunKind,
     pub text: String,
     pub model: String,
+    /// Validated name of the skill the user invoked for this message (interactive runs only).
+    pub invoked_skill: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -725,6 +741,13 @@ async fn run_inner(env: &AgentEnv, p: &RunParams, sink: &dyn AgentSink, approval
 
     let mut system = prompt::build_system_prompt(p.kind, &env.settings, env.memory.as_ref(), env.skills.as_ref(), (env.clock)());
     prompt::append_todos(&mut system, &env.sessions.load_todos(&p.session_id).unwrap_or_default());
+    if let (Some(name), RunKind::Interactive) = (p.invoked_skill.as_deref(), p.kind) {
+        if valid_skill_name(name).is_ok() {
+            if let Ok((text, files)) = env.skills.view_parts(name) {
+                prompt::append_invoked_skill_parts(&mut system, name, &text, files.as_deref());
+            }
+        }
+    }
     let brave = env.brave_key.as_deref().is_some_and(|k| !k.trim().is_empty());
     // The server tool goes first so the last tool stays a client tool, which carries the cache breakpoint.
     let mut tool_defs = tools::server_tools(p.kind, &env.settings, brave);
