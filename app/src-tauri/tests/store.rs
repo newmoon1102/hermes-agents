@@ -239,7 +239,7 @@ fn skill_roundtrip_backup_and_sorted_list() {
     assert_eq!(d.description, "First one line");
     assert_eq!(d.body, "# Title\n\nSteps:\n---\nnot frontmatter\n");
     let text = s.view("alpha-2").unwrap();
-    assert!(text.starts_with("---\nname: alpha-2\ndescription: First one line\n---\n"));
+    assert!(text.starts_with("---\nname: alpha-2\ndescription: \"First one line\"\n---\n"));
     let names: Vec<String> = s.list().unwrap().into_iter().map(|p| p.0).collect();
     assert_eq!(names, ["alpha-2", "zeta"]);
     assert!(s.infos().unwrap()[0].size_bytes > 0);

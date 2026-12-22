@@ -107,6 +107,14 @@ pub trait SkillStore: Send + Sync {
     fn list(&self) -> CmdResult<Vec<(String, String)>>;
     /// The SKILL.md text.
     fn view(&self, name: &str) -> CmdResult<String>;
+    /// `skill_view` with the optional supporting `file` (relative path inside the skill, text only).
+    /// Without `file` this is `view`; stores without supporting files reject a `file`.
+    fn view_with(&self, name: &str, file: Option<&str>) -> CmdResult<String> {
+        match file {
+            None => self.view(name),
+            Some(_) => Err(err(ErrorCode::EParse, "this skill store has no supporting files")),
+        }
+    }
     /// Create or update (backup if it exists). Returns the path or a label for the result message.
     fn save(&self, name: &str, description: &str, body: &str) -> CmdResult<String>;
 }

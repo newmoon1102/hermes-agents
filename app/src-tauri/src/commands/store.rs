@@ -66,6 +66,22 @@ pub async fn skill_save(state: State<'_, AppState>, name: String, description: S
     Ok(doc)
 }
 
+/// Install a skill package (.md / .skill / .zip, base64) from the Skills screen. `dry_run` only reports what it contains.
+/// Audited (intent then result) before and after the install; the app never deletes anything.
+#[tauri::command]
+pub async fn skill_import(
+    state: State<'_, AppState>,
+    file_name: String,
+    data_base64: String,
+    overwrite: bool,
+    dry_run: bool,
+) -> Result<SkillImportReport, CommandError> {
+    let (skills, audit) = (state.skills.clone(), state.audit.clone());
+    tauri::async_runtime::spawn_blocking(move || crate::store::skill_import::run_import(&skills, &audit, &file_name, &data_base64, overwrite, dry_run))
+        .await
+        .map_err(|e| err(ErrorCode::EIo, format!("import task failed: {e}")))?
+}
+
 #[tauri::command]
 pub async fn schedules_list(state: State<'_, AppState>) -> Result<Vec<Schedule>, CommandError> {
     state.schedules.list()

@@ -4,6 +4,7 @@
 pub mod memory;
 pub mod schedules;
 pub mod sessions;
+pub mod skill_import;
 pub mod skills;
 
 use crate::error::{err, CmdResult};

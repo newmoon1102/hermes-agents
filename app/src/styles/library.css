@@ -11,3 +11,8 @@
 .lib-over { color: var(--danger, #b00020); font-weight: 700; }
 .lib-actions { display: flex; gap: 0.5rem; margin-top: 0.75rem; flex-wrap: wrap; }
 .lib-row-actions { display: flex; gap: 0.35rem; flex-wrap: wrap; }
+
+/* Skill upload (T3) */
+.skill-preview { display: flex; flex-direction: column; gap: 0.6rem; }
+.skill-files { margin: 0; padding-left: 1.2rem; overflow-wrap: anywhere; }
+.skill-trust { border-left: 4px solid var(--warn); background: var(--warn-bg); color: var(--warn); padding: 0.4rem 0.75rem; margin: 0; border-radius: 4px; }

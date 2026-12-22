@@ -26,6 +26,7 @@ fn main() {
             "skills_list",
             "skill_get",
             "skill_save",
+            "skill_import",
             "schedules_list",
             "schedule_save",
             "schedule_run_now",
