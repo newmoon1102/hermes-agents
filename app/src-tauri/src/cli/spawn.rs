@@ -105,7 +105,7 @@ pub fn build_args(mode: CliMode, model: Option<&str>, resume: Option<&str>, extr
         CliMode::ReadOnly => ("dontAsk", "Read,Glob,Grep"),
         CliMode::AcceptEdits => ("acceptEdits", "Read,Glob,Grep,Edit,Write"),
     };
-    let mut a: Vec<String> = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-prompts", "none", "--permission-mode"]
+    let mut a: Vec<String> = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-mode"]
         .iter()
         .map(|s| s.to_string())
         .collect();
@@ -485,7 +485,7 @@ mod tests {
     #[test]
     fn read_only_args() {
         let a = build_args(CliMode::ReadOnly, Some("claude-opus-5-5"), None, &[]);
-        assert_eq!(&a[..8], ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-prompts", "none", "--permission-mode"]);
+        assert_eq!(&a[..6], ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-mode"]);
         assert_eq!(a[pos(&a, "--permission-mode") + 1], "dontAsk");
         assert_eq!(a[pos(&a, "--tools") + 1], "Read,Glob,Grep");
         assert_eq!(a[pos(&a, "--model") + 1], "claude-opus-5-5");
