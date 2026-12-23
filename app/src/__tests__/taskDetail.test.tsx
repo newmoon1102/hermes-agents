@@ -113,6 +113,30 @@ describe("A waiting task", () => {
   });
 });
 
+describe("The cache badge", () => {
+  const badge = () => screen.queryByText(/^Bộ nhớ đệm:/);
+
+  it("shows the hit rate of the record and follows task:update", async () => {
+    await open(running({ tokensIn: 15000, cacheRead: 12300, cacheCreated: 1200 }));
+    expect(badge()).toHaveTextContent("Bộ nhớ đệm: 82% trúng");
+    expect(badge()).toHaveAttribute("title", "Bộ nhớ đệm: 82% trúng (12.3k / 15.0k token đầu vào), ghi mới 1.2k");
+    await update({ tokensIn: 20000, cacheRead: 18000, cacheCreated: 1200 });
+    expect(badge()).toHaveTextContent("90% trúng");
+    await update({ tokensIn: 20000, cacheRead: undefined, cacheCreated: undefined }); // no cache fields (old record): hidden
+    expect(badge()).toBeNull();
+  });
+
+  it("is hidden while there are no input tokens", async () => {
+    await open(running({ tokensIn: 0, tokensOut: 0 }));
+    expect(badge()).toBeNull();
+  });
+
+  it("also shows for a finished task on the CLI backend", async () => {
+    await open(done({ tokensIn: 1000, cacheRead: 500 }), { settings: defaultSettings({ backend: "claudeCode" }) });
+    expect(badge()).toHaveTextContent("50% trúng");
+  });
+});
+
 describe("A running task", () => {
   it("shows its facts, follows live events, and cannot be continued in Chat", async () => {
     await open(running());

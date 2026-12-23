@@ -279,6 +279,7 @@ fn the_stored_json_has_exactly_the_contract_fields_so_no_secret_can_be_in_it() {
         "workspace": e.workspace, "model": null, "skill": null, "permission": "edit",
         "limits": {"maxRounds": 25, "maxMinutes": 120, "maxTokens": 500000},
         "status": "draft", "waiting": null, "runId": null, "rounds": 0, "tokensIn": 0, "tokensOut": 0,
+        "cacheRead": 0, "cacheCreated": 0,
         "createdAt": t.created_at, "startedAt": null, "finishedAt": null, "stopReason": null, "finalText": null,
         "archived": false, "source": "user"
     });
@@ -286,6 +287,21 @@ fn the_stored_json_has_exactly_the_contract_fields_so_no_secret_can_be_in_it() {
     assert_eq!(serde_json::to_value([TaskPermission::ReadOnly, TaskPermission::EditAndRun]).unwrap(), json!(["read_only", "edit_and_run"]));
     let i: TaskInput = serde_json::from_value(json!({"title":"t","request":"r","workspace":"/w","permission":"read_only","limits":{"maxRounds":5}})).unwrap();
     assert_eq!(i.limits, Some(TaskLimits { max_rounds: 5, ..Default::default() }));
+}
+
+#[test]
+fn a_record_stored_before_the_cache_counters_loads_with_zeros() {
+    let e = env();
+    let t = e.save(&e.input()).unwrap();
+    let path = e.dir().join(format!("{}.json", t.id));
+    let mut v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    for k in ["cacheRead", "cacheCreated"] {
+        assert!(v.as_object_mut().unwrap().remove(k).is_some());
+    }
+    v["tokensIn"] = json!(42);
+    std::fs::write(&path, v.to_string()).unwrap();
+    let old = e.st.tasks.get(&t.id).unwrap();
+    assert_eq!((old.tokens_in, old.cache_read, old.cache_created), (42, 0, 0));
 }
 
 // ---------------------------------------------------------------- transitions
@@ -317,7 +333,7 @@ fn a_run_sets_and_a_rerun_resets_the_run_fields() {
     let s = &e.st.tasks;
     let id = e.task_in(Running).id;
     let waiting = TaskWaiting { kind: TaskWaitingKind::Approval, call_id: "c1".into(), summary: "write a.txt".into(), event: None };
-    let w = s.transition(&id, Waiting, |t| { t.waiting = Some(waiting.clone()); t.run_id = Some("r1".into()); t.rounds = 3; t.tokens_in = 9; }).unwrap();
+    let w = s.transition(&id, Waiting, |t| { t.waiting = Some(waiting.clone()); t.run_id = Some("r1".into()); t.rounds = 3; t.tokens_in = 9; t.cache_read = 6; t.cache_created = 2; }).unwrap();
     assert_eq!(w.waiting, Some(waiting));
     let started = w.started_at.clone();
     assert!(started.is_some());
@@ -328,6 +344,7 @@ fn a_run_sets_and_a_rerun_resets_the_run_fields() {
     assert_eq!(d.final_text.unwrap().chars().count(), 20_000);
     let q = submit_task(&e.st, &id).unwrap();
     assert_eq!((q.run_id, q.rounds, q.tokens_in, q.started_at, q.finished_at), (None, 0, 0, None, None));
+    assert_eq!((q.cache_read, q.cache_created), (0, 0));
     assert_eq!(q.stop_reason.as_deref(), Some("max_rounds"), "kept for the runner until the new run starts");
     let r = s.transition(&id, Running, |_| {}).unwrap();
     assert_eq!((r.stop_reason, r.final_text), (None, None));

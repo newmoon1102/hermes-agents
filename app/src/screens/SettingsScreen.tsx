@@ -83,7 +83,7 @@ export function SettingsScreen({ onSaved }: Props) {
   const [savedCliPath, setSavedCliPath] = useState("");
   const ids = {
     model: useId(), root: useId(), shellTimeout: useId(), rounds: useId(),
-    ct: useId(), ctx: useId(), idle: useId(), theme: useId(), notify: useId(), cliMode: useId(), cliPath: useId(), form: useId(),
+    ct: useId(), ctx: useId(), idle: useId(), theme: useId(), notify: useId(), cache: useId(), cliMode: useId(), cliPath: useId(), form: useId(),
   };
 
   const notifyDenied = useNotifyDenied(draft?.notifyTasks ?? false);
@@ -305,6 +305,14 @@ export function SettingsScreen({ onSaved }: Props) {
             </label>
             <p className="muted" id={`${ids.notify}-hint`}>{t("settings.notifyTasksHint")}</p>
             {notifyDenied && <p className="notice notice-warn" role="status">{t("tasks.notifyDenied")}</p>}
+          </div>
+          <div className="field">
+            <label className="check">
+              <input type="checkbox" checked={draft.taskCache1h ?? true} onChange={(e) => set("taskCache1h", e.target.checked)}
+                aria-describedby={`${ids.cache}-hint`} />
+              {t("settings.taskCache1h")}
+            </label>
+            <p className="muted" id={`${ids.cache}-hint`}>{t("settings.taskCache1hHint")}</p>
           </div>
         </fieldset>
 

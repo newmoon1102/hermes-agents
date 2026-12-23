@@ -32,6 +32,7 @@ export interface AppSettings {
   webFetchEnabled: boolean;      // default true
   webSearchEnabled: boolean;     // default true
   notifyTasks: boolean;          // default true (OS notification when a task needs the user or has ended)
+  taskCache1h: boolean;          // default true (1-hour prompt cache for tools and stable system text of background tasks)
 }
 export type SecretSlotName = "anthropicKey" | "braveKey";
 export interface SecretSlot { present: boolean; storage: "keychain" | "env" | "none"; }
@@ -64,7 +65,9 @@ export interface AgentApprovalEvent {
 export type SubAgentState = "started" | "done" | "error";
 export interface SubAgentEvent { runId: string; agentId: string; name: string; state: SubAgentState; rounds: number; }
 export interface AgentDoneEvent {
-  runId: string; sessionId: string; stopReason: string; rounds: number; usage: unknown | null;
+  runId: string; sessionId: string; stopReason: string; rounds: number;
+  /** Raw usage JSON of the API, summed over the run; read it with `cacheStats`. */
+  usage: unknown | null;
 }
 export interface AgentQuestionEvent { runId: string; callId: string; question: string; options: string[]; }
 export type ContextState = "ok" | "clearing" | "compacting" | "compacted";
@@ -128,6 +131,8 @@ export interface TaskRecord {
   permission: TaskPermission; limits: TaskLimits;
   status: TaskStatus; waiting: TaskWaiting | null;
   runId: string | null; rounds: number; tokensIn: number; tokensOut: number;
+  /** Parts of `tokensIn` read from and written to the prompt cache; 0 in records from before these counters. */
+  cacheRead: number; cacheCreated: number;
   createdAt: string; startedAt: string | null; finishedAt: string | null;
   /** While `queued`, `stopReason` and `finalText` are still those of the previous run. */
   stopReason: string | null; finalText: string | null;
@@ -146,7 +151,7 @@ export interface TaskInput {
 export interface TaskNotifyCheck { permission: "granted" | "denied" | "unknown"; }
 export interface TaskUpdateEvent {
   id: string; status: TaskStatus; waiting?: TaskWaiting | null;
-  rounds: number; tokensIn: number; tokensOut: number;
+  rounds: number; tokensIn: number; tokensOut: number; cacheRead: number; cacheCreated: number;
   stopReason?: string | null; runId?: string | null;
 }
 

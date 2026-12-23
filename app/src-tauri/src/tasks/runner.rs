@@ -5,7 +5,7 @@
 //! reports its totals at the end). The backend is read when the run starts; a running task keeps the one it has.
 //! At most `MAX_RUNNING` at a time, and one task that may change files per folder. The queue is in memory only.
 
-use super::{check_permission, check_workspace, TaskControl, TaskPermission, TaskRecord, TaskStatus, TaskStore, TaskUpdate, TaskWaiting, TaskWaitingKind};
+use super::{check_permission, check_workspace, TaskControl, TaskCounters, TaskPermission, TaskRecord, TaskStatus, TaskStore, TaskUpdate, TaskWaiting, TaskWaitingKind};
 use super::{STOP_MAX_MINUTES, STOP_MAX_ROUNDS, STOP_MAX_TOKENS, TASK_CLI_NO_SHELL, WAITING_EVENT_MAX};
 use crate::agent::approval::{Approvals, SessionAllow};
 use crate::agent::{check_invoked_skill, input_tokens, run_agent, to_wire, AgentEnv, AgentEvent, AgentSink, RunHandle, RunKind, RunParams, RunSummary};
@@ -318,7 +318,7 @@ struct End {
     reason: String,
     final_text: Option<String>,
     /// Final rounds and token totals, when the run got far enough to report them.
-    usage: Option<(u32, u64, u64)>,
+    usage: Option<TaskCounters>,
 }
 
 impl End {
@@ -369,9 +369,16 @@ impl End {
     }
 }
 
-/// (rounds, input tokens including cached ones, output tokens).
-fn totals(rounds: u32, usage: &Map<String, Value>) -> (u32, u64, u64) {
-    (rounds, input_tokens(usage), usage.get("output_tokens").and_then(Value::as_u64).unwrap_or(0))
+/// The counters of a run from its summed API usage; missing fields count as 0.
+fn totals(rounds: u32, usage: &Map<String, Value>) -> TaskCounters {
+    let n = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
+    TaskCounters {
+        rounds,
+        tokens_in: input_tokens(usage),
+        tokens_out: n("output_tokens"),
+        cache_read: n("cache_read_input_tokens"),
+        cache_created: n("cache_creation_input_tokens"),
+    }
 }
 
 #[derive(Default)]
@@ -379,7 +386,7 @@ struct SinkState {
     /// The run may no longer touch the record.
     closed: bool,
     waiting: bool,
-    totals: (u32, u64, u64),
+    totals: TaskCounters,
     max_tokens: u64,
     sent_at: Option<Instant>,
     /// The newest counter update held back by the throttle. A timer is running while this is `Some`.
@@ -459,7 +466,7 @@ impl TaskSink {
             t.stop_reason = Some(end.reason);
             t.final_text = end.final_text;
             if let Some(u) = end.usage {
-                (t.rounds, t.tokens_in, t.tokens_out) = u;
+                t.set_counters(u);
             }
         });
         st.closed = true;
@@ -504,10 +511,10 @@ impl AgentSink for TaskSink {
         let mut st = lock(&self.state);
         if !st.closed && st.totals != now {
             st.totals = now;
-            if let Ok(t) = self.tasks.set_counters(&self.id, now.0, now.1, now.2) {
+            if let Ok(t) = self.tasks.set_counters(&self.id, now) {
                 self.send_throttled(&mut st, TaskUpdate::from(&t));
             }
         }
-        now.1 + now.2 < st.max_tokens
+        now.tokens_in + now.tokens_out < st.max_tokens
     }
 }

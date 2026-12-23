@@ -12,6 +12,7 @@ import { t } from "../i18n/vi";
 import { pendingCallId } from "../state/agent";
 import { baseName } from "../state/composerOptions";
 import { changedFiles, elapsedText, formatTokens, isActive, permissionLabel, reasonText, waitingAction } from "../state/tasks";
+import { cacheText, taskCacheStats } from "../state/usage";
 
 /** How long a waiting task may miss its card before it is fetched from the record (see below). */
 const CARD_GRACE_MS = 500;
@@ -116,6 +117,7 @@ export function TaskDetail({ task, defaultModel, busy, cli, actions, notice, err
   const elapsed = elapsedText(task.startedAt, task.finishedAt, now);
   const files = useMemo(() => changedFiles(state.items, task.workspace), [state.items, task.workspace]);
   const compacted = state.items.some((i) => i.kind === "summary");
+  const cache = taskCacheStats(task);
   const reason = active ? null : reasonText(task.stopReason, cli);
 
   const empty = status === "queued" ? t("tasks.detail.queued")
@@ -165,6 +167,7 @@ export function TaskDetail({ task, defaultModel, busy, cli, actions, notice, err
         {!cli && <li className="badge">{t("tasks.detail.tokens", { n: formatTokens(task.tokensIn + task.tokensOut), max: formatTokens(limits.maxTokens) })}</li>}
         {/* No maximum with the CLI, and nothing to show until it reports its usage at the end. */}
         {cli && task.rounds > 0 && <li className="badge">{t("tasks.progressCli", { n: task.rounds, tokens: formatTokens(task.tokensIn + task.tokensOut) })}</li>}
+        {cache && <li className="badge" title={cacheText(cache)}>{t("cache.badge", { percent: cache.percent })}</li>}
       </ul>
 
       {cli && <p className="notice notice-warn" role="note">{t("tasks.cliNotice")}</p>}

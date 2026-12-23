@@ -104,6 +104,8 @@ impl TaskStore {
             rounds: 0,
             tokens_in: 0,
             tokens_out: 0,
+            cache_read: 0,
+            cache_created: 0,
             created_at,
             started_at: None,
             finished_at: None,
@@ -137,7 +139,7 @@ impl TaskStore {
                     return Err(err(ErrorCode::EInvalidState, "an archived task cannot be started"));
                 }
                 t.run_id = None;
-                (t.rounds, t.tokens_in, t.tokens_out) = (0, 0, 0);
+                t.set_counters(TaskCounters::default());
                 t.started_at = None;
                 t.finished_at = None;
             }
@@ -160,13 +162,13 @@ impl TaskStore {
     }
 
     /// Store the running totals of an active task without changing its status.
-    pub fn set_counters(&self, id: &str, rounds: u32, tokens_in: u64, tokens_out: u64) -> CmdResult<TaskRecord> {
+    pub fn set_counters(&self, id: &str, counters: TaskCounters) -> CmdResult<TaskRecord> {
         let _g = self.guard();
         let mut t = self.get(id)?;
         if !t.status.is_active() {
             return Err(err(ErrorCode::EInvalidState, "the task is not active"));
         }
-        (t.rounds, t.tokens_in, t.tokens_out) = (rounds, tokens_in, tokens_out);
+        t.set_counters(counters);
         self.write(&t)?;
         Ok(t)
     }

@@ -13,6 +13,7 @@ export function patchTask(task: TaskRecord, ev: TaskUpdateEvent): TaskRecord {
     status: ev.status,
     waiting: ev.status === "waiting" ? (ev.waiting ?? task.waiting) : null,
     rounds: ev.rounds, tokensIn: ev.tokensIn, tokensOut: ev.tokensOut,
+    cacheRead: ev.cacheRead ?? 0, cacheCreated: ev.cacheCreated ?? 0,
     stopReason: ev.stopReason === undefined ? task.stopReason : ev.stopReason,
     runId: ev.runId === undefined ? task.runId : ev.runId,
   };

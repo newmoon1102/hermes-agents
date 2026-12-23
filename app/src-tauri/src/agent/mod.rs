@@ -863,16 +863,16 @@ async fn run_inner(env: &AgentEnv, p: &RunParams, sink: &dyn AgentSink, approval
     let title = session_title(&messages);
     env.sessions.save(&p.session_id, &title, &p.model, &messages)?;
 
-    let mut system = prompt::build_system_prompt(p.kind, &env.settings, env.memory.as_ref(), env.skills.as_ref(), (env.clock)());
-    prompt::append_todos(&mut system, &env.sessions.load_todos(&p.session_id).unwrap_or_default());
+    let mut parts = prompt::build_system_parts(p.kind, &env.settings, env.memory.as_ref(), env.skills.as_ref(), (env.clock)());
+    prompt::append_todos(&mut parts.tail, &env.sessions.load_todos(&p.session_id).unwrap_or_default());
     if p.kind == RunKind::Interactive {
-        prompt::append_subagent_guidance(&mut system);
-        prompt::append_assign_guidance(&mut system);
+        prompt::append_subagent_guidance(&mut parts.stable);
+        prompt::append_assign_guidance(&mut parts.stable);
     }
     if let (Some(name), RunKind::Interactive | RunKind::Task(_)) = (p.invoked_skill.as_deref(), p.kind) {
         if valid_skill_name(name).is_ok() {
             if let Ok((text, files)) = env.skills.view_parts(name) {
-                prompt::append_invoked_skill_parts(&mut system, name, &text, files.as_deref());
+                prompt::append_invoked_skill_parts(&mut parts.tail, name, &text, files.as_deref());
             }
         }
     }
@@ -887,6 +887,8 @@ async fn run_inner(env: &AgentEnv, p: &RunParams, sink: &dyn AgentSink, approval
     let sub_counter = AtomicU32::new(0);
     let rt = Rt { env, p, sink, approvals, pending_approvals: &pending_approvals, write_lock: &write_lock, sub_counter: &sub_counter, sub_usage: &sub_usage };
     let max_rounds = env.settings.max_tool_rounds.max(1);
+    // A task that waits for an approval or an answer easily outlives the 5-minute cache.
+    let long_ttl = matches!(p.kind, RunKind::Task(_)) && env.settings.task_cache_1h;
     let mut rounds = 0u32;
     let mut usage = serde_json::Map::new();
     let mut server_pending: HashMap<String, (String, Value)> = HashMap::new();
@@ -920,7 +922,7 @@ async fn run_inner(env: &AgentEnv, p: &RunParams, sink: &dyn AgentSink, approval
         rounds += 1;
         let mut attempts = 0u32;
         let turn = loop {
-            let req = TurnRequest { model: p.model.clone(), system: system.clone(), messages: messages.clone(), tools: tool_defs.clone() };
+            let req = TurnRequest { model: p.model.clone(), system: parts.stable.clone(), system_tail: parts.tail.clone(), long_ttl, messages: messages.clone(), tools: tool_defs.clone() };
             match stream_turn(&env.cfg, &env.key, &req, &seq_sink).await {
                 Ok(t) => break t,
                 Err(e) if is_search_unavailable(&e) && tool_defs.iter().any(is_server_tool) => {

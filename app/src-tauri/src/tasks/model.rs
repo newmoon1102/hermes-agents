@@ -111,6 +111,12 @@ pub struct TaskRecord {
     pub rounds: u32,
     pub tokens_in: u64,
     pub tokens_out: u64,
+    /// Part of `tokens_in` read from the prompt cache.
+    #[serde(default)]
+    pub cache_read: u64,
+    /// Part of `tokens_in` written to the prompt cache.
+    #[serde(default)]
+    pub cache_created: u64,
     pub created_at: String,
     pub started_at: Option<String>,
     pub finished_at: Option<String>,
@@ -119,6 +125,25 @@ pub struct TaskRecord {
     pub archived: bool,
     /// `user` or `chat:<sessionId>`
     pub source: String,
+}
+
+/// Rounds and token totals of one run, as stored in the task record.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TaskCounters {
+    pub rounds: u32,
+    /// Input tokens, cached ones included.
+    pub tokens_in: u64,
+    pub tokens_out: u64,
+    pub cache_read: u64,
+    pub cache_created: u64,
+}
+
+impl TaskRecord {
+    pub(crate) fn set_counters(&mut self, c: TaskCounters) {
+        let TaskCounters { rounds, tokens_in, tokens_out, cache_read, cache_created } = c;
+        (self.rounds, self.tokens_in, self.tokens_out) = (rounds, tokens_in, tokens_out);
+        (self.cache_read, self.cache_created) = (cache_read, cache_created);
+    }
 }
 
 /// Payload of the `task:update` event.
@@ -131,6 +156,8 @@ pub struct TaskUpdate {
     pub rounds: u32,
     pub tokens_in: u64,
     pub tokens_out: u64,
+    pub cache_read: u64,
+    pub cache_created: u64,
     pub stop_reason: Option<String>,
     pub run_id: Option<String>,
 }
@@ -144,6 +171,8 @@ impl From<&TaskRecord> for TaskUpdate {
             rounds: t.rounds,
             tokens_in: t.tokens_in,
             tokens_out: t.tokens_out,
+            cache_read: t.cache_read,
+            cache_created: t.cache_created,
             stop_reason: t.stop_reason.clone(),
             run_id: t.run_id.clone(),
         }
