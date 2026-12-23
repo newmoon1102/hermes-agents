@@ -741,7 +741,7 @@ async fn pause_turn_with_server_blocks_continues_without_a_tool_result() {
 
 #[test]
 fn cache_control_never_lands_on_server_blocks() {
-    let body = |last: Value| build_turn_body(&TurnRequest { model: "m".into(), system: "S".into(), messages: vec![json!({"role":"user","content":"hi"}), last], tools: vec![] });
+    let body = |last: Value| build_turn_body(&TurnRequest { model: "m".into(), system: "S".into(), messages: vec![json!({"role":"user","content":"hi"}), last], system_tail: String::new(), tools: vec![] });
     // Only server blocks in the last message: no message breakpoint at all.
     let b = body(json!({"role":"assistant","content":[
         {"type":"server_tool_use","id":"s","name":"web_search","input":{"query":"q"}},
@@ -761,7 +761,7 @@ fn cache_control_never_lands_on_server_blocks() {
         model: "m".into(),
         system: String::new(),
         messages: vec![json!({"role":"user","content":"hi"})],
-        tools: vec![json!({"name":"a","input_schema":{}}), json!({"type":"web_search_20250305","name":"web_search","max_uses":5})],
+        system_tail: String::new(), tools: vec![json!({"name":"a","input_schema":{}}), json!({"type":"web_search_20250305","name":"web_search","max_uses":5})],
     });
     assert_eq!(b["tools"][0]["cache_control"]["type"], "ephemeral");
     assert!(b["tools"][1].get("cache_control").is_none());
@@ -770,7 +770,7 @@ fn cache_control_never_lands_on_server_blocks() {
         model: "m".into(),
         system: String::new(),
         messages: vec![json!({"role":"user","content":"hi"})],
-        tools: vec![json!({"type":"web_search_20250305","name":"web_search","max_uses":5})],
+        system_tail: String::new(), tools: vec![json!({"type":"web_search_20250305","name":"web_search","max_uses":5})],
     });
     assert!(b["tools"][0].get("cache_control").is_none());
 }

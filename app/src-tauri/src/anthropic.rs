@@ -42,7 +42,11 @@ impl AnthropicConfig {
 #[derive(Debug, Clone)]
 pub struct TurnRequest {
     pub model: String,
+    /// The stable part of the system prompt: it carries the cache breakpoint together with the tools.
     pub system: String,
+    /// Text that changes between runs (memory, todo list, date, a skill run with `/`): a second system block with
+    /// no breakpoint, so a change here leaves the cached tools and stable system text valid.
+    pub system_tail: String,
     pub messages: Vec<Value>,
     pub tools: Vec<Value>,
 }
@@ -125,8 +129,20 @@ pub fn build_turn_body(req: &TurnRequest) -> Value {
         }
     }
     let mut body = json!({"model": req.model, "max_tokens": MAX_TOKENS, "stream": true, "messages": arr});
-    if !req.system.trim().is_empty() {
-        body["system"] = json!([{"type":"text","text":req.system,"cache_control":cache_marker()}]);
+    let (stable, tail) = (!req.system.trim().is_empty(), !req.system_tail.trim().is_empty());
+    if stable || tail {
+        let mut blocks = Vec::new();
+        if stable {
+            blocks.push(json!({"type":"text","text":req.system,"cache_control":cache_marker()}));
+        }
+        if tail {
+            let mut b = json!({"type":"text","text":req.system_tail});
+            if !stable {
+                b["cache_control"] = cache_marker();
+            }
+            blocks.push(b);
+        }
+        body["system"] = Value::Array(blocks);
     }
     if !req.tools.is_empty() {
         let mut tools = req.tools.clone();
@@ -515,7 +531,7 @@ mod tests {
             model: "claude-opus-5-5".into(),
             system: "S1".into(),
             messages: vec![json!({"role":"user","content":"hi"}), json!({"role":"assistant","content":"  "}), json!({"role":"assistant","content":"yo"})],
-            tools: vec![json!({"name":"t","description":"d","input_schema":{"type":"object"}})],
+            system_tail: String::new(), tools: vec![json!({"name":"t","description":"d","input_schema":{"type":"object"}})],
         });
         assert_eq!(b["system"][0]["text"], "S1");
         assert_eq!(b["stream"], true);
@@ -540,7 +556,7 @@ mod tests {
                 json!({"role":"assistant","content":[th.clone(),{"type":"tool_use","id":"t","name":"n","input":{}}]}),
                 json!({"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":"r"}]}),
             ],
-            tools: vec![],
+            system_tail: String::new(), tools: vec![],
         });
         assert_eq!(b["messages"][1]["content"], json!([{"type":"text","text":"a1"}]));
         assert_eq!(b["messages"][3]["content"][0], th, "the turn in progress is replayed unchanged");
@@ -553,7 +569,7 @@ mod tests {
             model: "m".into(),
             system: String::new(),
             messages: vec![json!({"role":"user","content":"q1"}), json!({"role":"assistant","content":[th]}), json!({"role":"user","content":"q2"})],
-            tools: vec![],
+            system_tail: String::new(), tools: vec![],
         });
         assert_eq!(b["messages"].as_array().unwrap().len(), 2);
     }
@@ -565,7 +581,7 @@ mod tests {
             model: "m".into(),
             system: "S".into(),
             messages: vec![json!({"role":"user","content":"one"}), json!({"role":"assistant","content":[{"type":"text","text":"x"}]}), json!({"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":"r"},{"type":"text","text":"q"}]})],
-            tools: tools.clone(),
+            system_tail: String::new(), tools: tools.clone(),
         });
         assert_eq!(b.to_string().matches("cache_control").count(), 3);
         assert_eq!(b["system"][0]["cache_control"]["type"], "ephemeral");
@@ -575,7 +591,7 @@ mod tests {
         assert!(b["messages"][2]["content"][0].get("cache_control").is_none());
         assert_eq!(b["messages"][2]["content"][1]["cache_control"]["type"], "ephemeral");
         // No system, no tools: only the message breakpoint.
-        let b = build_turn_body(&TurnRequest { model: "m".into(), system: String::new(), messages: vec![json!({"role":"user","content":"hi"})], tools: vec![] });
+        let b = build_turn_body(&TurnRequest { model: "m".into(), system: String::new(), messages: vec![json!({"role":"user","content":"hi"})], system_tail: String::new(), tools: vec![] });
         assert_eq!(b.to_string().matches("cache_control").count(), 1);
         assert!(b.get("system").is_none() && b.get("tools").is_none());
     }
@@ -609,7 +625,7 @@ mod tests {
                 model: "m".into(),
                 system: "S".into(),
                 messages: vec![json!({"role":"user","content":"hi"}), last],
-                tools: vec![],
+                system_tail: String::new(), tools: vec![],
             })
         };
         let marks = |b: &Value| -> Vec<(String, bool)> {
@@ -636,5 +652,35 @@ mod tests {
         // normal case unchanged: last text block of a user message
         let b = body(json!({"role":"user","content":[{"type":"text","text":"a"},{"type":"text","text":"b"}]}));
         assert_eq!(marks(&b), [("text".to_string(), false), ("text".to_string(), true)]);
+    }
+
+    // Prompt cache: the stable system text and the tools hold the breakpoints; the tail has none, so a change
+    // there (todo list, memory, date) leaves the cached prefix valid.
+    #[test]
+    fn system_tail_is_a_second_block_without_a_breakpoint() {
+        let mk = |tail: &str| {
+            build_turn_body(&TurnRequest {
+                model: "m".into(),
+                system: "STABLE".into(),
+                system_tail: tail.into(),
+                messages: vec![json!({"role":"user","content":"hi"})],
+                tools: vec![json!({"name":"t","input_schema":{"type":"object"}})],
+            })
+        };
+        let a = mk("todo A");
+        let b = mk("todo B");
+        assert_eq!(a["system"][0]["text"], "STABLE");
+        assert_eq!(a["system"][0]["cache_control"]["type"], "ephemeral");
+        assert_eq!(a["system"][1]["text"], "todo A");
+        assert!(a["system"][1].get("cache_control").is_none());
+        assert_eq!(a["system"][0], b["system"][0], "the cached block must not depend on the tail");
+        assert_eq!(a["tools"], b["tools"]);
+        // still three breakpoints in total: tools, stable system, last message
+        assert_eq!(a.to_string().matches("cache_control").count(), 3);
+        // an empty tail adds no block; a tail alone takes the breakpoint
+        assert_eq!(mk("")["system"].as_array().unwrap().len(), 1);
+        let only = build_turn_body(&TurnRequest { model: "m".into(), system: String::new(), system_tail: "T".into(), messages: vec![json!({"role":"user","content":"hi"})], tools: vec![] });
+        assert_eq!(only["system"].as_array().unwrap().len(), 1);
+        assert_eq!(only["system"][0]["cache_control"]["type"], "ephemeral");
     }
 }

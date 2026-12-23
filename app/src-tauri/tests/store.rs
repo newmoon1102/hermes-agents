@@ -46,6 +46,11 @@ const BAD_IDS: &[&str] = &["../x", "..", "/etc/passwd", "a/b", "a\\b", "", "1111
 
 // ---------------------------------------------------------------- sessions
 
+/// All system blocks joined: the stable text first, then the tail (memory, date, todo list, a skill run with `/`).
+fn sys_text(system: &serde_json::Value) -> String {
+    system.as_array().map(|a| a.iter().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("\n\n")).unwrap_or_default()
+}
+
 #[test]
 fn session_roundtrip_keeps_created_at_and_derives_the_title() {
     let tmp = tempfile::tempdir().unwrap();
@@ -519,7 +524,7 @@ async fn agent_loop_on_file_stores_persists_reloads_and_injects() {
     assert_eq!(bodies.len(), 3);
     assert_eq!(bodies[2]["messages"].as_array().unwrap().len(), 5, "history + new user message");
     assert_eq!(bodies[2]["messages"][0]["content"], "please remember tabs");
-    let sys = bodies[2]["system"][0]["text"].as_str().unwrap();
+    let sys = sys_text(&bodies[2]["system"]);
     assert!(sys.contains("deploy-app: How to deploy"), "skill list in the system prompt");
     assert!(sys.contains("project uses tabs") && sys.contains("Prefers Vietnamese"), "memory injected");
     let mem_part = &sys[sys.find("## Memory").unwrap()..];

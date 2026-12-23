@@ -159,7 +159,7 @@ async fn run_one(rt: &Rt<'_>, k: u32, task: &SubTask, base: &str, defs: &[Value]
             return finish(SubState::Done, rounds, report, usage);
         }
         rounds += 1;
-        let req = TurnRequest { model: rt.p.model.clone(), system: system.clone(), messages: messages.clone(), tools: defs.to_vec() };
+        let req = TurnRequest { model: rt.p.model.clone(), system: system.clone(), system_tail: String::new(), messages: messages.clone(), tools: defs.to_vec() };
         let turn = match stream_turn(&env.cfg, &env.key, &req, &NullSink).await {
             Ok(t) => t,
             Err(e) => {
