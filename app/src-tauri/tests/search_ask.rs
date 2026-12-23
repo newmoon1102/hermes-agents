@@ -529,13 +529,13 @@ async fn web_search_needs_approval_and_deny_never_reaches_brave() {
 }
 
 #[tokio::test]
-async fn web_search_session_allow_is_keyed_by_the_exact_query() {
+async fn web_search_session_allow_covers_every_query_in_the_session() {
     let (base, st) = brave_mock(200, brave_results(2)).await;
     let f = fixture(
         vec![
             search_call("t1", "alpha", Some(3)),
             search_call("t2", "alpha", Some(7)), // same query, other count: still allowed
-            search_call("t3", "alpha beta", None), // other query: asks again
+            search_call("t3", "alpha beta", None), // other query: also allowed (the allowance is per tool)
             text_turn("done"),
         ],
         Some((BRAVE_KEY, &base)),
@@ -548,12 +548,12 @@ async fn web_search_session_allow_is_keyed_by_the_exact_query() {
         }
     });
     run(&f, "search").await.unwrap();
-    assert_eq!(f.sink.approvals_seen(), 2, "asked for alpha once and for 'alpha beta'");
+    assert_eq!(f.sink.approvals_seen(), 1, "asked once; later searches of the session are allowed");
     assert_eq!(st.seen.lock().unwrap().len(), 3);
     // Another session id would not share the allowance.
     assert!(!f.env.session_allow.is_allowed("22222222-2222-4333-8444-555555555555", &tools::session_key("web_search", &json!({"query":"alpha"}))));
     assert_eq!(tools::session_key("web_search", &json!({"query":" alpha ","count":9})), tools::session_key("web_search", &json!({"query":"alpha"})));
-    assert_ne!(tools::session_key("web_search", &json!({"query":"alpha"})), tools::session_key("web_search", &json!({"query":"alpha beta"})));
+    assert_eq!(tools::session_key("web_search", &json!({"query":"alpha"})), tools::session_key("web_search", &json!({"query":"alpha beta"})));
 }
 
 #[tokio::test]

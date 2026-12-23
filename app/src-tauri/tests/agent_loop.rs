@@ -469,7 +469,7 @@ async fn s4_write_and_shell_never_run_without_approval() {
 }
 
 #[tokio::test]
-async fn session_allow_covers_only_the_exact_call_in_the_same_session() {
+async fn session_allow_covers_every_call_of_the_tool_in_the_same_session() {
     let call = json!({"path":"s.txt","content":"one"});
     let f = fixture(
         vec![
@@ -484,13 +484,41 @@ async fn session_allow_covers_only_the_exact_call_in_the_same_session() {
     .await;
     f.sink.set_decider(|_, _| Some(ApprovalDecision::Session));
     run(&f, "go").await.unwrap();
-    // t1 asked (and chose "session"); t2 is identical -> auto-approved; t3 has different content -> asked again.
+    // t1 asked (and chose "session"); t2 and t3 (other content) are auto-approved: the allowance is per tool.
     assert_eq!(f.sink.call_trace("t1"), ["tool:Requested", "approval", "tool:AwaitingApproval", "tool:Running", "tool:Done"]);
     assert_eq!(f.sink.call_trace("t2"), ["tool:Requested", "tool:Running", "tool:Done"]);
-    assert_eq!(f.sink.call_trace("t3"), ["tool:Requested", "approval", "tool:AwaitingApproval", "tool:Running", "tool:Done"]);
-    assert_eq!(f.sink.approvals_seen(), 2);
+    assert_eq!(f.sink.call_trace("t3"), ["tool:Requested", "tool:Running", "tool:Done"]);
+    assert_eq!(f.sink.approvals_seen(), 1);
     // A different session id does not inherit the allowance.
-    assert!(!f.env.session_allow.is_allowed("99999999-2222-4333-8444-555555555555", &hermes_companion_lib::agent::approval::allow_key("write_file", &call)));
+    assert!(!f.env.session_allow.is_allowed("99999999-2222-4333-8444-555555555555", &hermes_companion_lib::agent::tools::session_key("write_file", &call)));
+}
+
+#[tokio::test]
+async fn session_allow_for_run_command_covers_other_commands_but_a_denial_allows_nothing() {
+    let f = fixture(
+        vec![
+            tool_turn("c1", "run_command", json!({"command":"echo one"})),
+            tool_turn("c2", "run_command", json!({"command":"echo two"})),
+            text_turn("end"),
+        ],
+        false,
+        |_| {},
+    )
+    .await;
+    f.sink.set_decider(|_, _| Some(ApprovalDecision::Session));
+    run(&f, "go").await.unwrap();
+    assert_eq!(f.sink.approvals_seen(), 1, "second, different command runs without a card");
+    assert_eq!(f.sink.call_trace("c2"), ["tool:Requested", "tool:Running", "tool:Done"]);
+    // Deny never creates an allowance.
+    let g = fixture(
+        vec![tool_turn("d1", "run_command", json!({"command":"echo one"})), tool_turn("d2", "run_command", json!({"command":"echo two"})), text_turn("end")],
+        false,
+        |_| {},
+    )
+    .await;
+    g.sink.set_decider(|_, _| Some(ApprovalDecision::Deny));
+    run(&g, "go").await.unwrap();
+    assert_eq!(g.sink.approvals_seen(), 2);
 }
 
 // ------------------------------------------------------------------ (d) run_command approved

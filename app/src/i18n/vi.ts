@@ -227,7 +227,8 @@ export const vi = {
   "approval.once": "Cho phép một lần",
   "approval.session": "Cho phép trong phiên này",
   "approval.deny": "Từ chối",
-  "approval.sessionHint": "Chỉ áp dụng cho đúng thao tác này trong phiên hiện tại.",
+  "approval.sessionHint": "Áp dụng cho mọi lần gọi {name} trong phiên chat hiện tại (không lưu lại sau khi đóng app). Vẫn có sao lưu và ghi audit.",
+  "approval.sessionHintCommand": "Áp dụng cho mọi lệnh shell trong phiên chat hiện tại: lệnh sẽ chạy không hỏi lại (vẫn ghi audit).",
   "approval.sent": "Đã gửi quyết định.",
 
   // Sessions

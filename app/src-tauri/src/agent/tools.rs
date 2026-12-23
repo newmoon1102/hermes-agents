@@ -183,14 +183,11 @@ pub fn server_tools(kind: RunKind, settings: &AppSettings, brave: bool) -> Vec<V
     }
 }
 
-/// Session-allow key of a call: the tool name plus the canonical arguments, except `web_search`, which is
-/// keyed by the exact query only (the result count does not matter).
-pub fn session_key(name: &str, input: &Value) -> String {
-    if name == "web_search" {
-        let q = input.get("query").and_then(|q| q.as_str()).unwrap_or("").trim();
-        return super::approval::allow_key(name, &json!({"query": q}));
-    }
-    super::approval::allow_key(name, input)
+/// Session-allow key of a call: the tool name. "Allow for this session" on a card allows every later call of that
+/// tool in the same chat session (in memory only, never persisted, never shared with another session). The path
+/// guard, secret-file refusal, protected paths, backups and audit still apply to each call.
+pub fn session_key(name: &str, _input: &Value) -> String {
+    name.to_string()
 }
 
 fn schema(name: &str, description: &str, props: Value, required: &[&str]) -> Value {
