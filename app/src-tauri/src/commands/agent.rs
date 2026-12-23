@@ -40,6 +40,23 @@ pub fn brave_key_for_run(web_search: bool, lookup: impl FnOnce() -> CmdResult<Op
     })
 }
 
+/// Stable marker in `CommandError.detail` for a refused working folder; the UI maps it to its own message.
+pub const WORKSPACE_NOT_ALLOWED: &str = "workspace_not_allowed";
+
+/// The run's settings with the workspace the user picked under the input box: it must be one of the allowed folders
+/// (so the picker can never widen access) and becomes the only folder of the run, first for relative paths and
+/// `run_command`. No pick keeps every configured folder.
+pub fn settings_for_workspace(mut settings: AppSettings, workspace: Option<&str>) -> CmdResult<AppSettings> {
+    let Some(w) = workspace.filter(|w| !w.trim().is_empty()) else { return Ok(settings) };
+    match settings.allowed_roots.iter().find(|r| r.as_str() == w) {
+        Some(r) => {
+            settings.allowed_roots = vec![r.clone()];
+            Ok(settings)
+        }
+        None => Err(err(ErrorCode::EConfig, "the chosen working folder is not one of the allowed folders in Settings").with_detail(WORKSPACE_NOT_ALLOWED)),
+    }
+}
+
 /// Shared by `agent_send` and (T5) the scheduler: validate, resolve the key, register the run, start it.
 pub fn start_run(app: &AppHandle, kind: RunKind, req: AgentSendRequest) -> CmdResult<AgentStarted> {
     let state = app.state::<AppState>();
@@ -47,6 +64,7 @@ pub fn start_run(app: &AppHandle, kind: RunKind, req: AgentSendRequest) -> CmdRe
         return Err(err(ErrorCode::EConfig, "message is empty"));
     }
     let settings = state.settings();
+    let settings = if kind == RunKind::Interactive { settings_for_workspace(settings, req.workspace.as_deref())? } else { settings };
     if settings.backend == Backend::ClaudeCode {
         return start_cli_run(app, kind, req, settings);
     }
@@ -200,4 +218,32 @@ pub async fn agent_approve(state: State<'_, AppState>, run_id: String, call_id: 
 pub async fn agent_answer(state: State<'_, AppState>, run_id: String, call_id: String, answer: String) -> Result<bool, CommandError> {
     let approvals = state.runs.lock().unwrap_or_else(|p| p.into_inner()).get(&run_id).map(|h| h.approvals.clone());
     Ok(approvals.map(|a| a.answers.answer(&call_id, &answer)).unwrap_or(false))
+}
+
+#[cfg(test)]
+mod workspace_tests {
+    use super::*;
+
+    fn s(roots: &[&str]) -> AppSettings {
+        let mut st = crate::settings::default_settings();
+        st.allowed_roots = roots.iter().map(|r| r.to_string()).collect();
+        st
+    }
+
+    #[test]
+    fn no_pick_keeps_every_folder_and_a_pick_narrows_the_run_to_it() {
+        assert_eq!(settings_for_workspace(s(&["/a", "/b"]), None).unwrap().allowed_roots, ["/a", "/b"]);
+        assert_eq!(settings_for_workspace(s(&["/a", "/b"]), Some("  ")).unwrap().allowed_roots, ["/a", "/b"]);
+        assert_eq!(settings_for_workspace(s(&["/a", "/b"]), Some("/b")).unwrap().allowed_roots, ["/b"]);
+    }
+
+    #[test]
+    fn a_folder_that_is_not_allowed_is_refused_so_the_picker_cannot_widen_access() {
+        assert!(settings_for_workspace(s(&["/a"]), Some("/etc")).is_err());
+        assert!(settings_for_workspace(s(&[]), Some("/a")).is_err());
+        assert!(settings_for_workspace(s(&["/a"]), Some("/a/sub")).is_err(), "only an exact allowed folder");
+        let e = settings_for_workspace(s(&["/a"]), Some("/etc")).unwrap_err();
+        assert_eq!(e.detail.as_deref(), Some(WORKSPACE_NOT_ALLOWED));
+        assert!(settings_for_workspace(s(&[" /a "]), Some(" /a ")).is_ok(), "compared as stored, not trimmed");
+    }
 }

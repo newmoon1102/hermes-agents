@@ -19,7 +19,14 @@ cd app
 npm install
 npm run tauri dev
 ```
-Then open Settings, paste your Anthropic API key (stored in the OS keychain, or set `ANTHROPIC_API_KEY`), and **add at least one workspace folder**. Without a workspace folder the file and shell tools refuse to run.
+Then open Settings, paste your Anthropic API key (stored in the OS keychain, or set `ANTHROPIC_API_KEY`), and **add at least one workspace folder**. Without a workspace folder the file and shell tools refuse to run. Folders can also be added from the chat (next section).
+
+## Working folder and model under the chat box
+Two buttons under the message box apply to the next messages you send:
+- **Folder**: with several workspace folders the default is all of them ("Tất cả thư mục"; relative paths start from the first one). Picking one folder limits each run to that folder, for the file tools and the shell's working directory, until you pick another; if it is later removed in Settings, chats go back to all folders (or to the only one left). "Thêm thư mục…" opens the system folder dialog, adds the folder to the allowed folders in Settings (same checks and audit entry) and selects it. The choice never gives access to a folder that is not allowed in Settings.
+- **Model**: the default from Settings, one of the listed Claude models, or any other model id.
+
+Both choices are remembered on this computer (the webview's `localStorage`), not per session, and are locked while a run is active. They are hidden with the Claude Code CLI backend, which does not use them. Scheduled runs always see all workspace folders and use the model from Settings.
 
 ## Long tasks: planning, verification, context
 - **Todo list**: for tasks of 3+ steps the agent keeps a visible checklist (`todo_write`); it is saved with the session.
@@ -45,10 +52,10 @@ In a normal chat (API backend) the agent has a `run_agents` tool: it passes 1 to
 ## Security model
 - **Approvals**: `write_file`, `edit_file`, `multi_edit`, `run_command`, `web_fetch`, Brave `web_search`, `skill_save` and `memory_add` stop and show the exact diff, command, URL or search query. `ask_user` only waits for your typed answer; an answer is never an approval. Choices: allow once, allow this tool for the session (every later call of that tool in the same chat session runs without a card, including every shell command after `run_command` and every URL after `web_fetch`; kept in memory only, gone when the app closes, never shared with another chat session), deny. What still applies to every call: the file tools keep their path guard, secret-file refusal, protected paths, changed-file check and backups; `web_fetch` keeps its address checks; every side effect is audited (the audit log does not mark calls that ran without a card). `run_command` is the exception: once it is allowed for the session only its working-directory guard, environment scrubbing, timeout and output cap remain, so a later command (for example `cat .env`, a write outside the workspace or a delete) is no longer reviewed by you. Allow it only when you trust the task. Other cards of the same tool that are already open are settled by the same click. There is no persistent "always" across sessions.
 - **Audit**: every write, command, skill/memory save, fetch, Brave search (query only) and denied approval is recorded in the audit log. `web_fetch` entries (also denials) contain host and path only, never the query string, fragment or credentials; memory note text is not logged.
-- **Paths**: file tools only touch the configured workspace folders (and read the app's own data folder). `..`, symlinks/junctions, UNC paths and alternate data streams are refused. Secret-named files (`.env`, `*.pem`, `id_rsa`, `credentials*`, ...) cannot be read.
+- **Paths**: file tools only touch the configured workspace folders, or only the folder picked under the chat box (and read the app's own data folder). `..`, symlinks/junctions, UNC paths and alternate data streams are refused. Secret-named files (`.env`, `*.pem`, `id_rsa`, `credentials*`, ...) cannot be read.
 - **Writes**: existing files are copied to `<file>.bak.<timestamp>` first and written atomically.
 - **No deletion**: the app has no delete tool, command or UI. Tests (`no_delete`) fail if deletion calls appear in the source.
-- **Shell**: command + working directory shown before approval; working directory must be inside a workspace folder; environment is scrubbed (no `ANTHROPIC_*`, nothing named KEY/TOKEN/SECRET/PASSWORD); timeout (default 60 s, max 300 s); output capped at 20000 characters; the process is killed on Stop. Shell can be turned off in Settings. Approving a command still lets it do whatever a command can do: read it before you allow it.
+- **Shell**: command + working directory shown before approval; working directory must be inside a workspace folder (the picked one, if any); environment is scrubbed (no `ANTHROPIC_*`, nothing named KEY/TOKEN/SECRET/PASSWORD); timeout (default 60 s, max 300 s); output capped at 20000 characters; the process is killed on Stop. Shell can be turned off in Settings. Approving a command still lets it do whatever a command can do: read it before you allow it.
 - **Limits**: at most 25 tool rounds per message by default. `search_files` stops after 5 s and returns the results found so far (regular expressions only see the first 4096 bytes of a line); Stop cancels it.
 - **Scheduled runs**: the model is only offered read-only tools, and the dispatcher refuses write/shell calls even if asked.
 - **Secrets**: the API key lives in the OS keychain slot `anthropicKey` and the optional Brave key in `braveKey` (service `hermes-companion`); it is never put in settings, sessions, logs, events or the child process environment.

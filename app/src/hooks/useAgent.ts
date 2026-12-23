@@ -7,11 +7,18 @@ import type { ApprovalDecision, CommandError } from "../api/types";
 import { toCommandError } from "../i18n/vi";
 import { agentReducer, initialAgentState, isRunning, type AgentState } from "../state/agent";
 
+export interface SendOptions {
+  /** null / absent = the default model of Settings. */
+  model?: string | null;
+  /** null / absent = every configured folder. */
+  workspace?: string | null;
+}
+
 export interface UseAgent {
   state: AgentState;
   running: boolean;
   /** `targetSession`: undefined = the session shown now; null = a new session; string = that session. */
-  send: (text: string, skill?: string | null, targetSession?: string | null) => Promise<void>;
+  send: (text: string, skill?: string | null, targetSession?: string | null, options?: SendOptions) => Promise<void>;
   stop: () => Promise<void>;
   approve: (callId: string, decision: ApprovalDecision) => Promise<void>;
   /** Resolves true when the backend accepted the answer, false when sending failed or the backend reported the question is no longer pending. */
@@ -60,13 +67,17 @@ export function useAgent(initialSessionId?: string | null): UseAgent {
     if (initialSessionId) void loadSession(initialSessionId);
   }, [initialSessionId, loadSession]);
 
-  const send = useCallback(async (text: string, skill?: string | null, targetSession?: string | null) => {
+  const send = useCallback(async (text: string, skill?: string | null, targetSession?: string | null, options: SendOptions = {}) => {
     const trimmed = text.trim();
     if (!trimmed || isRunning(stateRef.current)) return;
     const sessionId = targetSession === undefined ? stateRef.current.sessionId : targetSession;
     dispatch({ type: "sending", text: trimmed });
     try {
-      const started = await agentSend(skill ? { sessionId, text: trimmed, model: null, skill } : { sessionId, text: trimmed, model: null });
+      const started = await agentSend({
+        sessionId, text: trimmed, model: options.model ?? null,
+        ...(skill ? { skill } : {}),
+        ...(options.workspace ? { workspace: options.workspace } : {}),
+      });
       dispatch({ type: "runStarted", runId: started.runId, sessionId: started.sessionId });
     } catch (e) {
       dispatch({ type: "sendFailed", error: toCommandError(e) });

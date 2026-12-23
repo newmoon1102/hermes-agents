@@ -4,6 +4,7 @@ fn main() {
             "app_info",
             "settings_get",
             "settings_save",
+            "workspace_pick",
             "secret_status",
             "secret_set",
             "secret_clear",

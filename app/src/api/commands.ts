@@ -1,4 +1,4 @@
-// Typed invoke wrappers for the 32 Tauri commands (T1 contract section 3).
+// Typed invoke wrappers for the 33 Tauri commands (T1 contract section 3).
 // JS arg keys are camelCase; Tauri maps them to snake_case Rust parameters.
 import { invoke } from "@tauri-apps/api/core";
 import type {
@@ -12,6 +12,8 @@ export const appInfo = (): Promise<AppInfo> => invoke<AppInfo>("app_info");
 export const settingsGet = (): Promise<AppSettings> => invoke<AppSettings>("settings_get");
 export const settingsSave = (settings: AppSettings): Promise<AppSettings> =>
   invoke<AppSettings>("settings_save", { settings });
+/** Native folder dialog; the folder is added to `allowedRoots`. Resolves to its stored path, null when cancelled. */
+export const workspacePick = (): Promise<string | null> => invoke<string | null>("workspace_pick");
 export const secretStatus = (): Promise<SecretStatus> => invoke<SecretStatus>("secret_status");
 export const secretSet = (slot: SecretSlotName, value: string): Promise<SecretStatus> =>
   invoke<SecretStatus>("secret_set", { slot, value });

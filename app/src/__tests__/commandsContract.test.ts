@@ -13,6 +13,7 @@ const table: [string, () => Promise<unknown>, string, Record<string, unknown> | 
   ["appInfo", () => api.appInfo(), "app_info", undefined],
   ["settingsGet", () => api.settingsGet(), "settings_get", undefined],
   ["settingsSave", () => api.settingsSave(settings), "settings_save", { settings }],
+  ["workspacePick", () => api.workspacePick(), "workspace_pick", undefined],
   ["secretStatus", () => api.secretStatus(), "secret_status", undefined],
   ["secretSet", () => api.secretSet("anthropicKey", "k"), "secret_set", { slot: "anthropicKey", value: "k" }],
   ["secretClear", () => api.secretClear("anthropicKey"), "secret_clear", { slot: "anthropicKey" }],
@@ -45,11 +46,11 @@ const table: [string, () => Promise<unknown>, string, Record<string, unknown> | 
 ];
 
 describe("commands contract", () => {
-  it("covers_all_32_wrappers", () => {
+  it("covers_all_33_wrappers", () => {
     const wrappers = Object.keys(api).sort();
-    expect(table).toHaveLength(32);
+    expect(table).toHaveLength(33);
     expect(table.map((r) => r[0]).sort()).toEqual(wrappers);
-    expect(new Set(table.map((r) => r[2])).size).toBe(32);
+    expect(new Set(table.map((r) => r[2])).size).toBe(33);
   });
 
   it.each(table)("every_wrapper_invokes_expected_command: %s", async (_name, call, cmd, args) => {

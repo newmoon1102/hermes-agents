@@ -40,7 +40,11 @@ export interface SecretStatus { anthropicKey: SecretSlot; braveKey: SecretSlot; 
 export type RunState = "connecting" | "streaming" | "awaitingApproval" | "awaitingInput" | "done" | "stopped" | "error";
 export type ApprovalDecision = "once" | "session" | "deny";
 export type ToolPhase = "requested" | "awaitingApproval" | "running" | "done" | "denied" | "error";
-export interface AgentSendRequest { sessionId: string | null; text: string; model: string | null; skill?: string | null; }
+export interface AgentSendRequest {
+  sessionId: string | null; text: string; model: string | null; skill?: string | null;
+  /** One of `allowedRoots`, exactly as stored: the run then sees only that folder (API backend). */
+  workspace?: string | null;
+}
 export interface AgentStarted { runId: string; sessionId: string; }
 
 export interface AgentStatusEvent { runId: string; state: RunState; at: string; }
