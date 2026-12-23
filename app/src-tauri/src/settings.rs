@@ -11,6 +11,11 @@ pub fn default_settings() -> AppSettings {
         allowed_roots: Vec::new(),
         shell_enabled: true,
         shell_timeout_secs: 60,
+        shell_sandbox: false,
+        sandbox_engine: "docker".into(),
+        sandbox_image: String::new(),
+        sandbox_network: false,
+        sandbox_memory_mb: 1024,
         max_tool_rounds: 25,
         connect_timeout_secs: 10,
         stream_idle_timeout_secs: 120,
@@ -40,6 +45,7 @@ pub fn validate(s: &AppSettings) -> CmdResult<()> {
     if !(1..=300).contains(&s.shell_timeout_secs) {
         return Err(err(ErrorCode::EConfig, "shellTimeoutSecs must be 1..300"));
     }
+    validate_sandbox(s)?;
     if !(1..=100).contains(&s.max_tool_rounds) {
         return Err(err(ErrorCode::EConfig, "maxToolRounds must be 1..100"));
     }
@@ -54,6 +60,24 @@ pub fn validate(s: &AppSettings) -> CmdResult<()> {
     }
     if s.cli_path.chars().count() > 500 || s.cli_path.contains(['\0', '\n', '\r']) {
         return Err(err(ErrorCode::EConfig, "cliPath must be at most 500 characters with no NUL or newline"));
+    }
+    Ok(())
+}
+
+/// Sandbox fields. The image is only checked while the sandbox is on, and can never look like an option.
+pub fn validate_sandbox(s: &AppSettings) -> CmdResult<()> {
+    if !matches!(s.sandbox_engine.as_str(), "docker" | "podman") {
+        return Err(err(ErrorCode::EConfig, "sandboxEngine must be docker or podman"));
+    }
+    if !(128..=16_384).contains(&s.sandbox_memory_mb) {
+        return Err(err(ErrorCode::EConfig, "sandboxMemoryMb must be 128..16384"));
+    }
+    let image = &s.sandbox_image;
+    let valid = image.len() <= 200
+        && image.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && image.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '/' | ':' | '@' | '-'));
+    if s.shell_sandbox && !valid {
+        return Err(err(ErrorCode::EConfig, "sandboxImage is empty, longer than 200 characters or has invalid characters"));
     }
     Ok(())
 }

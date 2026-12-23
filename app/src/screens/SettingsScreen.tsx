@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { cliCheck, secretClear, secretSet, secretStatus, settingsGet, settingsSave } from "../api/commands";
-import type { AppSettings, Backend, CliCheck, CliMode, CommandError, SecretSlotName, SecretStatus, Theme } from "../api/types";
+import type { AppSettings, Backend, CliCheck, CliMode, CommandError, SandboxEngine, SecretSlotName, SecretStatus, Theme } from "../api/types";
 import { ErrorPanel } from "../components/ErrorPanel";
 import { Loading } from "../components/Loading";
 import { useNotifyDenied } from "../hooks/useTasks";
@@ -84,6 +84,7 @@ export function SettingsScreen({ onSaved }: Props) {
   const ids = {
     model: useId(), root: useId(), shellTimeout: useId(), rounds: useId(),
     ct: useId(), ctx: useId(), idle: useId(), theme: useId(), notify: useId(), cache: useId(), cliMode: useId(), cliPath: useId(), form: useId(),
+    sandbox: useId(), engine: useId(), image: useId(), sandboxNet: useId(), memory: useId(),
   };
 
   const notifyDenied = useNotifyDenied(draft?.notifyTasks ?? false);
@@ -277,6 +278,51 @@ export function SettingsScreen({ onSaved }: Props) {
               aria-describedby={`${ids.ctx}-hint`} aria-invalid={fieldErrors.contextBudgetTokens ? true : undefined} />
             <p className="muted" id={`${ids.ctx}-hint`}>{t("settings.contextBudgetHint")}</p>
           </Field>
+        </fieldset>
+
+        <fieldset>
+          <legend>{t("settings.section.sandbox")}</legend>
+          <div className="field">
+            <label className="check">
+              <input type="checkbox" checked={draft.shellSandbox} onChange={(e) => set("shellSandbox", e.target.checked)}
+                aria-describedby={`${ids.sandbox}-hint`} />
+              {t("settings.shellSandbox")}
+            </label>
+            <p className="muted" id={`${ids.sandbox}-hint`}>{t("settings.shellSandboxHint")}</p>
+            <p className="muted" id={`${ids.sandbox}-limits`}>{t("settings.sandboxLimits")}:</p>
+            <ul className="muted" aria-labelledby={`${ids.sandbox}-limits`}>
+              <li>{t("settings.sandboxLimitTools")}</li>
+              <li>{t("settings.sandboxLimitPull")}</li>
+              <li>{t("settings.sandboxLimitFiles")}</li>
+              <li>{t("settings.sandboxLimitEnv")}</li>
+            </ul>
+          </div>
+          <Field id={ids.engine} label={t("settings.sandboxEngine")}>
+            <select id={ids.engine} value={draft.sandboxEngine} onChange={(e) => set("sandboxEngine", e.target.value as SandboxEngine)}>
+              {(["docker", "podman"] as SandboxEngine[]).map((k) => <option key={k} value={k}>{t(`settings.sandboxEngine.${k}`)}</option>)}
+            </select>
+          </Field>
+          <Field id={ids.image} label={t("settings.sandboxImage")} error={fieldErrors.sandboxImage}>
+            <input id={ids.image} type="text" autoComplete="off" spellCheck={false} required={draft.shellSandbox}
+              value={draft.sandboxImage} onChange={(e) => set("sandboxImage", e.target.value)}
+              aria-describedby={fieldErrors.sandboxImage ? `${ids.image}-hint ${ids.image}-err` : `${ids.image}-hint`}
+              aria-invalid={fieldErrors.sandboxImage ? true : undefined} />
+            <p className="muted" id={`${ids.image}-hint`}>{t("settings.sandboxImageHint")}</p>
+          </Field>
+          <Field id={ids.memory} label={t("settings.sandboxMemory")} error={fieldErrors.sandboxMemoryMb} params={LIMITS.sandboxMemoryMb}>
+            <input id={ids.memory} type="number" min={LIMITS.sandboxMemoryMb.min} max={LIMITS.sandboxMemoryMb.max}
+              value={numValue(draft.sandboxMemoryMb)} onChange={(e) => set("sandboxMemoryMb", num(e.target.value))}
+              aria-describedby={fieldErrors.sandboxMemoryMb ? `${ids.memory}-err` : undefined}
+              aria-invalid={fieldErrors.sandboxMemoryMb ? true : undefined} />
+          </Field>
+          <div className="field">
+            <label className="check">
+              <input type="checkbox" checked={draft.sandboxNetwork} onChange={(e) => set("sandboxNetwork", e.target.checked)}
+                aria-describedby={`${ids.sandboxNet}-hint`} />
+              {t("settings.sandboxNetwork")}
+            </label>
+            <p className="muted" id={`${ids.sandboxNet}-hint`}>{t("settings.sandboxNetworkHint")}</p>
+          </div>
         </fieldset>
 
         <fieldset>

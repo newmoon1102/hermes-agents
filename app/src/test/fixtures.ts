@@ -76,6 +76,7 @@ export function defaultSettings(over: Partial<AppSettings> = {}): AppSettings {
     maxToolRounds: 25, connectTimeoutSecs: 10, streamIdleTimeoutSecs: 120, injectMemory: true,
     schedulesEnabled: true, theme: "system", backend: "api", cliMode: "readOnly", cliPath: "",
     contextBudgetTokens: 150000, webFetchEnabled: true, webSearchEnabled: true, notifyTasks: true, taskCache1h: true,
+    shellSandbox: false, sandboxEngine: "docker", sandboxImage: "", sandboxNetwork: false, sandboxMemoryMb: 1024,
     ...over,
   };
 }

@@ -38,6 +38,8 @@ fn d_max_rounds() -> u32 { 25 }
 fn d_connect() -> u32 { 10 }
 fn d_idle() -> u32 { 120 }
 fn d_context_budget() -> u32 { 150_000 }
+fn d_sandbox_engine() -> String { "docker".to_string() }
+fn d_sandbox_memory() -> u32 { 1024 }
 
 /// Every field has a serde default and unknown fields are ignored, so an old settings.json
 /// (with the former Hermes keys) still loads.
@@ -48,6 +50,16 @@ pub struct AppSettings {
   #[serde(default)] pub allowed_roots: Vec<String>,
   #[serde(default = "d_true")] pub shell_enabled: bool,
   #[serde(default = "d_shell_timeout")] pub shell_timeout_secs: u32,
+  /// Run every `run_command` in a throw-away container (never falls back to the host shell).
+  #[serde(default)] pub shell_sandbox: bool,
+  /// "docker" or "podman".
+  #[serde(default = "d_sandbox_engine")] pub sandbox_engine: String,
+  /// Container image; required while `shell_sandbox` is on.
+  #[serde(default)] pub sandbox_image: String,
+  /// true = the container gets the engine's default network.
+  #[serde(default)] pub sandbox_network: bool,
+  /// Container memory limit in MB (128..=16384).
+  #[serde(default = "d_sandbox_memory")] pub sandbox_memory_mb: u32,
   #[serde(default = "d_max_rounds")] pub max_tool_rounds: u32,
   #[serde(default = "d_connect")] pub connect_timeout_secs: u32,
   #[serde(default = "d_idle")] pub stream_idle_timeout_secs: u32,

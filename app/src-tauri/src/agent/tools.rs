@@ -3,7 +3,7 @@
 //! `execute` re-checks everything right before acting, so a file that changed while the
 //! approval card was open is never written blindly. No tool deletes anything.
 
-use super::{search, shell, valid_skill_name, web, MemoryStore, RunKind, SkillStore};
+use super::{sandbox, search, shell, valid_skill_name, web, MemoryStore, RunKind, SkillStore};
 use crate::audit::AuditLog;
 use crate::error::{err, redact, CmdResult};
 use crate::fs_guard::{self, atomic_write, backup_copy, canonical_roots, display_path, guard_read, is_within, precheck};
@@ -82,7 +82,8 @@ pub enum Call {
     /// `existed` / `old_hash` are the state the user approved (None hash = file was absent).
     Write { path: String, content: String, existed: bool, old_hash: Option<String> },
     Edit { path: String, old: String, new: String, old_hash: Option<String> },
-    Run { command: String, cwd: PathBuf, timeout: std::time::Duration },
+    /// `sandbox` is the container the user approved; `None` runs on the host.
+    Run { command: String, cwd: PathBuf, timeout: std::time::Duration, sandbox: Option<sandbox::Sandbox> },
     MemoryAdd { target: String, text: String },
     /// A proposal document already built and validated; it only goes to the Inbox.
     Propose { markdown: String, count: usize },
@@ -713,9 +714,11 @@ pub fn prepare(env: &ToolEnv, name: &str, input: &Value) -> CmdResult<Prepared> 
                 return Err(err(ErrorCode::EPathDenied, "cwd is not a directory").with_detail(display_path(&cwd)));
             }
             let timeout = shell::effective_timeout(input.get("timeout_secs").and_then(|t| t.as_u64()), env.settings.shell_timeout_secs);
-            let detail = reviewable(format!("cwd: {}\ntimeout: {}s\n$ {}", display_path(&cwd), timeout.as_secs(), command))?;
+            let sandbox = sandbox::plan(env.settings, &canonical_roots(&write_roots(env)), &cwd)?;
+            let first = sandbox.as_ref().map(|s| s.card_line() + "\n").unwrap_or_default();
+            let detail = reviewable(format!("{first}cwd: {}\ntimeout: {}s\n$ {}", display_path(&cwd), timeout.as_secs(), command))?;
             Ok(Prepared {
-                call: Call::Run { command: command.clone(), cwd: cwd.clone(), timeout },
+                call: Call::Run { command: command.clone(), cwd: cwd.clone(), timeout, sandbox },
                 approval: Some(approval_info(format!("Run command in {}", display_path(&cwd)), Some(detail))),
             })
         }
@@ -1152,13 +1155,18 @@ pub async fn execute(env: &ToolEnv<'_>, call: Call) -> CmdResult<ToolOutput> {
             let note = write_audited(env, "edit_file", &canon, true, after.as_bytes())?;
             ok(format!("Edited {}{note}", display_path(&canon)))
         }
-        Call::Run { command, cwd, timeout } => {
-            let reason = format!("cwd: {}\n$ {}", display_path(&cwd), command);
+        Call::Run { command, cwd, timeout, sandbox } => {
+            let first = sandbox.as_ref().map(|s| s.card_line() + "\n").unwrap_or_default();
+            let reason = format!("{first}cwd: {}\n$ {}", display_path(&cwd), command);
             audit(env, AuditAction::AgentCommand, |e| {
                 e.reason = Some(reason.clone());
                 e.message = Some(format!("started (session {})", env.session_id));
             })?;
-            match shell::run(&command, &cwd, timeout).await {
+            let result = match &sandbox {
+                Some(s) => s.run(&command, timeout).await,
+                None => shell::run(&command, &cwd, timeout).await,
+            };
+            match result {
                 Ok(o) => {
                     let first = o.text.lines().next().unwrap_or("").to_string();
                     audit(env, AuditAction::AgentCommand, |e| {
