@@ -2,11 +2,11 @@
 
 use chrono::{DateTime, Local, TimeZone};
 use hermes_companion_lib::commands::settings::add_workspace;
-use hermes_companion_lib::commands::tasks::{stop_all_tasks, stop_task, submit_task, TASK_BACKEND_CLI};
+use hermes_companion_lib::commands::tasks::{stop_all_tasks, stop_task, submit_task};
 use hermes_companion_lib::error::CmdResult;
 use hermes_companion_lib::model::{Backend, ErrorCode};
 use hermes_companion_lib::state::AppState;
-use hermes_companion_lib::tasks::{can_transition, TaskControl, TaskInput, TaskLimits, TaskPermission, TaskRecord, TaskStatus, TaskStore, TaskWaiting, TaskWaitingKind};
+use hermes_companion_lib::tasks::{can_transition, TaskControl, TaskInput, TaskLimits, TaskPermission, TaskRecord, TaskStatus, TaskStore, TaskWaiting, TaskWaitingKind, TASK_CLI_NO_SHELL};
 use serde_json::json;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -352,12 +352,21 @@ fn startup_marks_active_tasks_interrupted_and_leaves_the_rest() {
 // ---------------------------------------------------------------- command logic
 
 #[test]
-fn submit_refuses_the_cli_backend_and_a_folder_that_is_no_longer_allowed() {
+fn submit_checks_the_permission_with_the_cli_backend_and_a_folder_that_is_no_longer_allowed() {
     let e = env();
-    let id = e.save(&e.input()).unwrap().id;
+    let mut shell = e.input();
+    shell.permission = TaskPermission::EditAndRun;
+    let id = e.save(&shell).unwrap().id;
     e.st.settings.write().unwrap().backend = Backend::ClaudeCode;
-    let x = submit_task(&e.st, &id).unwrap_err();
-    assert_eq!((x.code, x.detail.as_deref()), (ErrorCode::EConfig, Some(TASK_BACKEND_CLI)));
+    let refused = |x: hermes_companion_lib::model::CommandError| assert_eq!((x.code, x.detail.as_deref()), (ErrorCode::EConfig, Some(TASK_CLI_NO_SHELL)));
+    refused(submit_task(&e.st, &id).unwrap_err());
+    refused(e.save(&shell).unwrap_err());
+    for permission in [TaskPermission::ReadOnly, TaskPermission::Edit] {
+        let mut i = e.input();
+        i.permission = permission;
+        let ok = e.save(&i).unwrap().id;
+        assert_eq!(submit_task(&e.st, &ok).unwrap().status, Queued);
+    }
     {
         let mut s = e.st.settings.write().unwrap();
         s.backend = Backend::Api;

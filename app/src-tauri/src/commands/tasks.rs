@@ -2,6 +2,7 @@
 
 use super::agent::{anthropic_key, api_env, session_busy, InboxSink, TauriSink};
 use crate::agent::{AgentEnv, AgentSink};
+use crate::cli::CliEnv;
 use crate::error::{err, CmdResult};
 use crate::model::*;
 use crate::state::AppState;
@@ -13,7 +14,7 @@ use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_notification::NotificationExt;
 
-/// Stable marker in `CommandError.detail`: tasks need the API backend.
+/// Stable marker in `CommandError.detail`: the chat tool `assign_task` needs the API backend.
 pub const TASK_BACKEND_CLI: &str = "task_backend_cli";
 
 /// What the task runner needs from the app.
@@ -26,6 +27,11 @@ impl TaskHost for AppTaskHost {
 
     fn env(&self, settings: AppSettings) -> CmdResult<AgentEnv> {
         Ok(api_env(&self.0, settings, anthropic_key()?, None))
+    }
+
+    fn cli_env(&self) -> CmdResult<CliEnv> {
+        let st = self.0.state::<AppState>();
+        Ok(CliEnv { sessions: st.sessions.clone(), audit: st.audit.clone(), clock: st.clock.clone() })
     }
 
     fn sink(&self, run_id: &str) -> Arc<dyn AgentSink> {
@@ -92,18 +98,10 @@ pub async fn task_save(state: State<'_, AppState>, input: TaskInput) -> Result<T
     Ok(t)
 }
 
-fn check_backend(settings: &AppSettings) -> CmdResult<()> {
-    if settings.backend == Backend::ClaudeCode {
-        return Err(err(ErrorCode::EConfig, "tasks need the Anthropic API backend; change it in Settings").with_detail(TASK_BACKEND_CLI));
-    }
-    Ok(())
-}
-
 /// Queue a draft or a finished task. The record is checked again against the current settings: the folder may have
-/// been removed from the allowed ones, or the skill may be gone, since it was saved.
+/// been removed from the allowed ones, the skill may be gone, or the backend may have changed since it was saved.
 pub fn submit_task(state: &AppState, id: &str) -> CmdResult<TaskRecord> {
     let settings = state.settings();
-    check_backend(&settings)?;
     let t = state.tasks.get(id)?;
     if session_busy(&state.runs.lock().unwrap_or_else(|p| p.into_inner()), &t.session_id) {
         return Err(err(ErrorCode::EBusy, "this task's session already has a run in progress"));
@@ -187,7 +185,9 @@ pub async fn task_archive(state: State<'_, AppState>, id: String) -> Result<Task
 /// Whether `assign_tasks` would accept these tasks now, by the current settings (a chat run has its own copy).
 pub fn check_assign(state: &AppState, source: &str, tasks: &[TaskInput]) -> CmdResult<()> {
     let settings = state.settings();
-    check_backend(&settings)?;
+    if settings.backend == Backend::ClaudeCode {
+        return Err(err(ErrorCode::EConfig, "assign_task needs the Anthropic API backend; change it in Settings").with_detail(TASK_BACKEND_CLI));
+    }
     if tasks.is_empty() || tasks.len() > MAX_ASSIGN {
         return Err(err(ErrorCode::ELimit, format!("assign 1 to {MAX_ASSIGN} tasks at a time")));
     }

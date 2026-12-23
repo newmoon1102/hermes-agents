@@ -329,7 +329,7 @@ describe("Task form", () => {
 
   it.each([
     ["workspace_not_allowed", /không còn trong danh sách được phép/],
-    ["task_backend_cli", /chỉ chạy với backend API/],
+    ["task_cli_no_shell", /Claude Code CLI không có lệnh shell/],
   ])("explains %s and keeps the text; a retry updates the same draft", async (detail, text) => {
     const ipc = await openForm(undefined, (cmd) => { if (cmd === "task_submit") throw { code: "E_CONFIG", message: "x", detail }; });
     type("Tên việc", "A");
@@ -357,17 +357,25 @@ describe("Task form", () => {
     await waitFor(() => expect(form.getByLabelText("Thư mục làm việc")).toHaveValue("C:\\moi"));
   });
 
-  it("locks assigning, with the reason, on the Claude Code backend", async () => {
-    await openForm(defaultSettings({ backend: "claudeCode" }));
-    const assign = screen.getByRole("button", { name: "Giao việc" });
-    expect(assign).toBeDisabled();
-    expect(assign).toHaveAccessibleDescription(/chỉ chạy với backend API/);
-    expect(screen.getByRole("button", { name: "Lưu nháp" })).toBeEnabled();
+  it("runs a task again on the Claude Code backend, with the CLI notice in the list", async () => {
+    const ipc = await openList([task("d", { status: "done" })], defaultSettings({ backend: "claudeCode" }));
+    expect(screen.getByRole("note")).toHaveTextContent(/không có thẻ duyệt từng lần/);
+    click("Chạy lại: Việc d");
+    expect(await screen.findByText("Đã giao việc.")).toBeInTheDocument();
+    expect(ipc.last("task_submit")?.args).toEqual({ id: "d" });
   });
 
-  it("locks running again on the Claude Code backend", async () => {
-    await openList([task("d", { status: "done" })], defaultSettings({ backend: "claudeCode" }));
-    expect(screen.getByRole("button", { name: "Chạy lại: Việc d" })).toBeDisabled();
+  it("shows no maximum and no progress bar on the Claude Code backend", async () => {
+    await openList([
+      task("r", { status: "running" }), task("d", { status: "done", rounds: 7, tokensIn: 30000, tokensOut: 8000 }),
+      task("f", { status: "failed", stopReason: "error:E_AUTH" }),
+    ], defaultSettings({ backend: "claudeCode" }));
+    expect(column(/^Đang chạy/).getByText("Số vòng và token chỉ có khi việc kết thúc.")).toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(screen.getByText("7 vòng · 38k token")).toBeInTheDocument();
+    expect(screen.getByText(/chạy lệnh `claude` trong terminal để đăng nhập/)).toBeInTheDocument();
+    expect(screen.queryByText("claude-opus-5-5")).toBeNull();
+    expect(column(/^Chờ bạn/).queryAllByRole("listitem")).toHaveLength(0);
   });
 });
 

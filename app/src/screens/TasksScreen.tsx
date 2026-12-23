@@ -159,6 +159,7 @@ export function TasksScreen({ store, settings, onSettings, onOpenTask, openTaskI
   const chosen = folders.some((f) => f.path === folder) ? folder : ""; // its last task may be archived by now
   const inFolder = all.filter((x) => chosen === "" || x.workspace === chosen);
   const cli = settings?.backend === "claudeCode";
+  const defaultModel = cli ? null : settings?.anthropicModel ?? null; // the CLI picks its own default
   const actions: TaskActions = {
     onOpen: onOpenTask && ((task) => { clear(); setConfirming(false); onOpenTask(task); }),
     onContinue: onContinueInChat,
@@ -171,7 +172,7 @@ export function TasksScreen({ store, settings, onSettings, onOpenTask, openTaskI
   if (opened) {
     return (
       <TaskDetail
-        key={opened.id} task={opened} defaultModel={settings?.anthropicModel ?? null} canRun={!cli}
+        key={opened.id} task={opened} defaultModel={defaultModel} cli={cli}
         busy={busy.has(opened.id)} actions={actions} notice={notice} error={error}
         onBack={() => { clear(); onCloseTask?.(); }}
       />
@@ -234,8 +235,8 @@ export function TasksScreen({ store, settings, onSettings, onOpenTask, openTaskI
               <ul className="tasks-cards">
                 {cols[id].map((task) => (
                   <TaskCard
-                    key={task.id} task={task} defaultModel={settings?.anthropicModel ?? null}
-                    busy={busy.has(task.id) || stoppingAll} canRun={!cli} actions={actions}
+                    key={task.id} task={task} defaultModel={defaultModel}
+                    busy={busy.has(task.id) || stoppingAll} cli={cli} actions={actions}
                   />
                 ))}
               </ul>
@@ -252,7 +253,7 @@ export function TasksScreen({ store, settings, onSettings, onOpenTask, openTaskI
         <h1 id="tasks-title">{t("tasks.title")}</h1>
         <button ref={newRef} type="button" className="btn btn-primary" onClick={() => openForm(null)}>{t("tasks.new")}</button>
       </header>
-      {cli && <p className="notice notice-warn" role="note">{t("tasks.cliBackend")}</p>}
+      {cli && <p className="notice notice-warn" role="note">{t("tasks.cliNotice")}</p>}
       {notifyDenied && <p className="notice notice-warn" role="note">{t("tasks.notifyDenied")}</p>}
       {notice && <p className="notice" role="status">{notice}</p>}
       {error && <TaskError error={error} />}

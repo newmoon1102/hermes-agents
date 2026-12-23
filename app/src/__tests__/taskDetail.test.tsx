@@ -238,6 +238,49 @@ describe("A finished task", () => {
   });
 });
 
+describe("With the Claude Code CLI backend", () => {
+  const settings = defaultSettings({ backend: "claudeCode" });
+
+  it("shows the notice and no waiting UI while the task runs, and stops it", async () => {
+    const ipc = await open(running({ rounds: 0, tokensIn: 0, tokensOut: 0 }), { settings });
+    expect(screen.getByRole("note")).toHaveTextContent(/không có thẻ duyệt từng lần/);
+    expect(within(screen.getByRole("list", { name: "Cấu hình và tiến độ" })).getAllByRole("listitem").map((x) => x.textContent))
+      .toEqual(["Thư mục: w", "Quyền: Sửa file", "Đã chạy 7 phút"]);
+    await screen.findByText("Bước đã lưu");
+    await fire("agent:tool", { runId: R, callId: "t1", name: "Edit", phase: "done", input: { file_path: "C:\\w\\a.md" }, output: "ok", isError: false });
+    expect(await screen.findByRole("region", { name: "Tệp đã đổi (1)" })).toHaveTextContent("a.md");
+    expect(screen.queryByRole("group", { name: /Agent xin phép thực hiện|Agent hỏi bạn/ })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Việc đang chờ bạn" })).toBeNull();
+    click("Dừng");
+    expect(await screen.findByText("Bạn đã dừng việc này.")).toBeInTheDocument();
+    expect(ipc.last("task_stop")?.args).toEqual({ id: "w" });
+  });
+
+  it("shows the report, the saved timeline and the files of the CLI's Edit and Write calls", async () => {
+    await open(done(), {
+      settings,
+      over: (cmd) => (cmd === "session_get" ? session([
+        call("1", "Edit", { file_path: "C:\\w\\docs\\a.md" }), call("2", "Write", { file_path: "C:\\w\\b.md" }), call("3", "Read", { file_path: "C:\\w\\r.md" }),
+      ]) : undefined),
+    });
+    expect(screen.getByRole("region", { name: "Báo cáo cuối" })).toHaveTextContent("Đã sửa <b>2</b> lỗi.");
+    expect(await timeline().findByText("Bước đã lưu")).toBeInTheDocument();
+    const files = within(screen.getByRole("region", { name: "Tệp đã đổi (2)" }));
+    expect(files.getAllByRole("listitem").map((x) => x.textContent)).toEqual(["docs/a.md", "b.md"]);
+    expect(screen.getByText("9 vòng · 52k token")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Tiếp tục trong Chat" })).toBeEnabled();
+  });
+
+  it("explains why a task with shell commands cannot run", async () => {
+    await open(done({ permission: "edit_and_run", status: "failed", finalText: null, stopReason: "error:task_cli_no_shell" }), {
+      settings, over: (cmd) => { if (cmd === "task_submit") throw { code: "E_CONFIG", message: "x", detail: "task_cli_no_shell" }; },
+    });
+    expect(screen.getByRole("region", { name: "Kết quả" })).toHaveTextContent("Claude Code CLI không có lệnh shell");
+    click("Chạy lại");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Claude Code CLI không có lệnh shell");
+  });
+});
+
 describe("Detail logic", () => {
   const item = (path: unknown): ChatItem => ({ kind: "tool", id: 1, callId: "c", name: "write_file", input: { path }, phase: "done", output: null, isError: false });
 

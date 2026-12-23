@@ -3,7 +3,7 @@
 //! Contract: outputs/T1-contract.md section 5.
 
 use super::spawn::{is_valid_cli_session_id, run_cli, CliOutcome, CliRun};
-use crate::agent::{AgentEvent, AgentSink, RunKind};
+use crate::agent::{AgentEvent, AgentSink, RunKind, TASK_SESSION_PREFIX};
 use crate::audit::AuditLog;
 use crate::model::*;
 use crate::store::sessions::FileSessionStore;
@@ -104,6 +104,8 @@ struct RecSink<'a> {
     /// CLI conversation id, stored the moment `system/init` arrives so a Stop keeps it.
     cli_id: Arc<Mutex<Option<String>>>,
     env: &'a CliEnv,
+    /// Audit source: `task:<id>` for a background task, none for chat and scheduled runs.
+    source: Option<String>,
     /// `Done` is held back until the session is saved, so the UI never reloads a stale session on `agent:done`.
     done: Mutex<Option<AgentEvent>>,
 }
@@ -113,6 +115,7 @@ impl RecSink<'_> {
         let mut e = AuditLog::entry(AuditAction::AgentWrite, crate::util::rfc3339(&(self.env.clock)()));
         e.actor = AUDIT_ACTOR.to_string();
         e.reason = Some(AUDIT_REASON.to_string());
+        e.source_path = self.source.clone();
         e.target_path = input.get("file_path").and_then(|p| p.as_str()).map(super::stream::mask_secrets);
         e.message = Some(super::stream::mask_secrets(&format!("tool {name} (no content recorded)")));
         let _ = self.env.audit.append(&e);
@@ -192,7 +195,8 @@ pub async fn run_cli_recorded(
         rec: rec.clone(),
         cli_id: cli_id.clone(),
     };
-    let rsink = RecSink { inner: sink, rec: rec.clone(), cli_id: cli_id.clone(), env, done: Mutex::new(None) };
+    let source = matches!(kind, RunKind::Task(_)).then(|| format!("task:{}", session_id.strip_prefix(TASK_SESSION_PREFIX).unwrap_or(session_id)));
+    let rsink = RecSink { inner: sink, rec: rec.clone(), cli_id: cli_id.clone(), env, source, done: Mutex::new(None) };
     let run = CliRun { settings, kind, app_session_id: session_id, text, model, resume: resume.as_deref() };
     let outcome = run_cli(&run, &rsink).await;
     if let Some(id) = outcome.cli_session_id.clone() {

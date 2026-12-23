@@ -350,8 +350,16 @@ export const vi = {
   "tasks.notice.saved": "Đã lưu nháp.",
   "tasks.notice.assigned": "Đã giao việc.",
   "tasks.notice.archived": "Đã lưu trữ “{title}”.",
-  "tasks.cliBackend":
-    "Giao việc chỉ chạy với backend API Anthropic. Bạn đang dùng Claude Code CLI: đổi nguồn mô hình trong Cài đặt để giao việc.",
+  "tasks.cliNotice":
+    "Đang dùng Claude Code CLI: CLI tự áp dụng mọi lần sửa file trong thư mục của việc, không có thẻ duyệt từng lần (các lần sửa mà CLI báo lại được ghi vào Nhật ký; một dòng báo quá lớn có thể không được ghi). Không có lệnh shell và không dùng kỹ năng của ứng dụng. Giới hạn số vòng và token không áp dụng, chỉ giới hạn thời gian có hiệu lực.",
+  "tasks.error.cliNoShell":
+    "Claude Code CLI không có lệnh shell nên không chạy được việc ở mức “Sửa file và chạy lệnh”. Hãy giao việc ở mức quyền khác, hoặc đổi nguồn mô hình sang API trong Cài đặt.",
+  "tasks.reason.cliAuth":
+    "Lỗi: đăng nhập bị từ chối. Nếu việc này chạy bằng Claude Code CLI, hãy chạy lệnh `claude` trong terminal để đăng nhập, rồi chạy lại.",
+  "tasks.reason.cliConfig":
+    "Lỗi: cấu hình chưa hợp lệ. Kiểm tra đường dẫn tới claude và thư mục làm việc trong Cài đặt, rồi chạy lại.",
+  "tasks.progressCli": "{n} vòng · {tokens} token",
+  "tasks.progressCliLater": "Số vòng và token chỉ có khi việc kết thúc.",
   "tasks.error.workspace": "Thư mục làm việc này không còn trong danh sách được phép. Hãy chọn thư mục khác.",
   "tasks.notifyDenied": "Hệ điều hành không cho ứng dụng hiện thông báo. Hãy cho phép trong cài đặt thông báo của hệ điều hành; huy hiệu ở mục Giao việc vẫn hoạt động.",
   "tasks.reason.replyCut": "Lỗi: một câu trả lời của model bị cắt giữa chừng (không phải do ngân sách token của việc).",
@@ -405,12 +413,19 @@ export const vi = {
   "tasks.permission.editNote": "Chỉ sửa trong thư mục làm việc; mỗi lần sửa đều chờ bạn duyệt.",
   "tasks.permission.editAndRun": "Sửa file và chạy lệnh, hỏi từng lần",
   "tasks.permission.editAndRunNote": "Cả lệnh shell cũng chờ bạn duyệt.",
+  "tasks.permission.editCli": "Sửa file, không hỏi từng lần",
+  "tasks.permission.editCliNote": "Claude Code CLI tự sửa trong thư mục làm việc, không chờ bạn duyệt; các lần sửa mà CLI báo lại được ghi vào Nhật ký.",
+  "tasks.permission.editShort": "Sửa file",
+  "tasks.permission.runCliNote": "Không dùng được với Claude Code CLI: CLI không có lệnh shell.",
   "tasks.permission.runWarning": "Lệnh shell có thể tác động ra ngoài thư mục.",
   "tasks.form.limits": "Giới hạn",
   "tasks.form.rounds": "Số vòng tối đa",
   "tasks.form.minutes": "Thời gian tối đa (phút)",
   "tasks.form.tokens": "Ngân sách token",
   "tasks.form.range": "Từ {min} đến {max}.",
+  "tasks.form.limitCli": "Không áp dụng cho Claude Code CLI.",
+  "tasks.form.skillCli": "Việc chạy bằng Claude Code CLI không dùng kỹ năng của ứng dụng.",
+  "tasks.form.cliModel": "Mặc định của Claude Code CLI",
   "tasks.form.scope": "Việc chỉ thấy thư mục {folder}. Mọi thao tác ghi đều vào Nhật ký.",
   "tasks.form.saveDraft": "Lưu nháp",
   "tasks.form.assign": "Giao việc",
@@ -420,6 +435,7 @@ export const vi = {
   "tasks.invalid.request": "Cần nhập yêu cầu cho agent.",
   "tasks.invalid.tooLong": "Dài {n} ký tự, tối đa {max}.",
   "tasks.invalid.workspace": "Cần chọn một thư mục làm việc.",
+  "tasks.invalid.cliNoShell": "Mức “Sửa file và chạy lệnh” không dùng được với Claude Code CLI. Hãy chọn mức quyền khác.",
   "tasks.invalid.range": "Nhập số nguyên từ {min} đến {max}.",
 
   // Skills
