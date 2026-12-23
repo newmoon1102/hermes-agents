@@ -31,6 +31,7 @@ export interface AppSettings {
   contextBudgetTokens: number;   // default 150000, 20000..=900000
   webFetchEnabled: boolean;      // default true
   webSearchEnabled: boolean;     // default true
+  notifyTasks: boolean;          // default true (OS notification when a task needs the user or has ended)
 }
 export type SecretSlotName = "anthropicKey" | "braveKey";
 export interface SecretSlot { present: boolean; storage: "keychain" | "env" | "none"; }

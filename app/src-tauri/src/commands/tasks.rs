@@ -1,21 +1,23 @@
 //! Background task commands. The `*_task` functions hold the logic over `AppState`, so tests need no Tauri.
 
-use super::agent::{anthropic_key, api_env, session_busy, TauriSink};
+use super::agent::{anthropic_key, api_env, session_busy, InboxSink, TauriSink};
 use crate::agent::{AgentEnv, AgentSink};
 use crate::error::{err, CmdResult};
 use crate::model::*;
 use crate::state::AppState;
+use crate::tasks::assign::{is_open, MAX_ASSIGN, MAX_OPEN_PER_CHAT};
 use crate::tasks::{
-    validate_input, NotifyPermission, TaskHost, TaskInput, TaskNotifyCheck, TaskRecord, TaskRunner, TaskStatus, TaskUpdate, SOURCE_USER, STOP_USER,
+    notify, validate_input, AssignedTask, Notifier, TaskAssigner, TaskHost, TaskInput, TaskNotifier, TaskNotifyCheck, TaskRecord, TaskRunner, TaskStatus, TaskUpdate, SOURCE_USER, STOP_USER,
 };
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_notification::NotificationExt;
 
 /// Stable marker in `CommandError.detail`: tasks need the API backend.
 pub const TASK_BACKEND_CLI: &str = "task_backend_cli";
 
 /// What the task runner needs from the app.
-struct AppTaskHost(AppHandle);
+struct AppTaskHost(AppHandle, TaskNotifier);
 
 impl TaskHost for AppTaskHost {
     fn settings(&self) -> AppSettings {
@@ -33,12 +35,36 @@ impl TaskHost for AppTaskHost {
     fn updated(&self, update: &TaskUpdate) {
         let _ = self.0.emit("task:update", update);
     }
+
+    fn status_changed(&self, t: &TaskRecord) {
+        // Off the run: asking the window for its focus waits for the main thread.
+        let (notifier, t) = (self.1.clone(), t.clone());
+        tauri::async_runtime::spawn_blocking(move || notifier.changed(&t));
+    }
+}
+
+/// OS notifications through the notification plugin. The app's name is the title.
+struct OsNotifier(AppHandle);
+
+impl Notifier for OsNotifier {
+    fn enabled(&self) -> bool {
+        self.0.state::<AppState>().settings().notify_tasks
+    }
+
+    fn window_focused(&self) -> bool {
+        self.0.get_webview_window("main").is_some_and(|w| w.is_focused().unwrap_or(false))
+    }
+
+    fn show(&self, body: &str) {
+        let _ = self.0.notification().builder().body(body).show();
+    }
 }
 
 /// Startup: from here on submitted tasks run in the background.
 pub fn install_runner(app: &AppHandle) {
     let state = app.state::<AppState>();
-    let runner = TaskRunner::new(state.tasks.clone(), state.runs.clone(), Arc::new(AppTaskHost(app.clone())));
+    let notifier = TaskNotifier::new(state.tasks.clone(), Arc::new(OsNotifier(app.clone())));
+    let runner = TaskRunner::new(state.tasks.clone(), state.runs.clone(), Arc::new(AppTaskHost(app.clone(), notifier)));
     let _ = state.task_control.set(Arc::new(runner));
 }
 
@@ -66,13 +92,18 @@ pub async fn task_save(state: State<'_, AppState>, input: TaskInput) -> Result<T
     Ok(t)
 }
 
+fn check_backend(settings: &AppSettings) -> CmdResult<()> {
+    if settings.backend == Backend::ClaudeCode {
+        return Err(err(ErrorCode::EConfig, "tasks need the Anthropic API backend; change it in Settings").with_detail(TASK_BACKEND_CLI));
+    }
+    Ok(())
+}
+
 /// Queue a draft or a finished task. The record is checked again against the current settings: the folder may have
 /// been removed from the allowed ones, or the skill may be gone, since it was saved.
 pub fn submit_task(state: &AppState, id: &str) -> CmdResult<TaskRecord> {
     let settings = state.settings();
-    if settings.backend == Backend::ClaudeCode {
-        return Err(err(ErrorCode::EConfig, "tasks need the Anthropic API backend; change it in Settings").with_detail(TASK_BACKEND_CLI));
-    }
+    check_backend(&settings)?;
     let t = state.tasks.get(id)?;
     if session_busy(&state.runs.lock().unwrap_or_else(|p| p.into_inner()), &t.session_id) {
         return Err(err(ErrorCode::EBusy, "this task's session already has a run in progress"));
@@ -153,8 +184,67 @@ pub async fn task_archive(state: State<'_, AppState>, id: String) -> Result<Task
     archive_task(&state, &id)
 }
 
-/// Whether the OS lets the app show notifications. `unknown`: the app has no notification support to ask.
+/// Whether `assign_tasks` would accept these tasks now, by the current settings (a chat run has its own copy).
+pub fn check_assign(state: &AppState, source: &str, tasks: &[TaskInput]) -> CmdResult<()> {
+    let settings = state.settings();
+    check_backend(&settings)?;
+    if tasks.is_empty() || tasks.len() > MAX_ASSIGN {
+        return Err(err(ErrorCode::ELimit, format!("assign 1 to {MAX_ASSIGN} tasks at a time")));
+    }
+    let open = state.tasks.list(false)?.iter().filter(|t| t.source == source && is_open(t)).count();
+    if open + tasks.len() > MAX_OPEN_PER_CHAT {
+        return Err(err(
+            ErrorCode::ELimit,
+            format!("this chat already has {open} open task(s); at most {MAX_OPEN_PER_CHAT} may be open at once. Nothing was created."),
+        ));
+    }
+    tasks.iter().try_for_each(|t| validate_input(t, &settings, state.skills.as_ref()).map(|_| ()))
+}
+
+/// Create and queue the tasks the user approved on an `assign_task` card.
+pub fn assign_tasks(state: &AppState, source: &str, tasks: &[TaskInput]) -> CmdResult<Vec<AssignedTask>> {
+    check_assign(state, source, tasks)?;
+    let settings = state.settings();
+    let mut drafts = Vec::with_capacity(tasks.len());
+    for t in tasks {
+        match state.tasks.save_draft(t, source, &settings, state.skills.as_ref()) {
+            Ok(d) => drafts.push(d),
+            Err(e) => {
+                // All or nothing: put away the ones already written (records are never deleted).
+                for d in &drafts {
+                    let _ = archive_task(state, &d.id);
+                }
+                return Err(e);
+            }
+        }
+    }
+    Ok(drafts
+        .into_iter()
+        .map(|d| match submit_task(state, &d.id) {
+            Ok(task) => AssignedTask { task, not_started: None },
+            Err(e) => {
+                changed(state, &d);
+                AssignedTask { task: d, not_started: Some(e.message) }
+            }
+        })
+        .collect())
+}
+
+impl TaskAssigner for InboxSink {
+    fn check(&self, source: &str, tasks: &[TaskInput]) -> CmdResult<()> {
+        check_assign(&self.0.state::<AppState>(), source, tasks)
+    }
+
+    fn assign(&self, source: &str, tasks: &[TaskInput]) -> CmdResult<Vec<AssignedTask>> {
+        assign_tasks(&self.0.state::<AppState>(), source, tasks)
+    }
+}
+
+/// Whether the OS lets the app show notifications. Asks for the permission when it is still open and the setting is
+/// on. `unknown`: the OS gave no answer.
 #[tauri::command]
-pub async fn task_notify_check() -> Result<TaskNotifyCheck, CommandError> {
-    Ok(TaskNotifyCheck { permission: NotifyPermission::Unknown })
+pub async fn task_notify_check(app: AppHandle, state: State<'_, AppState>) -> Result<TaskNotifyCheck, CommandError> {
+    let n = app.notification();
+    let permission = notify::permission(state.settings().notify_tasks, n.permission_state().ok(), || n.request_permission().ok());
+    Ok(TaskNotifyCheck { permission })
 }

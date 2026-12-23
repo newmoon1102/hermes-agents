@@ -25,14 +25,19 @@ impl AgentSink for TauriSink {
     }
 }
 
-/// `propose_change` target in the app: the Inbox service (parse, store, audit `import`).
-struct InboxSink(AppHandle);
+/// `propose_change` target in the app: the Inbox service (parse, store, audit `import`). `assign_task` goes to the
+/// task commands.
+pub(super) struct InboxSink(pub(super) AppHandle);
 
 impl crate::agent::ProposalSink for InboxSink {
     fn submit(&self, source: &str, markdown: &str) -> CmdResult<usize> {
         let state = self.0.state::<AppState>();
         let doc = state.proposals().import_bytes(source, markdown.as_bytes())?;
         Ok(doc.blocks.len())
+    }
+
+    fn tasks(&self) -> Option<&dyn crate::tasks::TaskAssigner> {
+        Some(self)
     }
 }
 

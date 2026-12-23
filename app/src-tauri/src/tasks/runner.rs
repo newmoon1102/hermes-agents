@@ -36,6 +36,8 @@ pub trait TaskHost: Send + Sync {
     fn sink(&self, run_id: &str) -> Arc<dyn AgentSink>;
     /// Send `task:update`.
     fn updated(&self, update: &TaskUpdate);
+    /// The run changed the status of `t` (never called for a stop by the user). Must not block.
+    fn status_changed(&self, _t: &TaskRecord) {}
 }
 
 type Runs = Arc<Mutex<HashMap<String, RunHandle>>>;
@@ -355,6 +357,7 @@ impl TaskSink {
         st.held = None;
         st.sent_at = Some(Instant::now());
         self.host.updated(&TaskUpdate::from(&t));
+        self.host.status_changed(&t);
         Some(t)
     }
 

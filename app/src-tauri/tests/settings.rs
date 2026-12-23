@@ -186,3 +186,17 @@ fn context_budget_default_range_and_old_files() {
         assert!(validate(&s).is_err(), "{bad}");
     }
 }
+
+/// `notifyTasks` is on by default, also for a file written before it existed, and keeps an explicit false.
+#[test]
+fn notify_tasks_defaults_to_on_and_round_trips() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("settings.json");
+    std::fs::write(&p, OLD_FILE).unwrap();
+    let mut s = load(&p);
+    assert!(s.notify_tasks && s.anthropic_model == "claude-sonnet-5-5");
+    assert_eq!(serde_json::to_value(default_settings()).unwrap()["notifyTasks"], true);
+    s.notify_tasks = false;
+    save(&p, &s).unwrap();
+    assert!(!load(&p).notify_tasks);
+}

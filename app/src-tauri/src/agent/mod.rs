@@ -190,6 +190,10 @@ pub fn check_invoked_skill(skills: &dyn SkillStore, name: &str) -> CmdResult<()>
 /// Where `propose_change` hands a finished proposal document (the Inbox in the app). Returns the number of blocks stored.
 pub trait ProposalSink: Send + Sync {
     fn submit(&self, source: &str, markdown: &str) -> crate::error::CmdResult<usize>;
+    /// Where `assign_task` creates its tasks. Default: this run cannot assign tasks.
+    fn tasks(&self) -> Option<&dyn crate::tasks::TaskAssigner> {
+        None
+    }
 }
 
 /// A sink for runs that have no Inbox (the tool then reports that proposals are unavailable).
@@ -220,7 +224,7 @@ pub struct AgentEnv {
     pub brave_key: Option<String>,
     /// Test seam for the Brave base URL; always `None` in production.
     pub brave_base: Option<String>,
-    /// Inbox for `propose_change`.
+    /// Inbox for `propose_change`, and the way to the task store for `assign_task`.
     pub proposals: Arc<dyn ProposalSink>,
 }
 
@@ -538,7 +542,7 @@ impl Rt<'_> {
                 return result(t, true);
             }
         };
-        if tag.is_some() && matches!(prepared.call, tools::Call::Ask { .. } | tools::Call::TodoWrite { .. } | tools::Call::RunAgents { .. }) {
+        if tag.is_some() && matches!(prepared.call, tools::Call::Ask { .. } | tools::Call::TodoWrite { .. } | tools::Call::RunAgents { .. } | tools::Call::AssignTasks { .. }) {
             let t = sub::NOT_AVAILABLE.to_string();
             ev(ToolPhase::Error, Some(&t), true);
             return result(t, true);
@@ -861,6 +865,7 @@ async fn run_inner(env: &AgentEnv, p: &RunParams, sink: &dyn AgentSink, approval
     prompt::append_todos(&mut system, &env.sessions.load_todos(&p.session_id).unwrap_or_default());
     if p.kind == RunKind::Interactive {
         prompt::append_subagent_guidance(&mut system);
+        prompt::append_assign_guidance(&mut system);
     }
     if let (Some(name), RunKind::Interactive | RunKind::Task(_)) = (p.invoked_skill.as_deref(), p.kind) {
         if valid_skill_name(name).is_ok() {

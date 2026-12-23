@@ -1,10 +1,14 @@
 //! Background tasks ("Giao viec"): the records, their file store and the seam the task runner plugs into.
 
+pub mod assign;
 pub mod model;
+pub mod notify;
 pub mod runner;
 pub mod store;
 
+pub use assign::{AssignedTask, TaskAssigner};
 pub use model::*;
+pub use notify::{Notifier, TaskNotifier};
 pub use runner::{TaskHost, TaskRunner};
 pub use store::TaskStore;
 

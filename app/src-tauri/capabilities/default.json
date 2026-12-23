@@ -1,11 +1,12 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Main window: own commands + event listen only",
+  "description": "Main window: own commands, event listen and notifications only",
   "windows": ["main"],
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten",
+    "notification:default",
     "allow-app-info",
     "allow-settings-get",
     "allow-settings-save",
