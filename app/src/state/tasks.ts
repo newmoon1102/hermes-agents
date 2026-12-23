@@ -74,11 +74,15 @@ const REASONS: Record<string, ViKey> = {
   // One reply hit the model's output limit; unlike "max_tokens" this is not the budget of the task.
   "error:max_tokens": "tasks.reason.replyCut",
   "error:context_limit": "tasks.reason.contextLimit", "error:internal": "tasks.reason.internal",
+  "error:task_cli_no_shell": "tasks.error.cliNoShell",
 };
+/** Codes whose usual text is about the API key. The record does not say which backend ran, so these leave it open. */
+const CLI_REASONS: Record<string, ViKey> = { "error:E_AUTH": "tasks.reason.cliAuth", "error:E_CONFIG": "tasks.reason.cliConfig" };
 
-/** Why a task ended, for people; null when it simply finished. */
-export function reasonText(reason: string | null): string | null {
+/** Why a task ended, for people; null when it simply finished. `cli`: the backend is the Claude Code CLI now. */
+export function reasonText(reason: string | null, cli = false): string | null {
   if (!reason || reason === "end_turn" || reason === "stop_sequence") return null;
+  if (cli && Object.hasOwn(CLI_REASONS, reason)) return t(CLI_REASONS[reason]);
   if (Object.hasOwn(REASONS, reason)) return t(REASONS[reason]);
   // "error:" also carries stop reasons of the API, such as "refusal", which have no text of their own.
   if (reason.startsWith("error:E_")) return errorText(reason.slice("error:".length) as CommandError["code"]);
@@ -88,7 +92,7 @@ export function reasonText(reason: string | null): string | null {
 /** Text for the `detail` markers of the backend; null for any other error. */
 export function knownTaskError(e: CommandError): string | null {
   if (e.detail === "workspace_not_allowed") return t("tasks.error.workspace");
-  if (e.detail === "task_backend_cli") return t("tasks.cliBackend");
+  if (e.detail === "task_cli_no_shell") return t("tasks.error.cliNoShell");
   return null;
 }
 
@@ -97,6 +101,9 @@ export function knownTaskError(e: CommandError): string | null {
 export const PERMISSION_LABEL: Record<TaskPermission, ViKey> = {
   read_only: "tasks.permission.readOnly", edit: "tasks.permission.edit", edit_and_run: "tasks.permission.editAndRun",
 };
+/** The CLI applies edits without asking, so "hỏi từng lần" would be wrong there. */
+export const permissionLabel = (p: TaskPermission, cli: boolean): ViKey =>
+  (cli && p === "edit" ? "tasks.permission.editShort" : PERMISSION_LABEL[p]);
 
 /** The card a waiting task shows, as the event that opened it; null when the backend could not keep it (too large). */
 export function waitingAction(waiting: TaskWaiting | null): AgentEventAction | null {
@@ -115,15 +122,19 @@ export function elapsedText(from: string | null, to: string | null, now: number)
   return m < 60 ? t("tasks.detail.minutes", { m }) : t("tasks.detail.hours", { h: Math.floor(m / 60), m: m % 60 });
 }
 
-const WRITE_TOOLS = new Set(["write_file", "edit_file", "multi_edit"]);
+/** The write tools and their path field: the app's own, and those of the Claude Code CLI. */
+const WRITE_TOOLS = new Map([
+  ["write_file", "path"], ["edit_file", "path"], ["multi_edit", "path"], ["Edit", "file_path"], ["Write", "file_path"],
+]);
 
 /** Files the successful write calls of a session name, relative to the task's folder where they are inside it. */
 export function changedFiles(items: ChatItem[], workspace: string): string[] {
   const root = `${workspace.replace(/\\/g, "/").replace(/\/+$/, "")}/`;
   const files = new Set<string>();
   for (const it of items) {
-    if (it.kind !== "tool" || !WRITE_TOOLS.has(it.name) || it.phase !== "done" || it.isError) continue;
-    const path = (it.input as { path?: unknown } | null)?.path;
+    if (it.kind !== "tool" || it.phase !== "done" || it.isError) continue;
+    const key = WRITE_TOOLS.get(it.name);
+    const path = key && (it.input as Record<string, unknown> | null)?.[key];
     if (typeof path !== "string" || path === "") continue;
     const p = path.replace(/\\/g, "/");
     files.add((p.startsWith(root) ? p.slice(root.length) : p).replace(/^(\.\/)+/, ""));
@@ -198,7 +209,7 @@ export interface TaskDraft {
   permission: TaskPermission;
   rounds: string; minutes: string; tokens: string;
 }
-export type TaskField = "title" | "request" | "doneWhen" | "workspace" | "customModel" | "rounds" | "minutes" | "tokens";
+export type TaskField = "title" | "request" | "doneWhen" | "workspace" | "customModel" | "permission" | "rounds" | "minutes" | "tokens";
 export type TaskFormErrors = Partial<Record<TaskField, string>>;
 
 export function toDraft(task: TaskRecord | null, roots: string[]): TaskDraft {
@@ -218,7 +229,8 @@ export function toDraft(task: TaskRecord | null, roots: string[]): TaskDraft {
 /** Characters as Rust counts them. */
 const length = (s: string) => [...s.trim()].length;
 
-export function validateTask(d: TaskDraft, roots: string[]): TaskFormErrors {
+/** With the CLI: no shell, and only the time limit counts (it has no round limit and reports usage at the end). */
+export function validateTask(d: TaskDraft, roots: string[], cli = false): TaskFormErrors {
   const errors: TaskFormErrors = {};
   if (length(d.title) === 0) errors.title = t("tasks.invalid.title");
   if (length(d.request) === 0) errors.request = t("tasks.invalid.request");
@@ -229,7 +241,8 @@ export function validateTask(d: TaskDraft, roots: string[]): TaskFormErrors {
   if (d.workspace === "") errors.workspace = t("tasks.invalid.workspace");
   else if (!roots.includes(d.workspace)) errors.workspace = t("tasks.error.workspace");
   if (d.model === OTHER_MODEL && !isModelId(d.customModel.trim())) errors.customModel = t("composer.badModel");
-  for (const k of ["rounds", "minutes", "tokens"] as const) {
+  if (cli && d.permission === "edit_and_run") errors.permission = t("tasks.invalid.cliNoShell");
+  for (const k of cli ? (["minutes"] as const) : (["rounds", "minutes", "tokens"] as const)) {
     const { min, max } = RANGES[k];
     const n = Number(d[k]);
     if (!/^\d+$/.test(d[k].trim()) || n < min || n > max) errors[k] = t("tasks.invalid.range", { min, max });
@@ -237,11 +250,15 @@ export function validateTask(d: TaskDraft, roots: string[]): TaskFormErrors {
   return errors;
 }
 
-export function toInput(d: TaskDraft, id: string | null): TaskInput {
+export function toInput(d: TaskDraft, id: string | null, cli = false): TaskInput {
   return {
     id, title: d.title.trim(), request: d.request.trim(), doneWhen: d.doneWhen.trim() || null,
     workspace: d.workspace, model: (d.model === OTHER_MODEL ? d.customModel.trim() : d.model) || null,
-    skill: d.skill || null, permission: d.permission,
-    limits: { maxRounds: Number(d.rounds), maxMinutes: Number(d.minutes), maxTokens: Number(d.tokens) },
+    skill: cli ? null : d.skill || null, permission: d.permission,
+    limits: {
+      maxRounds: cli ? RANGES.rounds.def : Number(d.rounds),
+      maxMinutes: Number(d.minutes),
+      maxTokens: cli ? RANGES.tokens.def : Number(d.tokens),
+    },
   };
 }

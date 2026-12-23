@@ -17,6 +17,9 @@ pub struct CliParser {
     malformed: u32,
     tools: HashMap<String, (String, Value)>,
     final_text: String,
+    /// From the `result` event, successful or not.
+    num_turns: Option<u32>,
+    usage: Option<Value>,
 }
 
 /// Mask anything that looks like an Anthropic key, and the userinfo of URLs
@@ -117,6 +120,16 @@ impl CliParser {
         &self.final_text
     }
 
+    /// Model turns reported by the `result` event, if it said so.
+    pub fn num_turns(&self) -> Option<u32> {
+        self.num_turns
+    }
+
+    /// Token usage reported by the `result` event, if any.
+    pub fn usage(&self) -> Option<&Value> {
+        self.usage.as_ref()
+    }
+
     pub fn feed_line(&mut self, line: &str) -> Vec<AgentEvent> {
         let line = line.trim();
         if line.is_empty() {
@@ -213,6 +226,8 @@ impl CliParser {
                 if let Some(id) = v.get("session_id").and_then(|s| s.as_str()) {
                     self.cli_session_id = Some(id.to_string());
                 }
+                self.num_turns = v.get("num_turns").and_then(|n| n.as_u64()).and_then(|n| u32::try_from(n).ok());
+                self.usage = v.get("usage").cloned().filter(|u| !u.is_null());
                 let text = mask_secrets(v.get("result").and_then(|r| r.as_str()).unwrap_or(""));
                 if v.get("is_error").and_then(|e| e.as_bool()).unwrap_or(false) {
                     let e = if looks_like_auth(&text) {
@@ -226,8 +241,7 @@ impl CliParser {
                     if !text.is_empty() && self.final_text.is_empty() {
                         self.final_text = text;
                     }
-                    let usage = v.get("usage").cloned().filter(|u| !u.is_null());
-                    out.push(AgentEvent::Done { session_id: String::new(), stop_reason: "end_turn".into(), rounds: 1, usage });
+                    out.push(AgentEvent::Done { session_id: String::new(), stop_reason: "end_turn".into(), rounds: 1, usage: self.usage.clone() });
                 }
             }
             _ => {}

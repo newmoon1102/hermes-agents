@@ -47,6 +47,7 @@
 .tform fieldset { min-width: 0; }
 .tform [aria-invalid="true"] { border-color: var(--danger); border-width: 2px; }
 .tform-request { min-height: 8rem; }
+.tform input[type="text"]:disabled { background: var(--surface-2); color: var(--muted); cursor: not-allowed; }
 .tform-hint { margin: 0; font-size: 0.85rem; }
 .tform-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr)); gap: 0 0.75rem; }
 .tform-folder { display: flex; flex-wrap: wrap; gap: 0.5rem; }
@@ -54,6 +55,8 @@
 .tform-choice { display: flex; gap: 0.6rem; align-items: flex-start; padding: 0.35rem 0; cursor: pointer; }
 .tform-choice input { flex: none; margin-top: 0.25rem; }
 .tform-choice > span { display: flex; flex-direction: column; min-width: 0; }
+.tform-choice-off { cursor: not-allowed; }
+.tform-choice-off strong { color: var(--muted); }
 .tform-choice .muted { font-size: 0.85rem; }
 /* Below the pane, so always in reach. */
 .tform-foot { flex: none; display: flex; flex-direction: column; gap: 0.5rem; max-height: 45%; overflow-y: auto; margin: 0 -6px; padding: 0.6rem 6px 6px; }

@@ -11,7 +11,7 @@ import { useStickToEnd } from "../hooks/useStickToEnd";
 import { t } from "../i18n/vi";
 import { pendingCallId } from "../state/agent";
 import { baseName } from "../state/composerOptions";
-import { changedFiles, elapsedText, formatTokens, isActive, PERMISSION_LABEL, reasonText, waitingAction } from "../state/tasks";
+import { changedFiles, elapsedText, formatTokens, isActive, permissionLabel, reasonText, waitingAction } from "../state/tasks";
 
 /** How long a waiting task may miss its card before it is fetched from the record (see below). */
 const CARD_GRACE_MS = 500;
@@ -21,7 +21,8 @@ interface Props {
   /** Shown when the task has no model of its own. */
   defaultModel: string | null;
   busy: boolean;
-  canRun: boolean;
+  /** The backend is the Claude Code CLI now (the record does not say which one ran the task). */
+  cli: boolean;
   actions: TaskActions;
   notice: string | null;
   error: CommandError | null;
@@ -39,7 +40,7 @@ function Fact({ title, className = "", children }: { title: string; className?: 
 }
 
 /** One task: its timeline (live, or from the saved session), the cards that wait for the user, and its facts. */
-export function TaskDetail({ task, defaultModel, busy, canRun, actions, notice, error, onBack }: Props) {
+export function TaskDetail({ task, defaultModel, busy, cli, actions, notice, error, onBack }: Props) {
   const { status, waiting, limits, runId, sessionId } = task;
   const agent = useAgent();
   const { state, attach, loadSession } = agent;
@@ -115,7 +116,7 @@ export function TaskDetail({ task, defaultModel, busy, canRun, actions, notice, 
   const elapsed = elapsedText(task.startedAt, task.finishedAt, now);
   const files = useMemo(() => changedFiles(state.items, task.workspace), [state.items, task.workspace]);
   const compacted = state.items.some((i) => i.kind === "summary");
-  const reason = active ? null : reasonText(task.stopReason);
+  const reason = active ? null : reasonText(task.stopReason, cli);
 
   const empty = status === "queued" ? t("tasks.detail.queued")
     : loading ? t("common.loading")
@@ -137,7 +138,7 @@ export function TaskDetail({ task, defaultModel, busy, canRun, actions, notice, 
             <button type="button" className="btn btn-danger" disabled={busy} onClick={() => actions.onStop(task)}>{t("tasks.stop")}</button>
           )}
           {!active && (
-            <button type="button" className="btn" disabled={busy || !canRun} onClick={() => actions.onRun(task)}>{t("tasks.runAgain")}</button>
+            <button type="button" className="btn" disabled={busy} onClick={() => actions.onRun(task)}>{t("tasks.runAgain")}</button>
           )}
           {actions.onContinue && (
             <button
@@ -158,13 +159,15 @@ export function TaskDetail({ task, defaultModel, busy, canRun, actions, notice, 
         <li className="badge" title={task.workspace}>{t("tasks.detail.folder", { name: baseName(task.workspace) })}</li>
         {model && <li className="badge">{t("tasks.detail.model", { name: model })}</li>}
         {task.skill && <li className="badge">{t("tasks.detail.skill", { name: task.skill })}</li>}
-        <li className="badge">{t("tasks.detail.permission", { name: t(PERMISSION_LABEL[task.permission]) })}</li>
-        <li className="badge">{t("tasks.detail.round", { n: task.rounds, max: limits.maxRounds })}</li>
+        <li className="badge">{t("tasks.detail.permission", { name: t(permissionLabel(task.permission, cli)) })}</li>
+        {!cli && <li className="badge">{t("tasks.detail.round", { n: task.rounds, max: limits.maxRounds })}</li>}
         {elapsed && <li className="badge">{t(active ? "tasks.detail.elapsedLive" : "tasks.detail.elapsedEnded", { time: elapsed })}</li>}
-        <li className="badge">{t("tasks.detail.tokens", { n: formatTokens(task.tokensIn + task.tokensOut), max: formatTokens(limits.maxTokens) })}</li>
+        {!cli && <li className="badge">{t("tasks.detail.tokens", { n: formatTokens(task.tokensIn + task.tokensOut), max: formatTokens(limits.maxTokens) })}</li>}
+        {/* No maximum with the CLI, and nothing to show until it reports its usage at the end. */}
+        {cli && task.rounds > 0 && <li className="badge">{t("tasks.progressCli", { n: task.rounds, tokens: formatTokens(task.tokensIn + task.tokensOut) })}</li>}
       </ul>
 
-      {!active && !canRun && <p className="notice notice-warn" role="note">{t("tasks.cliBackend")}</p>}
+      {cli && <p className="notice notice-warn" role="note">{t("tasks.cliNotice")}</p>}
       {notice && <p className="notice" role="status">{notice}</p>}
       {error && <TaskError error={error} />}
       {loadError && <ErrorPanel error={loadError} onRetry={() => setAttempt((n) => n + 1)} />}

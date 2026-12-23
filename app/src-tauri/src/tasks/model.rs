@@ -3,7 +3,7 @@
 use crate::agent::{check_invoked_skill, SkillStore};
 use crate::commands::agent::{model_ok, settings_for_workspace, WORKSPACE_NOT_ALLOWED};
 use crate::error::{err, CmdResult};
-use crate::model::{AppSettings, ErrorCode};
+use crate::model::{AppSettings, Backend, ErrorCode};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::ops::RangeInclusive;
@@ -26,6 +26,9 @@ pub const STOP_APP_CLOSED: &str = "app_closed";
 pub const STOP_MAX_ROUNDS: &str = "max_rounds";
 pub const STOP_MAX_MINUTES: &str = "max_minutes";
 pub const STOP_MAX_TOKENS: &str = "max_tokens";
+/// Stable marker in `CommandError.detail` (and in the stop reason `error:<marker>`): `edit_and_run` needs the API
+/// backend, the Claude Code CLI gets no shell.
+pub const TASK_CLI_NO_SHELL: &str = "task_cli_no_shell";
 /// `TaskWaiting.event` is left out when it is larger than this (serialized bytes).
 pub const WAITING_EVENT_MAX: usize = 64 * 1024;
 
@@ -197,6 +200,14 @@ pub fn check_workspace(settings: &AppSettings, workspace: &str) -> CmdResult<()>
     settings_for_workspace(settings.clone(), Some(workspace)).map(|_| ())
 }
 
+/// Whether the current backend can give a task this permission.
+pub fn check_permission(settings: &AppSettings, permission: TaskPermission) -> CmdResult<()> {
+    if settings.backend == Backend::ClaudeCode && permission == TaskPermission::EditAndRun {
+        return Err(err(ErrorCode::EConfig, "a task on the Claude Code CLI backend cannot run commands; choose another permission or the API backend").with_detail(TASK_CLI_NO_SHELL));
+    }
+    Ok(())
+}
+
 /// Checks every field. Returns the input as it is stored: texts trimmed, blank optional fields `None`, `limits` set.
 pub fn validate_input(input: &TaskInput, settings: &AppSettings, skills: &dyn SkillStore) -> CmdResult<TaskInput> {
     let title = text("title", &input.title, 1, TITLE_MAX)?;
@@ -207,6 +218,7 @@ pub fn validate_input(input: &TaskInput, settings: &AppSettings, skills: &dyn Sk
     in_range("maxMinutes", limits.max_minutes, &MINUTES_RANGE)?;
     in_range("maxTokens", limits.max_tokens, &TOKENS_RANGE)?;
     check_workspace(settings, &input.workspace)?;
+    check_permission(settings, input.permission)?;
     let model = non_blank(&input.model);
     if model.as_deref().is_some_and(|m| !model_ok(m)) {
         return Err(err(ErrorCode::EConfig, "model name has invalid characters"));

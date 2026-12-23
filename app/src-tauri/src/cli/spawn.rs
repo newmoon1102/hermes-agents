@@ -5,6 +5,7 @@ use super::stream::{mask_secrets, CliParser};
 use crate::agent::{AgentEvent, AgentSink, RunKind};
 use crate::error::err;
 use crate::model::*;
+use crate::tasks::TaskPermission;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
@@ -94,9 +95,14 @@ pub fn build_env<I: IntoIterator<Item = (String, String)>>(vars: I) -> Vec<(Stri
     vars.into_iter().filter(|(k, _)| FORWARD.contains(&k.to_ascii_uppercase().as_str()) && !is_secret_name(k)).collect()
 }
 
-/// Scheduled runs are always read-only.
+/// Scheduled runs are always read-only. A task follows its own permission, not the `cliMode` setting; the task runner
+/// never starts an `edit_and_run` task on the CLI, so that level gets the narrower mode here.
 pub fn effective_mode(kind: RunKind, mode: CliMode) -> CliMode {
-    if kind == RunKind::Scheduled { CliMode::ReadOnly } else { mode }
+    match kind {
+        RunKind::Interactive => mode,
+        RunKind::Task(TaskPermission::Edit) => CliMode::AcceptEdits,
+        RunKind::Scheduled | RunKind::Task(TaskPermission::ReadOnly | TaskPermission::EditAndRun) => CliMode::ReadOnly,
+    }
 }
 
 /// Exact argument list (contract section 3). `extra_dirs` are the allowed roots after the first.
@@ -279,6 +285,9 @@ pub struct CliOutcome {
     pub cli_session_id: Option<String>,
     pub final_text: String,
     pub ok: bool,
+    /// Turns and token usage from the `result` event, when it reported them.
+    pub num_turns: Option<u32>,
+    pub usage: Option<serde_json::Value>,
 }
 
 fn cap_tail(s: &str, max: usize) -> String {
@@ -358,7 +367,9 @@ pub async fn run_cli(run: &CliRun<'_>, sink: &dyn AgentSink) -> CliOutcome {
         Ok(p) => p,
         Err(e) => return fail(sink, e),
     };
-    let extra: Vec<String> = roots.iter().skip(1).map(|s| s.to_string()).collect();
+    // The first folder is the working directory. A task names its (only) folder explicitly as well.
+    let skip = if matches!(run.kind, RunKind::Task(_)) { 0 } else { 1 };
+    let extra: Vec<String> = roots.iter().skip(skip).map(|s| s.to_string()).collect();
     let args = build_args(effective_mode(run.kind, run.settings.cli_mode), run.model, run.resume, &extra);
     let mut child = match spawn_child(&prog, &args, Some(&cwd), true) {
         Ok(c) => c,
@@ -469,7 +480,13 @@ pub async fn run_cli(run: &CliRun<'_>, sink: &dyn AgentSink) -> CliOutcome {
         failed = true;
         sink.emit(ev);
     }
-    CliOutcome { cli_session_id: parser.cli_session_id().map(|s| s.to_string()), final_text: parser.final_text().to_string(), ok: !failed }
+    CliOutcome {
+        cli_session_id: parser.cli_session_id().map(|s| s.to_string()),
+        final_text: parser.final_text().to_string(),
+        ok: !failed,
+        num_turns: parser.num_turns(),
+        usage: parser.usage().cloned(),
+    }
 }
 
 #[cfg(test)]
@@ -510,6 +527,15 @@ mod tests {
     fn scheduled_runs_are_read_only() {
         assert_eq!(effective_mode(RunKind::Scheduled, CliMode::AcceptEdits), CliMode::ReadOnly);
         assert_eq!(effective_mode(RunKind::Interactive, CliMode::AcceptEdits), CliMode::AcceptEdits);
+    }
+
+    #[test]
+    fn a_task_follows_its_permission_whatever_the_setting_says() {
+        for setting in [CliMode::ReadOnly, CliMode::AcceptEdits] {
+            assert_eq!(effective_mode(RunKind::Task(TaskPermission::ReadOnly), setting), CliMode::ReadOnly);
+            assert_eq!(effective_mode(RunKind::Task(TaskPermission::Edit), setting), CliMode::AcceptEdits);
+            assert_eq!(effective_mode(RunKind::Task(TaskPermission::EditAndRun), setting), CliMode::ReadOnly);
+        }
     }
 
     #[test]

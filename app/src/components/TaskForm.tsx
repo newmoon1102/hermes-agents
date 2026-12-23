@@ -15,6 +15,11 @@ const PERMISSIONS: { value: TaskPermission; label: ViKey; note: ViKey }[] = [
   { value: "edit", label: "tasks.permission.edit", note: "tasks.permission.editNote" },
   { value: "edit_and_run", label: "tasks.permission.editAndRun", note: "tasks.permission.editAndRunNote" },
 ];
+/** What differs with the Claude Code CLI: it applies edits by itself and has no shell. */
+const CLI_PERMISSIONS: Partial<Record<TaskPermission, { label?: ViKey; note: ViKey; disabled?: boolean }>> = {
+  edit: { label: "tasks.permission.editCli", note: "tasks.permission.editCliNote" },
+  edit_and_run: { note: "tasks.permission.runCliNote", disabled: true },
+};
 const LIMIT_FIELDS: { field: "rounds" | "minutes" | "tokens"; label: ViKey }[] = [
   { field: "rounds", label: "tasks.form.rounds" },
   { field: "minutes", label: "tasks.form.minutes" },
@@ -53,7 +58,7 @@ export function TaskForm({ initial, settings, onSettings, run, onDone, onCancel 
   const [pickError, setPickError] = useState<CommandError | null>(null);
   const skills = useLoad(skillsList, []);
   const formRef = useRef<HTMLFormElement>(null);
-  const errors = tried > 0 ? validateTask(d, roots) : {};
+  const errors = tried > 0 ? validateTask(d, roots, cli) : {};
   const latest = useRef(settings);
   latest.current = settings;
 
@@ -67,14 +72,14 @@ export function TaskForm({ initial, settings, onSettings, run, onDone, onCancel 
   const save = async (assign: boolean) => {
     if (busyRef.current) return;
     setError(null);
-    if (Object.keys(validateTask(d, roots)).length > 0) {
+    if (Object.keys(validateTask(d, roots, cli)).length > 0) {
       setTried((n) => n + 1);
       return;
     }
     busyRef.current = true;
     setBusy(true);
     try {
-      const saved = await run(() => taskSave(toInput(d, id)));
+      const saved = await run(() => taskSave(toInput(d, id, cli)));
       setId(saved.id); // a second try updates this draft instead of adding another
       if (assign) await run(() => taskSubmit(saved.id));
       onDone(assign ? "assigned" : "saved");
@@ -160,19 +165,23 @@ export function TaskForm({ initial, settings, onSettings, run, onDone, onCancel 
             <div className="field">
               <label htmlFor={`${uid}-model`}>{t("composer.model")}</label>
               <select id={`${uid}-model`} value={d.model} onChange={(e) => set({ model: e.target.value })}>
-                <option value="">{t("composer.defaultModel", { model: settings.anthropicModel })}</option>
+                <option value="">{cli ? t("tasks.form.cliModel") : t("composer.defaultModel", { model: settings.anthropicModel })}</option>
                 {MODEL_PRESETS.map((m) => <option key={m} value={m}>{m}</option>)}
                 <option value={OTHER_MODEL}>{t("composer.otherModel")}</option>
               </select>
             </div>
             <div className="field">
               <label htmlFor={`${uid}-skill`}>{t("tasks.form.skill")}</label>
-              <select id={`${uid}-skill`} value={d.skill} onChange={(e) => set({ skill: e.target.value })}>
+              <select
+                id={`${uid}-skill`} value={cli ? "" : d.skill} disabled={cli} aria-describedby={cli ? `${uid}-skill-hint` : undefined}
+                onChange={(e) => set({ skill: e.target.value })}
+              >
                 <option value="">{t("tasks.form.noSkill")}</option>
                 {d.skill !== "" && !skillNames.includes(d.skill) && <option value={d.skill}>{d.skill}</option>}
                 {skillNames.map((n) => <option key={n} value={n}>{n}</option>)}
               </select>
-              {skills.status === "error" && <p className="field-error" role="alert">{t("tasks.form.skillsFailed")}</p>}
+              {cli && <p id={`${uid}-skill-hint`} className="muted tform-hint">{t("tasks.form.skillCli")}</p>}
+              {!cli && skills.status === "error" && <p className="field-error" role="alert">{t("tasks.form.skillsFailed")}</p>}
             </div>
           </div>
           {d.model === OTHER_MODEL && field("customModel", "composer.customModel", (p) => (
@@ -180,12 +189,16 @@ export function TaskForm({ initial, settings, onSettings, run, onDone, onCancel 
           ))}
         </div>
         <div className="tform-side">
-          <fieldset>
+          {/* A draft may hold a level the CLI refuses. It is not changed silently: "edit" applies edits unasked there. */}
+          <fieldset
+            role="radiogroup" tabIndex={-1} aria-invalid={errors.permission !== undefined}
+            aria-describedby={errors.permission && `${uid}-permission-err`}
+          >
             <legend>{t("tasks.form.permission")}</legend>
-            {PERMISSIONS.map(({ value, label, note }) => (
-              <label key={value} className="tform-choice">
+            {PERMISSIONS.map((p) => ({ ...p, disabled: false, ...(cli && CLI_PERMISSIONS[p.value]) })).map(({ value, label, note, disabled }) => (
+              <label key={value} className={`tform-choice${disabled ? " tform-choice-off" : ""}`}>
                 <input
-                  type="radio" name={`${uid}-permission`} checked={d.permission === value}
+                  type="radio" name={`${uid}-permission`} checked={d.permission === value} disabled={disabled}
                   aria-labelledby={`${uid}-${value}`} aria-describedby={`${uid}-${value}-note`}
                   onChange={() => set({ permission: value })}
                 />
@@ -195,24 +208,31 @@ export function TaskForm({ initial, settings, onSettings, run, onDone, onCancel 
                 </span>
               </label>
             ))}
+            {errors.permission && <p id={`${uid}-permission-err`} className="field-error">{errors.permission}</p>}
             <div role="status">
-              {d.permission === "edit_and_run" && <p className="notice notice-warn">{t("tasks.permission.runWarning")}</p>}
+              {!cli && d.permission === "edit_and_run" && <p className="notice notice-warn">{t("tasks.permission.runWarning")}</p>}
             </div>
           </fieldset>
           <fieldset>
             <legend>{t("tasks.form.limits")}</legend>
-            {LIMIT_FIELDS.map(({ field: name, label }) => (
-              <div key={name}>
-                {field(name, label, (p) => (
-                  <input {...p} type="text" inputMode="numeric" autoComplete="off" value={d[name]} onChange={(e) => set({ [name]: e.target.value })} />
-                ), "tasks.form.range")}
-              </div>
-            ))}
+            {LIMIT_FIELDS.map(({ field: name, label }) => {
+              const off = cli && name !== "minutes"; // shows the default, which is what is saved
+              return (
+                <div key={name}>
+                  {field(name, label, (p) => (
+                    <input
+                      {...p} type="text" inputMode="numeric" autoComplete="off" disabled={off}
+                      value={off ? RANGES[name].def : d[name]} onChange={(e) => set({ [name]: e.target.value })}
+                    />
+                  ), off ? "tasks.form.limitCli" : "tasks.form.range")}
+                </div>
+              );
+            })}
           </fieldset>
         </div>
       </div>
       <div className="tform-foot">
-        {cli && <p id={`${uid}-cli`} className="notice notice-warn">{t("tasks.cliBackend")}</p>}
+        {cli && <p id={`${uid}-cli`} className="notice notice-warn">{t("tasks.cliNotice")}</p>}
         {error && <TaskError error={error} note={id !== null && id !== initial?.id ? t("tasks.form.keptDraft") : undefined} />}
         {Object.keys(errors).length > 0 && <p className="field-error" role="alert">{t("tasks.form.fixErrors")}</p>}
         <div className="tform-bar">
@@ -220,7 +240,7 @@ export function TaskForm({ initial, settings, onSettings, run, onDone, onCancel 
           <button type="button" className="btn" disabled={busy} onClick={onCancel}>{t("common.cancel")}</button>
           <button type="button" className="btn" disabled={busy} onClick={() => void save(false)}>{t("tasks.form.saveDraft")}</button>
           <button
-            type="button" className="btn btn-primary" disabled={busy || cli}
+            type="button" className="btn btn-primary" disabled={busy}
             aria-describedby={cli ? `${uid}-cli` : undefined} onClick={() => void save(true)}
           >
             {t("tasks.form.assign")}

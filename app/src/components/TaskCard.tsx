@@ -25,12 +25,13 @@ function when(iso: string | null): string {
   return Number.isNaN(d.getTime()) ? "" : d.toLocaleString("vi-VN", { dateStyle: "short", timeStyle: "short" });
 }
 
-export function TaskCard({ task, defaultModel, busy, canRun, actions }: {
+export function TaskCard({ task, defaultModel, busy, cli, actions }: {
   task: TaskRecord;
   /** Shown when the task has no model of its own. */
   defaultModel: string | null;
   busy: boolean;
-  canRun: boolean;
+  /** The backend is the Claude Code CLI now: no round and token limits, and their counts come only at the end. */
+  cli: boolean;
   actions: TaskActions;
 }) {
   const titleId = useId();
@@ -39,15 +40,15 @@ export function TaskCard({ task, defaultModel, busy, canRun, actions }: {
   const active = isActive(status);
   const ended = !draft && !active;
   const model = task.model ?? defaultModel;
-  const counters = t("tasks.progress", {
+  const counters = cli && active && task.rounds === 0 ? t("tasks.progressCliLater") : t(cli ? "tasks.progressCli" : "tasks.progress", {
     n: task.rounds, max: limits.maxRounds, tokens: formatTokens(task.tokensIn + task.tokensOut),
   });
-  const reason = ended ? reasonText(task.stopReason) : null;
+  const reason = ended ? reasonText(task.stopReason, cli) : null;
 
-  const button = (key: ViKey, action: ((task: TaskRecord) => void) | undefined, kind = "", disabled = false) => action && (
+  const button = (key: ViKey, action: ((task: TaskRecord) => void) | undefined, kind = "") => action && (
     <button
       type="button" className={`btn ${kind}`} aria-label={`${t(key)}: ${task.title}`}
-      disabled={busy || disabled} onClick={() => action(task)}
+      disabled={busy} onClick={() => action(task)}
     >
       {t(key)}
     </button>
@@ -63,7 +64,7 @@ export function TaskCard({ task, defaultModel, busy, canRun, actions }: {
         <span className="badge" title={task.workspace}>{baseName(task.workspace)}</span>
         {model && <span className="badge">{model}</span>}
       </div>
-      {status === "running" && (
+      {status === "running" && !cli && (
         <progress max={limits.maxRounds} value={Math.min(task.rounds, limits.maxRounds)} aria-label={t("tasks.progressLabel")} />
       )}
       {(status === "running" || status === "waiting" || ended) && <p className="muted">{counters}</p>}
@@ -75,7 +76,7 @@ export function TaskCard({ task, defaultModel, busy, canRun, actions }: {
       <div className="tcard-actions">
         {draft ? button("tasks.editDraft", actions.onEdit) : button(openKey(task), actions.onOpen, status === "waiting" ? "btn-primary" : "")}
         {active && button("tasks.stop", actions.onStop, "btn-danger")}
-        {ended && button("tasks.runAgain", actions.onRun, "", !canRun)}
+        {ended && button("tasks.runAgain", actions.onRun)}
         {ended && button("tasks.continue", actions.onContinue)}
         {!active && button("tasks.archive", actions.onArchive)}
       </div>

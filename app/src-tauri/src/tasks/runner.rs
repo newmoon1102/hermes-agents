@@ -1,11 +1,17 @@
 //! Runs queued tasks in the background, each as a normal agent run (`RunKind::Task`): registered in `AppState::runs`,
 //! `agent:*` events with its run id, approvals and `ask_user` through the same registry, session `task-<id>`.
+//! With the Claude Code CLI backend a task is one CLI turn instead (`run_cli_recorded`): the CLI applies edits itself,
+//! so the task never waits for the user, and only `maxMinutes` is enforced (the CLI has no round or token limit and
+//! reports its totals at the end). The backend is read when the run starts; a running task keeps the one it has.
 //! At most `MAX_RUNNING` at a time, and one task that may change files per folder. The queue is in memory only.
 
-use super::{check_workspace, TaskControl, TaskPermission, TaskRecord, TaskStatus, TaskStore, TaskUpdate, TaskWaiting, TaskWaitingKind};
-use super::{STOP_MAX_MINUTES, STOP_MAX_ROUNDS, STOP_MAX_TOKENS, WAITING_EVENT_MAX};
+use super::{check_permission, check_workspace, TaskControl, TaskPermission, TaskRecord, TaskStatus, TaskStore, TaskUpdate, TaskWaiting, TaskWaitingKind};
+use super::{STOP_MAX_MINUTES, STOP_MAX_ROUNDS, STOP_MAX_TOKENS, TASK_CLI_NO_SHELL, WAITING_EVENT_MAX};
 use crate::agent::approval::{Approvals, SessionAllow};
 use crate::agent::{check_invoked_skill, input_tokens, run_agent, to_wire, AgentEnv, AgentEvent, AgentSink, RunHandle, RunKind, RunParams, RunSummary};
+use crate::cli::spawn::is_valid_cli_session_id;
+use crate::cli::stream::mask_secrets;
+use crate::cli::{run_cli_recorded, CliEnv, RecordedRun};
 use crate::commands::agent::{model_ok, session_busy, settings_for_workspace, stop_run};
 use crate::error::{err, redact, CmdResult};
 use crate::fs_guard::is_within;
@@ -32,6 +38,10 @@ pub trait TaskHost: Send + Sync {
     fn settings(&self) -> AppSettings;
     /// The environment of one run on `settings`, which the runner has already narrowed to the task.
     fn env(&self, settings: AppSettings) -> CmdResult<AgentEnv>;
+    /// What a run on the Claude Code CLI backend records to. Default: this host has no CLI backend.
+    fn cli_env(&self) -> CmdResult<CliEnv> {
+        Err(err(ErrorCode::EConfig, "the Claude Code CLI backend is not available here"))
+    }
     /// Where the `agent:*` events of a run go.
     fn sink(&self, run_id: &str) -> Arc<dyn AgentSink>;
     /// Send `task:update`.
@@ -44,6 +54,12 @@ type Runs = Arc<Mutex<HashMap<String, RunHandle>>>;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// A checked run, ready to start on one of the two backends.
+enum Job {
+    Api(Box<AgentEnv>, RunParams),
+    Cli { env: CliEnv, settings: Box<AppSettings>, kind: RunKind, session_id: String, text: String, model: Option<String> },
 }
 
 struct QueuedTask {
@@ -191,12 +207,12 @@ impl Inner {
                 sink.emit(AgentEvent::Status(RunState::Error));
                 end
             }
-            Ok((env, params)) => {
+            Ok(job) => {
                 let limit = self.minute * t.limits.max_minutes;
-                let work = tokio::time::timeout(limit, run_agent(&env, &params, sink.as_ref(), approvals));
+                let work = tokio::time::timeout(limit, job.run(sink.as_ref(), approvals));
                 match AssertUnwindSafe(work).catch_unwind().await {
-                    Ok(Ok(Ok(summary))) => End::from_summary(summary, &env.key),
-                    Ok(Ok(Err(e))) => End::failed(&e),
+                    Ok(Ok(end)) => end,
+                    // The run is already dropped here, and with it a CLI process and its children.
                     Ok(Err(_)) => {
                         approvals.clear();
                         sink.emit(AgentEvent::Status(RunState::Stopped));
@@ -216,13 +232,14 @@ impl Inner {
     }
 
     /// Everything is checked again against the current settings, which may have changed while the task was queued.
-    fn prepare(&self, t: &TaskRecord, run_id: &str, previous_stop: Option<String>) -> CmdResult<(AgentEnv, RunParams)> {
+    fn prepare(&self, t: &TaskRecord, run_id: &str, previous_stop: Option<String>) -> CmdResult<Job> {
         let settings = self.host.settings();
-        if settings.backend == Backend::ClaudeCode {
-            return Err(err(ErrorCode::EConfig, "tasks need the Anthropic API backend; change it in Settings"));
-        }
         check_workspace(&settings, &t.workspace)?;
+        check_permission(&settings, t.permission)?;
         let mut settings = settings_for_workspace(settings, Some(&t.workspace))?;
+        if settings.backend == Backend::ClaudeCode {
+            return self.prepare_cli(t, settings, previous_stop);
+        }
         settings.max_tool_rounds = t.limits.max_rounds;
         let model = t.model.clone().unwrap_or_else(|| settings.anthropic_model.clone());
         if !model_ok(&model) {
@@ -236,12 +253,43 @@ impl Inner {
         }
         let has_history = env.sessions.load(&t.session_id)?.is_some_and(|m| !m.is_empty());
         let text = if has_history {
-            format!("Continue: previous run stopped because {}", previous_stop.as_deref().unwrap_or("unknown"))
+            continue_message(previous_stop.as_deref())
         } else {
             first_message(t)
         };
         let params = RunParams { run_id: run_id.to_string(), session_id: t.session_id.clone(), kind: RunKind::Task(t.permission), text, model, invoked_skill: t.skill.clone() };
-        Ok((env, params))
+        Ok(Job::Api(Box::new(env), params))
+    }
+
+    /// As in chat, the CLI picks its own model unless the task names one, and the task's skill is not used.
+    fn prepare_cli(&self, t: &TaskRecord, settings: AppSettings, previous_stop: Option<String>) -> CmdResult<Job> {
+        if t.model.as_deref().is_some_and(|m| !model_ok(m)) {
+            return Err(err(ErrorCode::EConfig, "model name has invalid characters"));
+        }
+        let env = self.host.cli_env()?;
+        let text = match env.sessions.get(&t.session_id)? {
+            Some(s) if s.cli_session_id.as_deref().is_some_and(is_valid_cli_session_id) => continue_message(previous_stop.as_deref()),
+            // Earlier runs left no CLI conversation to resume (API backend, or a failed resume): the CLI knows nothing yet.
+            Some(s) if !s.messages.is_empty() => {
+                format!("{}\n\nAn earlier run of this task stopped because {}. Its conversation is not available to you; check what is already done.", first_message(t), previous_stop.as_deref().unwrap_or("unknown"))
+            }
+            _ => first_message(t),
+        };
+        Ok(Job::Cli { env, settings: Box::new(settings), kind: RunKind::Task(t.permission), session_id: t.session_id.clone(), text, model: t.model.clone() })
+    }
+}
+
+impl Job {
+    async fn run(&self, sink: &dyn AgentSink, approvals: &Approvals) -> End {
+        match self {
+            Job::Api(env, params) => match run_agent(env, params, sink, approvals).await {
+                Ok(summary) => End::from_summary(summary, &env.key),
+                Err(e) => End::failed(&e),
+            },
+            Job::Cli { env, settings, kind, session_id, text, model } => {
+                End::from_cli(run_cli_recorded(env, settings, *kind, session_id, text, model.as_deref(), sink).await)
+            }
+        }
     }
 }
 
@@ -260,6 +308,10 @@ fn first_message(t: &TaskRecord) -> String {
     format!("{}\n\n{}{done}", t.title, t.request)
 }
 
+fn continue_message(previous_stop: Option<&str>) -> String {
+    format!("Continue: previous run stopped because {}", previous_stop.unwrap_or("unknown"))
+}
+
 /// How a run ended, as recorded.
 struct End {
     status: TaskStatus,
@@ -274,10 +326,26 @@ impl End {
         End { status: TaskStatus::Stopped, reason: reason.into(), final_text: None, usage: None }
     }
 
-    /// Only the error code is stored; messages and details can quote response bodies.
+    /// Only the error code (or our own marker) is stored; messages and details can quote response bodies.
     fn failed(e: &CommandError) -> Self {
-        let code = serde_json::to_value(e.code).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_else(|| "internal".into());
+        let marker = e.detail.as_deref().filter(|d| *d == TASK_CLI_NO_SHELL).map(str::to_string);
+        let code = marker.or_else(|| serde_json::to_value(e.code).ok().and_then(|v| v.as_str().map(str::to_string))).unwrap_or_else(|| "internal".into());
         End { status: TaskStatus::Failed, reason: format!("error:{code}"), final_text: None, usage: None }
+    }
+
+    /// The totals come from the CLI's `result` event; what it does not report stays 0.
+    fn from_cli(r: RecordedRun) -> Self {
+        let o = r.outcome;
+        let usage = Some(totals(o.num_turns.unwrap_or(0), o.usage.as_ref().and_then(Value::as_object).unwrap_or(&Map::new())));
+        let end = match r.error {
+            Some(e) => End::failed(&e),
+            None if !o.ok => End::failed(&err(ErrorCode::EProtocol, "the Claude Code run did not complete")),
+            None => {
+                let final_text = Some(mask_secrets(&o.final_text)).filter(|t| !t.trim().is_empty());
+                End { status: TaskStatus::Done, reason: "end_turn".into(), final_text, usage: None }
+            }
+        };
+        End { usage, ..end }
     }
 
     fn from_summary(s: RunSummary, key: &str) -> Self {
