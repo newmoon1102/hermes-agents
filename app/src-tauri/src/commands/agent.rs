@@ -1,14 +1,15 @@
 //! Agent run commands: start (`agent_send`), stop and approve. The run itself lives in `crate::agent`.
 
 use crate::agent::approval::Approvals;
-use crate::agent::{run_agent, to_wire, AgentEnv, AgentEvent, AgentSink, RunHandle, RunKind, RunParams};
+use crate::agent::{run_agent, to_wire, AgentEnv, AgentEvent, AgentSink, RunHandle, RunKind, RunParams, TASK_SESSION_PREFIX};
 use crate::anthropic::AnthropicConfig;
 use crate::error::{err, CmdResult};
 use crate::model::*;
 use crate::secrets;
 use crate::state::AppState;
 use crate::util::now_rfc3339;
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 /// Emits the contract's `agent:*` events to the webview.
@@ -24,14 +25,19 @@ impl AgentSink for TauriSink {
     }
 }
 
-/// `propose_change` target in the app: the Inbox service (parse, store, audit `import`).
-struct InboxSink(AppHandle);
+/// `propose_change` target in the app: the Inbox service (parse, store, audit `import`). `assign_task` goes to the
+/// task commands.
+pub(super) struct InboxSink(pub(super) AppHandle);
 
 impl crate::agent::ProposalSink for InboxSink {
     fn submit(&self, source: &str, markdown: &str) -> CmdResult<usize> {
         let state = self.0.state::<AppState>();
         let doc = state.proposals().import_bytes(source, markdown.as_bytes())?;
         Ok(doc.blocks.len())
+    }
+
+    fn tasks(&self) -> Option<&dyn crate::tasks::TaskAssigner> {
+        Some(self)
     }
 }
 
@@ -68,6 +74,48 @@ pub fn settings_for_workspace(mut settings: AppSettings, workspace: Option<&str>
     }
 }
 
+/// The environment of an API run on the app's stores. `settings` are the run's own (already narrowed) settings.
+pub fn api_env(app: &AppHandle, settings: AppSettings, key: String, brave_key: Option<String>) -> AgentEnv {
+    let state = app.state::<AppState>();
+    AgentEnv {
+        cfg: AnthropicConfig::from_settings(&settings),
+        key,
+        agent_home: state.agent_home.clone(),
+        settings,
+        sessions: state.sessions.clone(),
+        memory: state.memory.clone(),
+        skills: state.skills.clone(),
+        clock: state.clock.clone(),
+        session_allow: state.session_allow.clone(),
+        audit: state.audit.clone(),
+        protected: state.protected_paths(),
+        brave_key,
+        brave_base: None,
+        proposals: Arc::new(InboxSink(app.clone())),
+    }
+}
+
+/// The Anthropic key of a run, or the error that tells the user to add one.
+pub fn anthropic_key() -> CmdResult<String> {
+    secrets::get(SecretSlotName::AnthropicKey).ok_or_else(|| err(ErrorCode::EConfig, "No Anthropic API key. Add one in Settings or set ANTHROPIC_API_KEY."))
+}
+
+/// Whether a live run (chat or task) uses `session_id`.
+pub fn session_busy(runs: &HashMap<String, RunHandle>, session_id: &str) -> bool {
+    runs.values().any(|r| r.session_id == session_id && !r.task.inner().is_finished())
+}
+
+/// Abort a registered run: its HTTP stream closes, any child shell is killed (kill_on_drop) and pending approvals
+/// are dropped. Aborted first, so a call waiting for approval cannot go on as "denied by the user". False when the
+/// run is not registered (any more).
+pub fn stop_run(runs: &Mutex<HashMap<String, RunHandle>>, run_id: &str) -> bool {
+    let Some(h) = runs.lock().unwrap_or_else(|p| p.into_inner()).remove(run_id) else { return false };
+    h.task.abort();
+    h.approvals.clear();
+    h.sink.emit(AgentEvent::Status(RunState::Stopped));
+    true
+}
+
 /// Shared by `agent_send` and (T5) the scheduler: validate, resolve the key, register the run, start it.
 pub fn start_run(app: &AppHandle, kind: RunKind, req: AgentSendRequest) -> CmdResult<AgentStarted> {
     let state = app.state::<AppState>();
@@ -79,8 +127,7 @@ pub fn start_run(app: &AppHandle, kind: RunKind, req: AgentSendRequest) -> CmdRe
     if settings.backend == Backend::ClaudeCode {
         return start_cli_run(app, kind, req, settings);
     }
-    let key = secrets::get(SecretSlotName::AnthropicKey)
-        .ok_or_else(|| err(ErrorCode::EConfig, "No Anthropic API key. Add one in Settings or set ANTHROPIC_API_KEY."))?;
+    let key = anthropic_key()?;
     let model = req.model.clone().filter(|m| !m.trim().is_empty()).unwrap_or_else(|| settings.anthropic_model.clone());
     if !model_ok(&model) {
         return Err(err(ErrorCode::EConfig, "model name is empty or has invalid characters"));
@@ -103,7 +150,7 @@ pub fn start_run(app: &AppHandle, kind: RunKind, req: AgentSendRequest) -> CmdRe
     let run_id = uuid::Uuid::new_v4().to_string();
     {
         let runs = state.runs.lock().unwrap_or_else(|p| p.into_inner());
-        if runs.values().any(|r| r.session_id == session_id && !r.task.inner().is_finished()) {
+        if session_busy(&runs, &session_id) {
             return Err(err(ErrorCode::EBusy, "this session already has a run in progress"));
         }
     }
@@ -111,22 +158,7 @@ pub fn start_run(app: &AppHandle, kind: RunKind, req: AgentSendRequest) -> CmdRe
     // An unreadable keychain must not silently switch from Brave (approval) to Anthropic's search (none):
     // the run does not start and the message says what to fix.
     let brave_key = brave_key_for_run(settings_web_search, || secrets::get_checked(SecretSlotName::BraveKey))?;
-    let env = AgentEnv {
-        cfg: AnthropicConfig::from_settings(&settings),
-        key,
-        agent_home: state.agent_home.clone(),
-        settings,
-        sessions: state.sessions.clone(),
-        memory: state.memory.clone(),
-        skills: state.skills.clone(),
-        clock: state.clock.clone(),
-        session_allow: state.session_allow.clone(),
-        audit: state.audit.clone(),
-        protected: state.protected_paths(),
-        brave_key,
-        brave_base: None,
-        proposals: Arc::new(InboxSink(app.clone())),
-    };
+    let env = api_env(app, settings, key, brave_key);
     let params = RunParams { run_id: run_id.clone(), session_id: session_id.clone(), kind, text: req.text, model, invoked_skill };
     let sink: Arc<dyn AgentSink> = Arc::new(TauriSink { app: app.clone(), run_id: run_id.clone() });
     let approvals = Arc::new(Approvals::new());
@@ -171,7 +203,7 @@ fn start_cli_run(app: &AppHandle, kind: RunKind, req: AgentSendRequest, settings
     let run_id = uuid::Uuid::new_v4().to_string();
     {
         let runs = state.runs.lock().unwrap_or_else(|p| p.into_inner());
-        if runs.values().any(|r| r.session_id == session_id && !r.task.inner().is_finished()) {
+        if session_busy(&runs, &session_id) {
             return Err(err(ErrorCode::EBusy, "this session already has a run in progress"));
         }
     }
@@ -203,19 +235,25 @@ pub async fn agent_send(app: AppHandle, req: AgentSendRequest) -> Result<AgentSt
     start_run(&app, RunKind::Interactive, req)
 }
 
-/// Abort the run: its HTTP stream closes, any child shell is killed (kill_on_drop) and pending approvals are dropped.
+/// Stop a run (see [`stop_run`]). The live run of a task is stopped as that task, so its record becomes `stopped`.
 #[tauri::command]
 pub async fn agent_stop(state: State<'_, AppState>, run_id: String) -> Result<bool, CommandError> {
-    let handle = state.runs.lock().unwrap_or_else(|p| p.into_inner()).remove(&run_id);
-    match handle {
-        Some(h) => {
-            h.approvals.clear();
-            h.task.abort();
-            h.sink.emit(AgentEvent::Status(RunState::Stopped));
-            Ok(true)
+    stop_any_run(&state, &run_id)
+}
+
+pub fn stop_any_run(state: &AppState, run_id: &str) -> CmdResult<bool> {
+    let session = state.runs.lock().unwrap_or_else(|p| p.into_inner()).get(run_id).map(|h| h.session_id.clone());
+    if let Some(id) = session.as_deref().and_then(|s| s.strip_prefix(TASK_SESSION_PREFIX)) {
+        // A chat that continues a finished task uses the same session but is not the task's run.
+        if state.tasks.get(id).is_ok_and(|t| t.status.is_active() && t.run_id.as_deref() == Some(run_id)) {
+            return match super::tasks::stop_task(state, id) {
+                Ok(_) => Ok(true),
+                Err(e) if e.code == ErrorCode::EInvalidState => Ok(false), // it ended by itself in the meantime
+                Err(e) => Err(e),
+            };
         }
-        None => Ok(false),
     }
+    Ok(stop_run(&state.runs, run_id))
 }
 
 #[tauri::command]

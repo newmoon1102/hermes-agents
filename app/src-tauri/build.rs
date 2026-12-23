@@ -34,6 +34,14 @@ fn main() {
             "schedule_runs",
             "schedule_run_read",
             "cli_check",
+            "task_list",
+            "task_get",
+            "task_save",
+            "task_submit",
+            "task_stop",
+            "task_stop_all",
+            "task_archive",
+            "task_notify_check",
         ])),
     )
     .expect("failed to run tauri-build");

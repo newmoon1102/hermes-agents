@@ -1,0 +1,229 @@
+//! Task types (JSON: camelCase fields, snake_case enum values), input validation and the transition table.
+
+use crate::agent::{check_invoked_skill, SkillStore};
+use crate::commands::agent::{model_ok, settings_for_workspace, WORKSPACE_NOT_ALLOWED};
+use crate::error::{err, CmdResult};
+use crate::model::{AppSettings, ErrorCode};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::ops::RangeInclusive;
+
+pub const TITLE_MAX: usize = 120;
+pub const REQUEST_MAX: usize = 8000;
+pub const DONE_WHEN_MAX: usize = 1000;
+pub const FINAL_TEXT_MAX: usize = 20_000;
+pub const ROUNDS_RANGE: RangeInclusive<u32> = 1..=100;
+pub const MINUTES_RANGE: RangeInclusive<u32> = 1..=480;
+pub const TOKENS_RANGE: RangeInclusive<u64> = 10_000..=2_000_000;
+
+/// `TaskRecord.source` of a task the user created.
+pub const SOURCE_USER: &str = "user";
+/// `stop_reason` when the user stopped the task.
+pub const STOP_USER: &str = "user";
+/// `stop_reason` when the app was closed before the task ended.
+pub const STOP_APP_CLOSED: &str = "app_closed";
+/// `stop_reason` of a task that reached one of its limits.
+pub const STOP_MAX_ROUNDS: &str = "max_rounds";
+pub const STOP_MAX_MINUTES: &str = "max_minutes";
+pub const STOP_MAX_TOKENS: &str = "max_tokens";
+/// `TaskWaiting.event` is left out when it is larger than this (serialized bytes).
+pub const WAITING_EVENT_MAX: usize = 64 * 1024;
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskStatus { Draft, Queued, Running, Waiting, Done, Failed, Stopped, Interrupted }
+
+impl TaskStatus {
+    /// Queued, running or waiting for the user.
+    pub fn is_active(self) -> bool {
+        matches!(self, TaskStatus::Queued | TaskStatus::Running | TaskStatus::Waiting)
+    }
+}
+
+/// The transition table of the spec (section 3). Creating a draft is not a transition.
+pub fn can_transition(from: TaskStatus, to: TaskStatus) -> bool {
+    use TaskStatus::*;
+    match to {
+        Draft => false,
+        Queued => matches!(from, Draft | Failed | Stopped | Interrupted | Done),
+        Running => matches!(from, Queued | Waiting),
+        Waiting | Done => from == Running,
+        Failed => matches!(from, Running | Waiting),
+        Stopped | Interrupted => from.is_active(),
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskPermission { ReadOnly, Edit, EditAndRun }
+
+/// A missing field takes its default.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TaskLimits {
+    pub max_rounds: u32,
+    pub max_minutes: u32,
+    pub max_tokens: u64,
+}
+
+impl Default for TaskLimits {
+    fn default() -> Self {
+        TaskLimits { max_rounds: 25, max_minutes: 120, max_tokens: 500_000 }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskWaitingKind { Approval, Question }
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskWaiting {
+    pub kind: TaskWaitingKind,
+    pub call_id: String,
+    pub summary: String,
+    /// The full `agent:approval` / `agent:question` payload; `None` when it is over `WAITING_EVENT_MAX`.
+    #[serde(default)]
+    pub event: Option<Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskRecord {
+    pub id: String,
+    /// `task-<id>`
+    pub session_id: String,
+    pub title: String,
+    pub request: String,
+    pub done_when: Option<String>,
+    /// One allowed root, exactly as stored in the settings.
+    pub workspace: String,
+    pub model: Option<String>,
+    pub skill: Option<String>,
+    pub permission: TaskPermission,
+    pub limits: TaskLimits,
+    pub status: TaskStatus,
+    pub waiting: Option<TaskWaiting>,
+    pub run_id: Option<String>,
+    pub rounds: u32,
+    pub tokens_in: u64,
+    pub tokens_out: u64,
+    pub created_at: String,
+    pub started_at: Option<String>,
+    pub finished_at: Option<String>,
+    pub stop_reason: Option<String>,
+    pub final_text: Option<String>,
+    pub archived: bool,
+    /// `user` or `chat:<sessionId>`
+    pub source: String,
+}
+
+/// Payload of the `task:update` event.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskUpdate {
+    pub id: String,
+    pub status: TaskStatus,
+    pub waiting: Option<TaskWaiting>,
+    pub rounds: u32,
+    pub tokens_in: u64,
+    pub tokens_out: u64,
+    pub stop_reason: Option<String>,
+    pub run_id: Option<String>,
+}
+
+impl From<&TaskRecord> for TaskUpdate {
+    fn from(t: &TaskRecord) -> Self {
+        TaskUpdate {
+            id: t.id.clone(),
+            status: t.status,
+            waiting: t.waiting.clone(),
+            rounds: t.rounds,
+            tokens_in: t.tokens_in,
+            tokens_out: t.tokens_out,
+            stop_reason: t.stop_reason.clone(),
+            run_id: t.run_id.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskInput {
+    pub id: Option<String>,
+    pub title: String,
+    pub request: String,
+    pub done_when: Option<String>,
+    pub workspace: String,
+    pub model: Option<String>,
+    pub skill: Option<String>,
+    pub permission: TaskPermission,
+    pub limits: Option<TaskLimits>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum NotifyPermission { Granted, Denied, Unknown }
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskNotifyCheck { pub permission: NotifyPermission }
+
+fn text(field: &str, value: &str, min: usize, max: usize) -> CmdResult<String> {
+    let v = value.trim();
+    if !(min..=max).contains(&v.chars().count()) {
+        return Err(err(ErrorCode::EParse, format!("{field} must be {min}..{max} characters")));
+    }
+    Ok(v.to_string())
+}
+
+fn in_range<T: PartialOrd + std::fmt::Display>(field: &str, value: T, range: &RangeInclusive<T>) -> CmdResult<()> {
+    if range.contains(&value) {
+        Ok(())
+    } else {
+        Err(err(ErrorCode::EParse, format!("{field} must be {}..{}", range.start(), range.end())))
+    }
+}
+
+fn non_blank(v: &Option<String>) -> Option<String> {
+    v.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
+}
+
+/// Exactly one allowed folder; unlike a chat run, a task never falls back to "every folder".
+pub fn check_workspace(settings: &AppSettings, workspace: &str) -> CmdResult<()> {
+    if workspace.trim().is_empty() {
+        return Err(err(ErrorCode::EConfig, "a task needs one working folder").with_detail(WORKSPACE_NOT_ALLOWED));
+    }
+    settings_for_workspace(settings.clone(), Some(workspace)).map(|_| ())
+}
+
+/// Checks every field. Returns the input as it is stored: texts trimmed, blank optional fields `None`, `limits` set.
+pub fn validate_input(input: &TaskInput, settings: &AppSettings, skills: &dyn SkillStore) -> CmdResult<TaskInput> {
+    let title = text("title", &input.title, 1, TITLE_MAX)?;
+    let request = text("request", &input.request, 1, REQUEST_MAX)?;
+    let done_when = text("doneWhen", input.done_when.as_deref().unwrap_or(""), 0, DONE_WHEN_MAX)?;
+    let limits = input.limits.unwrap_or_default();
+    in_range("maxRounds", limits.max_rounds, &ROUNDS_RANGE)?;
+    in_range("maxMinutes", limits.max_minutes, &MINUTES_RANGE)?;
+    in_range("maxTokens", limits.max_tokens, &TOKENS_RANGE)?;
+    check_workspace(settings, &input.workspace)?;
+    let model = non_blank(&input.model);
+    if model.as_deref().is_some_and(|m| !model_ok(m)) {
+        return Err(err(ErrorCode::EConfig, "model name has invalid characters"));
+    }
+    let skill = non_blank(&input.skill);
+    if let Some(name) = &skill {
+        check_invoked_skill(skills, name)?;
+    }
+    Ok(TaskInput {
+        id: input.id.clone(),
+        title,
+        request,
+        done_when: non_blank(&Some(done_when)),
+        workspace: input.workspace.clone(),
+        model,
+        skill,
+        permission: input.permission,
+        limits: Some(limits),
+    })
+}

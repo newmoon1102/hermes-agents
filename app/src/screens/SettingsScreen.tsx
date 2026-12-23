@@ -3,6 +3,7 @@ import { cliCheck, secretClear, secretSet, secretStatus, settingsGet, settingsSa
 import type { AppSettings, Backend, CliCheck, CliMode, CommandError, SecretSlotName, SecretStatus, Theme } from "../api/types";
 import { ErrorPanel } from "../components/ErrorPanel";
 import { Loading } from "../components/Loading";
+import { useNotifyDenied } from "../hooks/useTasks";
 import { t, toCommandError, type ViKey } from "../i18n/vi";
 import { addRoot, LIMITS, removeRoot, validateSettings, type FieldErrors } from "../state/settings";
 
@@ -82,9 +83,10 @@ export function SettingsScreen({ onSaved }: Props) {
   const [savedCliPath, setSavedCliPath] = useState("");
   const ids = {
     model: useId(), root: useId(), shellTimeout: useId(), rounds: useId(),
-    ct: useId(), ctx: useId(), idle: useId(), theme: useId(), cliMode: useId(), cliPath: useId(), form: useId(),
+    ct: useId(), ctx: useId(), idle: useId(), theme: useId(), notify: useId(), cliMode: useId(), cliPath: useId(), form: useId(),
   };
 
+  const notifyDenied = useNotifyDenied(draft?.notifyTasks ?? false);
   const formRef = useRef<HTMLFormElement>(null);
   // Save is always in reach, the field it refuses may not be: go to the first one.
   useEffect(() => {
@@ -290,6 +292,19 @@ export function SettingsScreen({ onSaved }: Props) {
               <input type="checkbox" checked={draft.schedulesEnabled} onChange={(e) => set("schedulesEnabled", e.target.checked)} />
               {t("settings.schedulesEnabled")}
             </label>
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend>{t("settings.section.tasks")}</legend>
+          <div className="field">
+            <label className="check">
+              <input type="checkbox" checked={draft.notifyTasks ?? true} onChange={(e) => set("notifyTasks", e.target.checked)}
+                aria-describedby={`${ids.notify}-hint`} />
+              {t("settings.notifyTasks")}
+            </label>
+            <p className="muted" id={`${ids.notify}-hint`}>{t("settings.notifyTasksHint")}</p>
+            {notifyDenied && <p className="notice notice-warn" role="status">{t("tasks.notifyDenied")}</p>}
           </div>
         </fieldset>
 

@@ -31,6 +31,7 @@ export interface AppSettings {
   contextBudgetTokens: number;   // default 150000, 20000..=900000
   webFetchEnabled: boolean;      // default true
   webSearchEnabled: boolean;     // default true
+  notifyTasks: boolean;          // default true (OS notification when a task needs the user or has ended)
 }
 export type SecretSlotName = "anthropicKey" | "braveKey";
 export interface SecretSlot { present: boolean; storage: "keychain" | "env" | "none"; }
@@ -104,6 +105,50 @@ export interface ScheduleInput {
   everyMinutes: number | null; dailyAt: string | null; enabled: boolean;
 }
 export interface ScheduleRun { file: string; startedAt: string; sizeBytes: number; }
+
+// ---- Background tasks ----
+export type TaskStatus = "draft" | "queued" | "running" | "waiting" | "done" | "failed" | "stopped" | "interrupted";
+export type TaskPermission = "read_only" | "edit" | "edit_and_run";
+export interface TaskLimits {
+  maxRounds: number;   // default 25, 1..=100
+  maxMinutes: number;  // default 120, 1..=480
+  maxTokens: number;   // default 500000, 10000..=2000000
+}
+export interface TaskWaiting {
+  kind: "approval" | "question"; callId: string; summary: string;
+  /** The full `agent:approval` (kind "approval") or `agent:question` (kind "question") payload; null when over 64 KB. */
+  event?: AgentApprovalEvent | AgentQuestionEvent | null;
+}
+export interface TaskRecord {
+  id: string;
+  sessionId: string;             // "task-<id>"
+  title: string; request: string; doneWhen: string | null;
+  workspace: string;             // one of `allowedRoots`, exactly as stored
+  model: string | null; skill: string | null;
+  permission: TaskPermission; limits: TaskLimits;
+  status: TaskStatus; waiting: TaskWaiting | null;
+  runId: string | null; rounds: number; tokensIn: number; tokensOut: number;
+  createdAt: string; startedAt: string | null; finishedAt: string | null;
+  /** While `queued`, `stopReason` and `finalText` are still those of the previous run. */
+  stopReason: string | null; finalText: string | null;
+  archived: boolean;
+  source: string;                // "user" | "chat:<sessionId>"
+}
+export interface TaskInput {
+  /** Set to update an existing draft. */
+  id?: string | null;
+  title: string; request: string; doneWhen?: string | null;
+  workspace: string; model?: string | null; skill?: string | null;
+  permission: TaskPermission;
+  /** Missing limits take their defaults. */
+  limits?: Partial<TaskLimits> | null;
+}
+export interface TaskNotifyCheck { permission: "granted" | "denied" | "unknown"; }
+export interface TaskUpdateEvent {
+  id: string; status: TaskStatus; waiting?: TaskWaiting | null;
+  rounds: number; tokensIn: number; tokensOut: number;
+  stopReason?: string | null; runId?: string | null;
+}
 
 export type ProposalFormat = "learningReviewer" | "skillCurator";
 export type ProposalKind = "patch" | "reference" | "newSkill" | "memory" | "merge" | "fixDescription" | "split" | "fixAgent";

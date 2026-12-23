@@ -7,7 +7,8 @@ use super::{search, shell, valid_skill_name, web, MemoryStore, RunKind, SkillSto
 use crate::audit::AuditLog;
 use crate::error::{err, redact, CmdResult};
 use crate::fs_guard::{self, atomic_write, backup_copy, canonical_roots, display_path, guard_read, is_within, precheck};
-use crate::model::{AppSettings, AuditAction, AuditEntry, AuditResult, CommandError, ErrorCode, TodoItem, TodoStatus};
+use crate::model::{AppSettings, AuditAction, AuditEntry, AuditResult, Backend, CommandError, ErrorCode, TodoItem, TodoStatus};
+use crate::tasks::{assign, TaskAssigner, TaskInput, TaskPermission};
 use crate::util::{rfc3339, sha256_hex, Clock};
 use serde_json::{json, Value};
 use similar::TextDiff;
@@ -48,7 +49,7 @@ pub struct ToolEnv<'a> {
     pub brave_key: Option<&'a str>,
     /// Test seam: replaces the Brave base URL. Always `None` in production.
     pub brave_base: Option<&'a str>,
-    /// Inbox for `propose_change`.
+    /// Inbox for `propose_change`, and the way to the task store for `assign_task`.
     pub proposals: &'a dyn super::ProposalSink,
 }
 
@@ -85,6 +86,8 @@ pub enum Call {
     MemoryAdd { target: String, text: String },
     /// A proposal document already built and validated; it only goes to the Inbox.
     Propose { markdown: String, count: usize },
+    /// Checked background tasks, exactly as listed on the approval card.
+    AssignTasks { tasks: Vec<TaskInput> },
     /// `file` = a supporting file inside the skill folder (relative path, validated).
     SkillView { name: String, file: Option<String> },
     SkillSave { name: String, description: String, body: String },
@@ -156,6 +159,7 @@ pub struct ToolOutput {
 }
 
 const READ_ONLY: &[&str] = &["list_dir", "read_file", "search_files", "glob_files", "skill_view", "todo_write"];
+const FILE_WRITE: &[&str] = &["write_file", "edit_file", "multi_edit"];
 
 /// Whether `name` may be offered and dispatched in this run (no Brave key).
 pub fn tool_available(kind: RunKind, settings: &AppSettings, name: &str) -> bool {
@@ -164,6 +168,8 @@ pub fn tool_available(kind: RunKind, settings: &AppSettings, name: &str) -> bool
 
 /// Like [`tool_available`]; `brave` says a Brave key is present, which enables the `web_search` client tool.
 /// Scheduled runs get neither `ask_user` (nobody can answer) nor `web_search` (it needs approval).
+/// A task gets the read-only set plus `ask_user` and `propose_change` (which only fills the Inbox), and what its
+/// permission adds: file writes, then commands. No web, memory, skill or sub agent tools at any level.
 pub fn tool_available_with(kind: RunKind, settings: &AppSettings, brave: bool, name: &str) -> bool {
     match kind {
         RunKind::Scheduled => READ_ONLY.contains(&name),
@@ -172,7 +178,13 @@ pub fn tool_available_with(kind: RunKind, settings: &AppSettings, brave: bool, n
             "web_fetch" => settings.web_fetch_enabled,
             "web_search" => settings.web_search_enabled && brave,
             "ask_user" | "run_agents" | "propose_change" => true,
-            n => READ_ONLY.contains(&n) || matches!(n, "write_file" | "edit_file" | "multi_edit" | "memory_add" | "skill_save"),
+            "assign_task" => settings.backend == Backend::Api,
+            n => READ_ONLY.contains(&n) || FILE_WRITE.contains(&n) || matches!(n, "memory_add" | "skill_save"),
+        },
+        RunKind::Task(permission) => match name {
+            "ask_user" | "propose_change" => true,
+            "run_command" => permission == TaskPermission::EditAndRun && settings.shell_enabled,
+            n => READ_ONLY.contains(&n) || (permission != TaskPermission::ReadOnly && FILE_WRITE.contains(&n)),
         },
     }
 }
@@ -194,6 +206,12 @@ pub fn server_tools(kind: RunKind, settings: &AppSettings, brave: bool) -> Vec<V
 /// a command itself is no longer reviewed once the tool is allowed.
 pub fn session_key(name: &str, _input: &Value) -> String {
     name.to_string()
+}
+
+/// Tools whose card can never be settled with "allow for this session": a decision of that kind counts as "once".
+/// `run_command` (a command is not reviewed again) and `assign_task` (it creates background work) always ask.
+pub fn session_allowable(name: &str) -> bool {
+    !matches!(name, "run_command" | "assign_task")
 }
 
 fn schema(name: &str, description: &str, props: Value, required: &[&str]) -> Value {
@@ -331,11 +349,39 @@ pub fn tool_schemas_with(kind: RunKind, settings: &AppSettings, brave: bool) -> 
             }, "required": ["name", "prompt"]}}}),
             &["tasks"],
         ),
+        schema(
+            "assign_task",
+            "Hand 1..5 long, independent tasks to background agents. The user must approve the list first; then every task is created and queued, and you get their ids and status, not their results. A task sees nothing of this conversation: write a self-contained request. At most 10 tasks of this chat may be open at once.",
+            json!({"tasks": {"type": "array", "minItems": 1, "maxItems": 5, "items": {"type": "object", "properties": {
+                "title": {"type": "string", "description": "One line, 1..120 characters"},
+                "request": {"type": "string", "description": "Complete task text, 1..8000 characters"},
+                "doneWhen": {"type": "string", "description": "Completion criteria, at most 1000 characters"},
+                "workspace": {"type": "string", "description": "One workspace folder, exactly as listed in the system prompt"},
+                "model": {"type": "string", "description": "Only when the user asked for a specific model"},
+                "skill": {"type": "string", "description": "Name of a saved skill the task must follow"},
+                "permission": {"type": "string", "enum": ["read_only", "edit", "edit_and_run"], "description": "The lowest level that is enough"},
+                "limits": {"type": "object", "properties": {
+                    "maxRounds": {"type": "integer", "description": "1..100, default 25"},
+                    "maxMinutes": {"type": "integer", "description": "1..480, default 120"},
+                    "maxTokens": {"type": "integer", "description": "10000..2000000, default 500000"}
+                }}
+            }, "required": ["title", "request", "workspace", "permission"]}}}),
+            &["tasks"],
+        ),
     ];
     all.into_iter().filter(|t| tool_available_with(kind, settings, brave, t["name"].as_str().unwrap_or(""))).collect()
 }
 
 // ---------------------------------------------------------------- argument helpers
+
+/// Source of what an interactive run creates outside the chat (proposals, tasks).
+fn chat_source(env: &ToolEnv) -> String {
+    format!("chat:{}", env.session_id)
+}
+
+fn assigner<'a>(env: &ToolEnv<'a>) -> CmdResult<&'a dyn TaskAssigner> {
+    env.proposals.tasks().ok_or_else(|| err(ErrorCode::EDenied, "background tasks are not available in this run"))
+}
 
 fn str_arg(input: &Value, key: &str) -> CmdResult<String> {
     match input.get(key) {
@@ -533,10 +579,11 @@ pub fn prepare(env: &ToolEnv, name: &str, input: &Value) -> CmdResult<Prepared> 
                 | "web_search"
                 | "ask_user"
                 | "run_agents"
+                | "assign_task"
         );
         let msg = if !known {
             format!("unknown tool '{name}'")
-        } else if name == "run_command" && env.kind == RunKind::Interactive {
+        } else if name == "run_command" && matches!(env.kind, RunKind::Interactive | RunKind::Task(TaskPermission::EditAndRun)) {
             "shell commands are disabled in Settings".to_string()
         } else if name == "web_fetch" && env.kind == RunKind::Interactive {
             "web fetching is disabled in Settings".to_string()
@@ -687,6 +734,13 @@ pub fn prepare(env: &ToolEnv, name: &str, input: &Value) -> CmdResult<Prepared> 
         "propose_change" => {
             let (markdown, count) = crate::proposals::chat::build_document(env.session_id, input)?;
             Ok(Prepared { call: Call::Propose { markdown, count }, approval: None })
+        }
+        "assign_task" => {
+            let tasks = assign::parse_tasks(input, env.settings, env.skills, |s| redact(&redact(s, Some(env.key)), env.brave_key))?;
+            // Refused before the card is shown, not after the user approved it.
+            assigner(env)?.check(&chat_source(env), &tasks)?;
+            let approval = approval_info(assign::card_summary(&tasks), Some(reviewable(assign::card_detail(&tasks))?));
+            Ok(Prepared { call: Call::AssignTasks { tasks }, approval: Some(approval) })
         }
         "skill_view" => {
             let n = str_arg(input, "name")?;
@@ -909,10 +963,13 @@ fn apply_edit(before: &str, old: &str, new: &str) -> CmdResult<String> {
 
 // ---------------------------------------------------------------- audit (F1)
 
-/// Append one entry (actor "agent"). Key and secrets are redacted from every text field; file contents are never logged.
+/// Append one entry (actor "agent"; in a task the source is `task:<id>`). Key and secrets are redacted from every text field; file contents are never logged.
 fn audit(env: &ToolEnv, action: AuditAction, fill: impl FnOnce(&mut AuditEntry)) -> CmdResult<()> {
     let mut e = AuditLog::entry(action, rfc3339(&(env.clock)()));
     e.actor = "agent".to_string();
+    if let RunKind::Task(_) = env.kind {
+        e.source_path = Some(format!("task:{}", env.session_id.strip_prefix(super::TASK_SESSION_PREFIX).unwrap_or(env.session_id)));
+    }
     fill(&mut e);
     let red = |s: Option<String>| s.map(|v| redact(&redact(&v, Some(env.key)), env.brave_key));
     e.reason = red(e.reason.take());
@@ -933,6 +990,9 @@ fn audit_failure(env: &ToolEnv, action: AuditAction, er: &CommandError, fill: im
 /// The user denied an approval. The summary is logged, except for memory notes (their text is content).
 pub fn audit_denied(env: &ToolEnv, name: &str, summary: &str) -> CmdResult<()> {
     audit(env, AuditAction::AgentDenied, |e| {
+        if name == "assign_task" {
+            e.source_path = Some(chat_source(env));
+        }
         // Memory notes are content; a fetch URL may carry secrets in its query: only host + path are logged.
         e.reason = Some(match name {
             "memory_add" => name.to_string(),
@@ -1140,8 +1200,32 @@ pub async fn execute(env: &ToolEnv<'_>, call: Call) -> CmdResult<ToolOutput> {
             }
         }
         Call::Propose { markdown, count } => {
-            let n = env.proposals.submit(&format!("chat:{}", env.session_id), &markdown)?;
+            let n = env.proposals.submit(&chat_source(env), &markdown)?;
             ok(format!("Sent {count} proposal(s) to the Inbox ({n} block(s) stored). The user reviews and applies them there; nothing was changed."))
+        }
+        Call::AssignTasks { tasks } => {
+            let fill = |e: &mut AuditEntry| {
+                e.source_path = Some(chat_source(env));
+                e.reason = Some(format!("assign_task: {}", assign::card_summary(&tasks)));
+            };
+            audit(env, AuditAction::AgentWrite, |e| {
+                fill(e);
+                e.message = Some(format!("intent (session {})", env.session_id));
+            })?;
+            match assigner(env).and_then(|a| a.assign(&chat_source(env), &tasks)) {
+                Ok(done) => {
+                    audit(env, AuditAction::AgentWrite, |e| {
+                        fill(e);
+                        e.message = Some(format!("created {}", done.iter().map(|d| format!("task:{}", d.task.id)).collect::<Vec<_>>().join(", ")));
+                    })
+                    .map_err(|er| err(ErrorCode::EAudit, format!("the tasks were created but their audit entry failed: {}", er.message)))?;
+                    ok(assign::result_text(&done))
+                }
+                Err(er) => {
+                    let _ = audit_failure(env, AuditAction::AgentWrite, &er, fill);
+                    Err(er)
+                }
+            }
         }
         Call::SkillView { name, file } => ok(env.skills.view_with(&name, file.as_deref())?),
         Call::TodoWrite { items } => ok(todo_summary(&items)),

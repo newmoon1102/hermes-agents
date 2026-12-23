@@ -59,6 +59,8 @@ pub struct AppSettings {
   #[serde(default = "d_true")] pub web_search_enabled: bool,
   /// Soft context budget in tokens (20000..=900000); the loop clears old tool output at 60% and compacts above it.
   #[serde(default = "d_context_budget")] pub context_budget_tokens: u32,
+  /// OS notification when a background task needs the user or has ended.
+  #[serde(default = "d_true")] pub notify_tasks: bool,
   #[serde(default)] pub theme: Theme,
   /// Chat backend; `api` keeps the existing behaviour.
   #[serde(default)] pub backend: Backend,

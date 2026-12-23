@@ -23,6 +23,7 @@ code, pre, .path { font-family: var(--mono); font-size: 0.85rem; }
 .nav-item { width: 100%; text-align: left; background: transparent; color: var(--text); border: 1px solid transparent; border-radius: 6px; padding: 0.5rem 0.6rem; font: inherit; cursor: pointer; }
 .nav-item:hover { background: var(--surface-2); }
 .nav-item[aria-current="page"] { background: var(--surface-2); border-color: var(--accent); font-weight: 600; box-shadow: inset 3px 0 0 var(--accent); }
+.nav-badge { float: right; min-width: 1.4rem; padding: 0 0.4rem; border-radius: 999px; background: var(--warn); color: var(--surface); font-size: 0.8rem; font-weight: 700; line-height: 1.4rem; text-align: center; }
 .sidebar-foot { margin-top: auto; display: flex; flex-direction: column; gap: 0.5rem; }
 .content { display: flex; flex-direction: column; min-width: 0; height: 100%; overflow: hidden; }
 main { flex: 1; overflow: auto; padding: 1rem 1.25rem; min-width: 0; }

@@ -140,4 +140,18 @@ describe("ChatScreen", () => {
     expect(await screen.findByText("earlier question")).toBeInTheDocument();
     expect(ipc.count("session_get")).toBe(1);
   });
+
+  it("shows an assign_task approval as a list of tasks and sends the decision", async () => {
+    const ipc = setup();
+    render(<ChatScreen />);
+    await screen.findByText("Old chat");
+    await new Promise((r) => setTimeout(r, 20)); // let listeners register
+    await send("giao giúp tôi");
+    const detail = "1. Rà lỗi\n   workspace: /w\n   permission: read_only (cannot change files)\n   limits: 25 rounds, 120 minutes, 500000 tokens\n   request:\n   | Đọc hết";
+    await fire("agent:approval", { runId: R, callId: "a1", name: "assign_task", summary: 'Assign 1 background task(s): "Rà lỗi"', detail, sessionAllowKey: "assign_task" });
+    const list = within(await screen.findByRole("group", { name: "Các việc sẽ được giao" }));
+    expect(list.getByRole("listitem")).toHaveTextContent(/Rà lỗi.*\/w.*Chỉ đọc.*25 vòng · 120 phút · 500\.000 token.*Đọc hết/);
+    fireEvent.click(screen.getByRole("button", { name: "Từ chối" }));
+    await waitFor(() => expect(ipc.last("agent_approve")?.args).toEqual({ runId: R, callId: "a1", decision: "deny" }));
+  });
 });

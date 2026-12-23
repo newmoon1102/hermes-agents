@@ -16,7 +16,7 @@ pub(crate) const MAX_SUB_TASKS: usize = tools::MAX_SUB_TASKS;
 pub(crate) const SUB_REPORT_CAP: usize = 20_000;
 pub(crate) const NOT_AVAILABLE: &str = "tool not available to sub agents";
 /// Tools a sub agent never gets: no questions to the user, no plan, no durable notes, no more agents.
-const EXCLUDED: &[&str] = &["run_agents", "ask_user", "todo_write", "memory_add", "skill_save", "propose_change"];
+const EXCLUDED: &[&str] = &["run_agents", "ask_user", "todo_write", "memory_add", "skill_save", "propose_change", "assign_task"];
 
 const MAX_WORK_ENTRIES: usize = 20;
 /// Longest piece of model text kept in a stopped report; the rest of `SUB_REPORT_CAP` is room for the progress

@@ -3,9 +3,9 @@ import { agentAnswer, agentApprove, agentSend, agentStop, sessionGet } from "../
 import {
   onAgentApproval, onAgentContext, onAgentDelta, onAgentDone, onAgentError, onAgentQuestion, onAgentStatus, onAgentSub, onAgentTodos, onAgentTool,
 } from "../api/events";
-import type { ApprovalDecision, CommandError } from "../api/types";
+import type { ApprovalDecision, CommandError, SessionView } from "../api/types";
 import { toCommandError } from "../i18n/vi";
-import { agentReducer, initialAgentState, isRunning, type AgentState } from "../state/agent";
+import { agentReducer, initialAgentState, isRunning, type AgentEventAction, type AgentState } from "../state/agent";
 
 export interface SendOptions {
   /** null / absent = the default model of Settings. */
@@ -24,7 +24,16 @@ export interface UseAgent {
   /** Resolves true when the backend accepted the answer, false when sending failed or the backend reported the question is no longer pending. */
   answer: (callId: string, text: string) => Promise<boolean>;
   newChat: () => void;
+  /** Shows a saved session, read-only until something is sent. */
   loadSession: (id: string) => Promise<CommandError | null>;
+  /**
+   * Follows a run started elsewhere (e.g. a background task): shows the saved part of its session, then its live events.
+   * `stop`, `approve` and `answer` then act on that run. Use it only while the run is alive; for a finished one use
+   * `loadSession`. Events sent before this call are not replayed by the backend (an already open approval or question
+   * included): pass them in `missed`, oldest first, if the caller recorded them.
+   * Resolves to the error when the saved part could not be read; live events are followed anyway.
+   */
+  attach: (runId: string, sessionId: string, missed?: AgentEventAction[]) => Promise<CommandError | null>;
 }
 
 /** Wires the agent:* listeners to the reducer (runId filtering happens in the reducer) and exposes actions. */
@@ -32,6 +41,12 @@ export function useAgent(initialSessionId?: string | null): UseAgent {
   const [state, dispatch] = useReducer(agentReducer, initialAgentState);
   const stateRef = useRef(state);
   stateRef.current = state;
+  /** Settles once all listeners are registered. */
+  const listening = useRef<Promise<unknown>>(Promise.resolve());
+  /** Counts changes of what is shown, so a slow `attach` never replaces a later choice. */
+  const shown = useRef(0);
+  /** Counts `attach` calls, so a slow `loadSession` never replaces a run attached later. */
+  const attaches = useRef(0);
 
   useEffect(() => {
     const subs = [
@@ -46,6 +61,7 @@ export function useAgent(initialSessionId?: string | null): UseAgent {
       onAgentQuestion((event) => dispatch({ type: "question", event })),
       onAgentSub((event) => dispatch({ type: "sub", event })),
     ];
+    listening.current = Promise.allSettled(subs);
     return () => {
       for (const p of subs) {
         p.then((un) => un()).catch(() => undefined);
@@ -54,13 +70,32 @@ export function useAgent(initialSessionId?: string | null): UseAgent {
   }, []);
 
   const loadSession = useCallback(async (id: string): Promise<CommandError | null> => {
+    shown.current += 1;
+    const attachesBefore = attaches.current;
     try {
       const view = await sessionGet(id);
-      dispatch({ type: "loadHistory", view });
+      if (attaches.current === attachesBefore) dispatch({ type: "loadHistory", view });
       return null;
     } catch (e) {
       return toCommandError(e);
     }
+  }, []);
+
+  const attach = useCallback(async (runId: string, sessionId: string, missed: AgentEventAction[] = []): Promise<CommandError | null> => {
+    attaches.current += 1;
+    const mine = ++shown.current;
+    dispatch({ type: "attach", sessionId, missed });
+    await listening.current; // listen first, read second: nothing falls in between
+    let view: SessionView | null = null;
+    let error: CommandError | null = null;
+    try {
+      view = await sessionGet(sessionId);
+    } catch (e) {
+      error = toCommandError(e);
+    }
+    if (shown.current !== mine) return null;
+    dispatch({ type: "attached", runId, view });
+    return error;
   }, []);
 
   useEffect(() => {
@@ -124,7 +159,10 @@ export function useAgent(initialSessionId?: string | null): UseAgent {
     }
   }, []);
 
-  const newChat = useCallback(() => dispatch({ type: "newChat" }), []);
+  const newChat = useCallback(() => {
+    shown.current += 1;
+    dispatch({ type: "newChat" });
+  }, []);
 
-  return { state, running: isRunning(state), send, stop, approve, answer, newChat, loadSession };
+  return { state, running: isRunning(state), send, stop, approve, answer, newChat, loadSession, attach };
 }

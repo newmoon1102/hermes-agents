@@ -1,7 +1,7 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { describe, expect, it } from "vitest";
 import * as api from "../api/commands";
-import type { AppSettings } from "../api/types";
+import type { AppSettings, TaskInput } from "../api/types";
 
 type Call = { cmd: string; args: Record<string, unknown> | undefined };
 
@@ -9,6 +9,7 @@ type Call = { cmd: string; args: Record<string, unknown> | undefined };
 const settings = { anthropicModel: "x" } as unknown as AppSettings;
 const req = { sessionId: null, text: "hi", model: null };
 const input = { id: null, name: "n", prompt: "p", kind: "interval", everyMinutes: 60, dailyAt: null, enabled: true } as const;
+const task: TaskInput = { title: "t", request: "r", workspace: "/w", permission: "edit" };
 const table: [string, () => Promise<unknown>, string, Record<string, unknown> | undefined][] = [
   ["appInfo", () => api.appInfo(), "app_info", undefined],
   ["settingsGet", () => api.settingsGet(), "settings_get", undefined],
@@ -43,14 +44,22 @@ const table: [string, () => Promise<unknown>, string, Record<string, unknown> | 
   ["applyUndo", () => api.applyUndo("a1"), "apply_undo", { auditId: "a1" }],
   ["cliCheck", () => api.cliCheck(), "cli_check", undefined],
   ["auditList", () => api.auditList(50, "b"), "audit_list", { limit: 50, beforeId: "b" }],
+  ["taskList", () => api.taskList(true), "task_list", { includeArchived: true }],
+  ["taskGet", () => api.taskGet("t1"), "task_get", { id: "t1" }],
+  ["taskSave", () => api.taskSave(task), "task_save", { input: task }],
+  ["taskSubmit", () => api.taskSubmit("t1"), "task_submit", { id: "t1" }],
+  ["taskStop", () => api.taskStop("t1"), "task_stop", { id: "t1" }],
+  ["taskStopAll", () => api.taskStopAll(), "task_stop_all", undefined],
+  ["taskArchive", () => api.taskArchive("t1"), "task_archive", { id: "t1" }],
+  ["taskNotifyCheck", () => api.taskNotifyCheck(), "task_notify_check", undefined],
 ];
 
 describe("commands contract", () => {
-  it("covers_all_33_wrappers", () => {
+  it("covers_all_41_wrappers", () => {
     const wrappers = Object.keys(api).sort();
-    expect(table).toHaveLength(33);
+    expect(table).toHaveLength(41);
     expect(table.map((r) => r[0]).sort()).toEqual(wrappers);
-    expect(new Set(table.map((r) => r[2])).size).toBe(33);
+    expect(new Set(table.map((r) => r[2])).size).toBe(41);
   });
 
   it.each(table)("every_wrapper_invokes_expected_command: %s", async (_name, call, cmd, args) => {

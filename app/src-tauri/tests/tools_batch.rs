@@ -1019,3 +1019,11 @@ async fn propose_change_is_offered_to_interactive_runs_only_in_this_test() {
     let e = match tools::execute(&env, none.call).await { Err(e) => e, Ok(_) => panic!("expected an error") };
     assert_eq!(e.code, ErrorCode::EDenied, "no Inbox in this run");
 }
+
+#[tokio::test]
+async fn assign_task_is_refused_when_the_run_has_no_task_store() {
+    let t = tfix();
+    let input = json!({"tasks": [{"title": "a", "request": "b", "workspace": t.settings.allowed_roots[0], "permission": "read_only"}]});
+    let e = match tools::prepare(&t.env(RunKind::Interactive), "assign_task", &input) { Err(e) => e, Ok(_) => panic!("expected an error") };
+    assert_eq!(e.code, ErrorCode::EDenied);
+}

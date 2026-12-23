@@ -1,5 +1,5 @@
 import type {
-  AppSettings, ApplyPreview, ProposalBlock, ProposalDocSummary, ProposalDocument,
+  AppSettings, ApplyPreview, ProposalBlock, ProposalDocSummary, ProposalDocument, TaskRecord,
 } from "../api/types";
 
 export function block(over: Partial<ProposalBlock> & { blockId: string }): ProposalBlock {
@@ -75,7 +75,18 @@ export function defaultSettings(over: Partial<AppSettings> = {}): AppSettings {
     anthropicModel: "claude-opus-5-5", allowedRoots: ["C:\\w"], shellEnabled: true, shellTimeoutSecs: 60,
     maxToolRounds: 25, connectTimeoutSecs: 10, streamIdleTimeoutSecs: 120, injectMemory: true,
     schedulesEnabled: true, theme: "system", backend: "api", cliMode: "readOnly", cliPath: "",
-    contextBudgetTokens: 150000, webFetchEnabled: true, webSearchEnabled: true,
+    contextBudgetTokens: 150000, webFetchEnabled: true, webSearchEnabled: true, notifyTasks: true,
     ...over,
+  };
+}
+
+export function task(id: string, over: Partial<TaskRecord> = {}): TaskRecord {
+  return {
+    id, sessionId: `task-${id}`, title: `Việc ${id}`, request: "Làm đi", doneWhen: null,
+    workspace: "C:\\w", model: null, skill: null, permission: "edit",
+    limits: { maxRounds: 25, maxMinutes: 120, maxTokens: 500000 },
+    status: "draft", waiting: null, runId: null, rounds: 0, tokensIn: 0, tokensOut: 0,
+    createdAt: "2026-12-20T09:00:00Z", startedAt: null, finishedAt: null, stopReason: null, finalText: null,
+    archived: false, source: "user", ...over,
   };
 }

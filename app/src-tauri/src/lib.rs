@@ -14,6 +14,7 @@ pub mod settings;
 pub mod sse;
 pub mod state;
 pub mod store;
+pub mod tasks;
 pub mod util;
 
 use commands::*;
@@ -23,6 +24,7 @@ use tauri::Manager;
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let config_dir = app.path().app_config_dir()?;
             let data_dir = app.path().app_data_dir()?;
@@ -30,6 +32,7 @@ pub fn run() {
             std::fs::create_dir_all(&data_dir)?;
             std::fs::create_dir_all(data_dir.join("agent"))?;
             app.manage(state::AppState::new(config_dir, data_dir));
+            commands::tasks::install_runner(app.handle());
             scheduler::spawn(app.handle().clone());
             Ok(())
         })
@@ -38,7 +41,8 @@ pub fn run() {
             proposals_import, proposals_list, proposal_doc_get, proposal_preview, proposal_approve,
             proposal_reject, apply_undo, audit_list, agent_send, agent_stop, agent_approve, agent_answer,
             sessions_list, session_get, memory_get, memory_save, skills_list, skill_get, skill_save, skill_import,
-            schedules_list, schedule_save, schedule_run_now, schedule_runs, schedule_run_read, cli_check
+            schedules_list, schedule_save, schedule_run_now, schedule_runs, schedule_run_read, cli_check,
+            task_list, task_get, task_save, task_submit, task_stop, task_stop_all, task_archive, task_notify_check
         ])
         .run(tauri::generate_context!())
         .expect("error while running Hermes Local Agent");

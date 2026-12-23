@@ -3,6 +3,7 @@ import { settingsGet, settingsSave } from "./api/commands";
 import type { AppSettings, Theme } from "./api/types";
 import { Sidebar, type ScreenId } from "./components/Sidebar";
 import { usePageKeys } from "./hooks/usePageKeys";
+import { useTasks } from "./hooks/useTasks";
 import { AuditScreen } from "./screens/AuditScreen";
 import { ChatScreen } from "./screens/ChatScreen";
 import { InboxScreen } from "./screens/InboxScreen";
@@ -11,7 +12,9 @@ import { SchedulesScreen } from "./screens/SchedulesScreen";
 import { SessionsScreen } from "./screens/SessionsScreen";
 import { SettingsScreen } from "./screens/SettingsScreen";
 import { SkillsScreen } from "./screens/SkillsScreen";
+import { TasksScreen } from "./screens/TasksScreen";
 import { t } from "./i18n/vi";
+import { waitingCount } from "./state/tasks";
 
 function applyTheme(theme: Theme) {
   const root = document.documentElement;
@@ -27,6 +30,8 @@ export default function App() {
   const [chatKey, setChatKey] = useState(0);
   const settingsRef = useRef<AppSettings | null>(null);
   settingsRef.current = settings;
+  const tasks = useTasks();
+  const [openTask, setOpenTask] = useState<string | null>(null);
 
   useEffect(() => {
     settingsGet().then(
@@ -60,7 +65,14 @@ export default function App() {
     setTheme(s.theme);
   };
 
+  /** Choosing a screen shows its start: "Giao việc" leads back from a task to the list. */
+  const navigate = (next: ScreenId) => {
+    setOpenTask(null);
+    setScreen(next);
+  };
+
   const openInChat = (id: string) => {
+    setOpenTask(null);
     setChatSession(id);
     setChatKey((k) => k + 1);
     setScreen("chat");
@@ -69,7 +81,7 @@ export default function App() {
   return (
     <div className="app">
       <a className="skip-link" href="#main">{t("app.skipToContent")}</a>
-      <Sidebar current={screen} onNavigate={setScreen} theme={theme} onTheme={changeTheme} />
+      <Sidebar current={screen} onNavigate={navigate} theme={theme} onTheme={changeTheme} waitingTasks={waitingCount(tasks.load.data)} />
       <div className="content">
         <main id="main" ref={mainRef} tabIndex={-1} className={screen === "chat" ? "main-chat" : undefined}>
           {/* Chat stays mounted so an active run survives navigation. */}
@@ -82,6 +94,13 @@ export default function App() {
               onSettings={setSettings}
             />
           </div>
+          {screen === "tasks" && (
+            <TasksScreen
+              store={tasks} settings={settings} onSettings={setSettings}
+              openTaskId={openTask} onOpenTask={(task) => setOpenTask(task.id)} onCloseTask={() => setOpenTask(null)}
+              onContinueInChat={(task) => openInChat(task.sessionId)}
+            />
+          )}
           {screen === "sessions" && <SessionsScreen onOpenInChat={openInChat} />}
           {screen === "memory" && <MemoryScreen />}
           {screen === "skills" && <SkillsScreen />}
