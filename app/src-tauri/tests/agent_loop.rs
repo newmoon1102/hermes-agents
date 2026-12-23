@@ -521,6 +521,43 @@ async fn session_allow_for_run_command_covers_other_commands_but_a_denial_allows
     assert_eq!(g.sink.approvals_seen(), 2);
 }
 
+#[tokio::test]
+async fn session_allow_for_one_tool_leaves_other_tools_asking_and_keeps_the_path_guard() {
+    let f = fixture(
+        vec![
+            tool_turn("w1", "write_file", json!({"path":"a.txt","content":"one"})),
+            tool_turn("r1", "run_command", json!({"command":"echo hi"})),
+            tool_turn("w2", "write_file", json!({"path":"../escape.txt","content":"x"})),
+            text_turn("end"),
+        ],
+        false,
+        |_| {},
+    )
+    .await;
+    f.sink.set_decider(|name, _| if name == "write_file" { Some(ApprovalDecision::Session) } else { Some(ApprovalDecision::Once) });
+    run(&f, "go").await.unwrap();
+    assert_eq!(f.sink.approvals_seen(), 2, "write_file once, run_command still asked");
+    assert_eq!(f.sink.call_trace("r1")[1], "approval");
+    // The allowance does not switch the path guard off: the write outside the workspace is refused, no card.
+    assert_eq!(f.sink.call_trace("w2").last().unwrap(), "tool:Error");
+    assert!(!f.root.parent().unwrap().join("escape.txt").exists());
+}
+
+#[test]
+fn resolving_a_tool_for_the_session_settles_the_other_open_cards_of_that_tool_only() {
+    use hermes_companion_lib::agent::approval::Approvals;
+    let a = Approvals::new();
+    let mut r1 = a.register_tool("c1", "write_file");
+    let mut r2 = a.register_tool("c2", "write_file");
+    let mut r3 = a.register_tool("c3", "run_command");
+    let _ = a.resolve("c1", ApprovalDecision::Session);
+    assert_eq!(a.resolve_tool_session("write_file", "c1"), 1);
+    assert_eq!(r1.try_recv().ok(), Some(ApprovalDecision::Session));
+    assert_eq!(r2.try_recv().ok(), Some(ApprovalDecision::Session));
+    assert!(r3.try_recv().is_err(), "other tools stay pending");
+    assert_eq!(a.pending_count(), 1);
+}
+
 // ------------------------------------------------------------------ (d) run_command approved
 
 #[tokio::test]

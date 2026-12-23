@@ -519,37 +519,45 @@ impl Rt<'_> {
         if let Some(info) = &prepared.approval {
             let key = tools::session_key(&name, &input);
             if !self.env.session_allow.is_allowed(&self.p.session_id, &key) {
-                let rx = self.approvals.register(&cid);
-                self.pending_approvals.fetch_add(1, Ordering::SeqCst);
-                self.sink.emit(AgentEvent::Approval {
-                    call_id: cid.clone(),
-                    name: name.clone(),
-                    summary: self.red(&info.summary),
-                    detail: info.detail.as_ref().map(|d| self.red(d)),
-                    session_allow_key: key.clone(),
-                    agent: agent.map(|a| a.to_string()),
-                });
-                ev(ToolPhase::AwaitingApproval, None, false);
-                self.sink.emit(AgentEvent::Status(RunState::AwaitingApproval));
-                // A dropped sender (stop/abort, registry cleared) counts as a denial.
-                let decision = rx.await.unwrap_or(ApprovalDecision::Deny);
-                self.approvals.forget(&cid);
-                // Streaming again only when no other call (main or sub agent) is still waiting.
-                if self.pending_approvals.fetch_sub(1, Ordering::SeqCst) == 1 {
-                    self.sink.emit(AgentEvent::Status(RunState::Streaming));
-                }
-                match decision {
-                    ApprovalDecision::Deny => {
-                        if let Err(e) = tools::audit_denied(&tenv, &name, &info.summary) {
-                            let t = error_text(&e, &self.env.key);
-                            ev(ToolPhase::Error, Some(&t), true);
-                            return result(t, true);
-                        }
-                        ev(ToolPhase::Denied, Some(DENIED_TEXT), true);
-                        return result(DENIED_TEXT.to_string(), true);
+                let rx = self.approvals.register_tool(&cid, &name);
+                // Allowed meanwhile (another card of this tool was just settled with "session"): do not ask.
+                if self.env.session_allow.is_allowed(&self.p.session_id, &key) {
+                    self.approvals.forget(&cid);
+                } else {
+                    self.pending_approvals.fetch_add(1, Ordering::SeqCst);
+                    self.sink.emit(AgentEvent::Approval {
+                        call_id: cid.clone(),
+                        name: name.clone(),
+                        summary: self.red(&info.summary),
+                        detail: info.detail.as_ref().map(|d| self.red(d)),
+                        session_allow_key: key.clone(),
+                        agent: agent.map(|a| a.to_string()),
+                    });
+                    ev(ToolPhase::AwaitingApproval, None, false);
+                    self.sink.emit(AgentEvent::Status(RunState::AwaitingApproval));
+                    // A dropped sender (stop/abort, registry cleared) counts as a denial.
+                    let decision = rx.await.unwrap_or(ApprovalDecision::Deny);
+                    self.approvals.forget(&cid);
+                    // Streaming again only when no other call (main or sub agent) is still waiting.
+                    if self.pending_approvals.fetch_sub(1, Ordering::SeqCst) == 1 {
+                        self.sink.emit(AgentEvent::Status(RunState::Streaming));
                     }
-                    ApprovalDecision::Session => self.env.session_allow.allow(&self.p.session_id, &key),
-                    ApprovalDecision::Once => {}
+                    match decision {
+                        ApprovalDecision::Deny => {
+                            if let Err(e) = tools::audit_denied(&tenv, &name, &info.summary) {
+                                let t = error_text(&e, &self.env.key);
+                                ev(ToolPhase::Error, Some(&t), true);
+                                return result(t, true);
+                            }
+                            ev(ToolPhase::Denied, Some(DENIED_TEXT), true);
+                            return result(DENIED_TEXT.to_string(), true);
+                        }
+                        ApprovalDecision::Session => {
+                            self.env.session_allow.allow(&self.p.session_id, &key);
+                            self.approvals.resolve_tool_session(&name, &cid);
+                        }
+                        ApprovalDecision::Once => {}
+                    }
                 }
             }
         }
