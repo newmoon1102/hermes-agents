@@ -113,7 +113,11 @@ export interface TaskLimits {
   maxMinutes: number;  // default 120, 1..=480
   maxTokens: number;   // default 500000, 10000..=2000000
 }
-export interface TaskWaiting { kind: "approval" | "question"; callId: string; summary: string; }
+export interface TaskWaiting {
+  kind: "approval" | "question"; callId: string; summary: string;
+  /** The full `agent:approval` (kind "approval") or `agent:question` (kind "question") payload; null when over 64 KB. */
+  event?: AgentApprovalEvent | AgentQuestionEvent | null;
+}
 export interface TaskRecord {
   id: string;
   sessionId: string;             // "task-<id>"

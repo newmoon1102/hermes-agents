@@ -159,6 +159,18 @@ impl TaskStore {
         Ok(t)
     }
 
+    /// Store the running totals of an active task without changing its status.
+    pub fn set_counters(&self, id: &str, rounds: u32, tokens_in: u64, tokens_out: u64) -> CmdResult<TaskRecord> {
+        let _g = self.guard();
+        let mut t = self.get(id)?;
+        if !t.status.is_active() {
+            return Err(err(ErrorCode::EInvalidState, "the task is not active"));
+        }
+        (t.rounds, t.tokens_in, t.tokens_out) = (rounds, tokens_in, tokens_out);
+        self.write(&t)?;
+        Ok(t)
+    }
+
     /// Hide a task from the default list. A queued, running or waiting task must be stopped first.
     pub fn archive(&self, id: &str) -> CmdResult<TaskRecord> {
         let _g = self.guard();

@@ -20,15 +20,16 @@ function handler(cmd: string) {
 }
 
 describe("App shell", () => {
-  it("reaches all 8 screens from the sidebar in contract order", async () => {
+  it("reaches all 9 screens from the sidebar in contract order", async () => {
     installIpc(handler);
     render(<App />);
     const nav = screen.getByRole("navigation", { name: "Điều hướng chính" });
     const items = within(nav).getAllByRole("button");
     expect(items.map((b) => b.textContent?.replace(/^\S+\s/, ""))).toEqual([
-      "Trò chuyện", "Phiên", "Bộ nhớ", "Kỹ năng", "Lịch chạy", "Hộp đề xuất", "Nhật ký", "Cài đặt",
+      "Trò chuyện", "Giao việc", "Phiên", "Bộ nhớ", "Kỹ năng", "Lịch chạy", "Hộp đề xuất", "Nhật ký", "Cài đặt",
     ]);
     const screens: [string, RegExp][] = [
+      ["Giao việc", /^Giao việc$/],
       ["Phiên", /^Phiên$/],
       ["Bộ nhớ", /^Bộ nhớ$/],
       ["Kỹ năng", /^Kỹ năng$/],

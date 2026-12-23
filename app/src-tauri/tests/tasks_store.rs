@@ -316,7 +316,7 @@ fn a_run_sets_and_a_rerun_resets_the_run_fields() {
     let e = env();
     let s = &e.st.tasks;
     let id = e.task_in(Running).id;
-    let waiting = TaskWaiting { kind: TaskWaitingKind::Approval, call_id: "c1".into(), summary: "write a.txt".into() };
+    let waiting = TaskWaiting { kind: TaskWaitingKind::Approval, call_id: "c1".into(), summary: "write a.txt".into(), event: None };
     let w = s.transition(&id, Waiting, |t| { t.waiting = Some(waiting.clone()); t.run_id = Some("r1".into()); t.rounds = 3; t.tokens_in = 9; }).unwrap();
     assert_eq!(w.waiting, Some(waiting));
     let started = w.started_at.clone();

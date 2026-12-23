@@ -31,6 +31,7 @@ pub fn run() {
             std::fs::create_dir_all(&data_dir)?;
             std::fs::create_dir_all(data_dir.join("agent"))?;
             app.manage(state::AppState::new(config_dir, data_dir));
+            commands::tasks::install_runner(app.handle());
             scheduler::spawn(app.handle().clone());
             Ok(())
         })

@@ -19,6 +19,7 @@ pub mod web;
 use crate::anthropic::{is_server_tool, stream_turn, summarize, AnthropicConfig, TurnRequest};
 use crate::error::{err, redact, redact_error, CmdResult};
 use crate::model::*;
+use crate::tasks::TaskPermission;
 use crate::util::Clock;
 use approval::{Approvals, SessionAllow};
 use serde_json::{json, Value};
@@ -82,6 +83,11 @@ pub trait AgentSink: Send + Sync {
     fn emit(&self, ev: AgentEvent);
     /// The Claude Code CLI announced its conversation id (system/init). Default: ignored.
     fn cli_session(&self, _id: &str) {}
+    /// Running totals of the main loop, reported after every model reply and again before the next round starts.
+    /// `false` before a round ends the run there with stop reason `token_limit`. Default: no limit.
+    fn progress(&self, _rounds: u32, _usage: &serde_json::Map<String, Value>) -> bool {
+        true
+    }
 }
 
 /// A running agent task, kept in `AppState::runs` so it can be stopped or approved.
@@ -96,6 +102,8 @@ pub struct RunHandle {
 pub enum RunKind {
     Interactive,
     Scheduled,
+    /// A background task with the permission level the user gave it.
+    Task(TaskPermission),
 }
 
 /// Conversation storage. T5 provides the file-backed implementation; `mem::MemSessionStore` is for tests.
@@ -143,9 +151,12 @@ pub trait SkillStore: Send + Sync {
     fn save(&self, name: &str, description: &str, body: &str) -> CmdResult<String>;
 }
 
-/// S10: session ids are uuid-shaped (`^[0-9a-f-]{36}$`) wherever they touch storage.
+/// Prefix of the session id of a background task: `task-<task id>`.
+pub const TASK_SESSION_PREFIX: &str = "task-";
+
+/// S10: session ids are uuid-shaped (`^(task-)?[0-9a-f-]{36}$`) wherever they touch storage.
 pub fn validate_session_id(id: &str) -> CmdResult<()> {
-    if id.len() == 36 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b) || b == b'-') {
+    if crate::store::valid_uuid_like(id.strip_prefix(TASK_SESSION_PREFIX).unwrap_or(id)) {
         Ok(())
     } else {
         Err(err(ErrorCode::EParse, "invalid session id"))
@@ -219,7 +230,7 @@ pub struct RunParams {
     pub kind: RunKind,
     pub text: String,
     pub model: String,
-    /// Validated name of the skill the user invoked for this message (interactive runs only).
+    /// Validated name of the skill the user invoked for this message (interactive runs and tasks only).
     pub invoked_skill: Option<String>,
 }
 
@@ -622,6 +633,11 @@ impl Rt<'_> {
 
 /// Input tokens of the last turn including cached ones (contract section 3).
 fn used_tokens(u: &Value) -> u64 {
+    u.as_object().map(input_tokens).unwrap_or(0)
+}
+
+/// Input tokens of a usage object, cached ones included.
+pub(crate) fn input_tokens(u: &serde_json::Map<String, Value>) -> u64 {
     ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"].iter().map(|k| u.get(*k).and_then(|v| v.as_u64()).unwrap_or(0)).sum()
 }
 
@@ -846,7 +862,7 @@ async fn run_inner(env: &AgentEnv, p: &RunParams, sink: &dyn AgentSink, approval
     if p.kind == RunKind::Interactive {
         prompt::append_subagent_guidance(&mut system);
     }
-    if let (Some(name), RunKind::Interactive) = (p.invoked_skill.as_deref(), p.kind) {
+    if let (Some(name), RunKind::Interactive | RunKind::Task(_)) = (p.invoked_skill.as_deref(), p.kind) {
         if valid_skill_name(name).is_ok() {
             if let Ok((text, files)) = env.skills.view_parts(name) {
                 prompt::append_invoked_skill_parts(&mut system, name, &text, files.as_deref());
@@ -885,6 +901,15 @@ async fn run_inner(env: &AgentEnv, p: &RunParams, sink: &dyn AgentSink, approval
             sink.emit(AgentEvent::Status(RunState::Done));
             return Ok(RunSummary { stop_reason: "round_limit".into(), rounds, final_text: std::mem::take(&mut final_text), usage: u });
         }
+        // The session was saved at the end of the last round, so ending here loses nothing.
+        if !sink.progress(rounds, &usage) {
+            let note = "\n\n[Stopped: reached the token limit.]".to_string();
+            seq_sink.emit(AgentEvent::Delta { seq: 0, text: note.clone() });
+            let u = if usage.is_empty() { None } else { Some(Value::Object(usage)) };
+            sink.emit(AgentEvent::Done { session_id: p.session_id.clone(), stop_reason: "token_limit".into(), rounds, usage: u.clone() });
+            sink.emit(AgentEvent::Status(RunState::Done));
+            return Ok(RunSummary { stop_reason: "token_limit".into(), rounds, final_text: note, usage: u });
+        }
         rounds += 1;
         let mut attempts = 0u32;
         let turn = loop {
@@ -914,6 +939,7 @@ async fn run_inner(env: &AgentEnv, p: &RunParams, sink: &dyn AgentSink, approval
         if let Some(u) = &turn.usage {
             add_usage(&mut usage, u);
         }
+        let _ = sink.progress(rounds, &usage);
         final_text = text_of(&Value::Array(turn.content.clone()));
         if !turn.content.is_empty() {
             messages.push(json!({"role":"assistant","content":turn.content.clone()}));
@@ -1028,7 +1054,8 @@ mod tests {
     #[test]
     fn session_id_validation() {
         assert!(validate_session_id("0a1b2c3d-0000-4000-8000-123456789abc").is_ok());
-        for bad in ["", "../../etc/passwd", "0A1B2C3D-0000-4000-8000-123456789ABC", "0a1b2c3d-0000-4000-8000-123456789abc/x", "short"] {
+        assert!(validate_session_id("task-0a1b2c3d-0000-4000-8000-123456789abc").is_ok());
+        for bad in ["", "task-", "task-task-0a1b2c3d-0000-4000-8000-123456789abc", "task-../../../../../../../../etc/passwd/xx", "task_0a1b2c3d-0000-4000-8000-123456789abc",  "../../etc/passwd", "0A1B2C3D-0000-4000-8000-123456789ABC", "0a1b2c3d-0000-4000-8000-123456789abc/x", "short"] {
             assert!(validate_session_id(bad).is_err(), "{bad}");
         }
     }

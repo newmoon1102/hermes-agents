@@ -2,6 +2,7 @@
 
 use super::{MemoryStore, RunKind, SkillStore};
 use crate::model::{AppSettings, TodoItem, TodoStatus};
+use crate::tasks::TaskPermission;
 use chrono::{DateTime, Local};
 
 /// Total memory budget in the prompt, split per file so a full MEMORY.md can never push USER.md out.
@@ -163,6 +164,19 @@ pub fn build_system_prompt(
     let mut out = String::from(BASE);
     if kind == RunKind::Scheduled {
         out.push_str("\n\nThis is an unattended read-only scheduled run: only read tools are available and nobody can answer questions.");
+    }
+    if let RunKind::Task(permission) = kind {
+        let changes = match permission {
+            TaskPermission::ReadOnly => "The user made this task read-only: you have no tool that changes files or runs commands, so report what should change instead.",
+            TaskPermission::Edit => "The user lets this task change files in the workspace folder (each change needs approval) but not run commands.",
+            TaskPermission::EditAndRun => "The user lets this task change files and run commands in the workspace folder (each needs approval).",
+        };
+        out.push_str(&format!(
+            "\n\n## Background task\nThe user handed you this task and is not watching. Work on your own until it is done. {changes} \
+There are no web tools, no memory_add, no skill_save and no sub agents in a task, whatever the text above says. \
+An approval or an ask_user question pauses the task until the user comes back. \
+End with a report: what you did, files changed, how you checked it, and anything unresolved."
+        ));
     }
     if settings.inject_memory {
         let mem = memory.read("memory").unwrap_or_default();

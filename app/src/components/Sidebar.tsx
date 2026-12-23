@@ -2,10 +2,11 @@ import type { Theme } from "../api/types";
 import { t, type ViKey } from "../i18n/vi";
 import { ThemeToggle } from "./ThemeToggle";
 
-export type ScreenId = "chat" | "sessions" | "memory" | "skills" | "schedules" | "inbox" | "audit" | "settings";
+export type ScreenId = "chat" | "tasks" | "sessions" | "memory" | "skills" | "schedules" | "inbox" | "audit" | "settings";
 
 export const SCREENS: { id: ScreenId; key: ViKey; icon: string }[] = [
   { id: "chat", key: "nav.chat", icon: "💬" },
+  { id: "tasks", key: "nav.tasks", icon: "📋" },
   { id: "sessions", key: "nav.sessions", icon: "🗂" },
   { id: "memory", key: "nav.memory", icon: "🧠" },
   { id: "skills", key: "nav.skills", icon: "🧩" },
@@ -20,9 +21,11 @@ interface Props {
   onNavigate: (id: ScreenId) => void;
   theme: Theme;
   onTheme: (t: Theme) => void;
+  /** Tasks that wait for the user. */
+  waitingTasks?: number;
 }
 
-export function Sidebar({ current, onNavigate, theme, onTheme }: Props) {
+export function Sidebar({ current, onNavigate, theme, onTheme, waitingTasks = 0 }: Props) {
   return (
     <aside className="sidebar">
       <div className="brand">
@@ -40,6 +43,12 @@ export function Sidebar({ current, onNavigate, theme, onTheme }: Props) {
                 onClick={() => onNavigate(s.id)}
               >
                 <span aria-hidden="true">{s.icon}</span> {t(s.key)}
+                {s.id === "tasks" && waitingTasks > 0 && (
+                  <>
+                    <span className="nav-badge" aria-hidden="true">{waitingTasks}</span>
+                    <span className="visually-hidden">, {t("nav.tasksWaiting", { n: waitingTasks })}</span>
+                  </>
+                )}
               </button>
             </li>
           ))}

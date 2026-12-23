@@ -1,0 +1,66 @@
+/* Background tasks: list and form.
+   This file loads before app.css, so rules that override a shared class name both classes. The page itself does not scroll; .tasks-pane and .tform-pane do. */
+.screen-fixed > .tasks-pane, .screen-fixed > .tform { flex: 1 1 0; min-height: 14rem; }
+/* 6px: room for the focus ring of the cards, which the pane would clip. Positioned: see .md-pane. */
+.tasks-pane { position: relative; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; padding: 6px; margin: 0 -6px; }
+.tasks-pane:focus-visible, .tform-pane:focus-visible { outline-offset: -3px; }
+
+.tasks-toolbar, .tasks-filters, .tasks-tools, .tasks-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.tasks-toolbar { justify-content: space-between; }
+.tasks-tools select { max-width: 14rem; }
+.tasks-filter { font: inherit; font-size: 0.9rem; padding: 0.15rem 0.7rem; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text); cursor: pointer; }
+.tasks-filter:hover { background: var(--surface-2); }
+.tasks-filter[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
+.panel.tasks-confirm { flex: 1 1 100%; border-color: var(--danger); }
+.tasks-confirm p { flex: 1 1 14rem; margin: 0; }
+
+.tasks-cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; align-items: start; }
+.tasks-single { grid-template-columns: minmax(0, 1fr); }
+.tasks-col { display: flex; flex-direction: column; gap: 0.6rem; min-width: 0; }
+.tasks-col > * { margin: 0; }
+.tasks-col-drafts { grid-column: 1 / -1; }
+.tasks-count { margin-left: 0.25rem; padding: 0 0.5rem; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-2); font-size: 0.8rem; font-weight: 500; }
+.tasks-none { padding: 0.75rem; border: 1px dashed var(--border); border-radius: 8px; }
+.tasks-cards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.6rem; }
+.tasks-single .tasks-cards, .tasks-col-drafts .tasks-cards { grid-template-columns: repeat(auto-fill, minmax(min(18rem, 100%), 1fr)); }
+
+.tcard { display: flex; flex-direction: column; gap: 0.5rem; min-width: 0; padding: 0.75rem; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.tcard[data-status="waiting"] { border-color: var(--warn); }
+.tcard[data-status="failed"] { border-color: var(--danger); }
+.tcard p { margin: 0; font-size: 0.93rem; overflow-wrap: anywhere; }
+.tcard-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.3rem 0.5rem; flex-wrap: wrap; }
+.tcard-head h3 { flex: 1 1 8rem; margin: 0; overflow-wrap: anywhere; }
+.tcard-head .pill { flex: none; font-weight: 600; }
+.tcard-chips, .tcard-actions { display: flex; flex-wrap: wrap; gap: 0.35rem; min-width: 0; }
+.tcard-chips .badge { max-width: 100%; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.tcard progress { width: 100%; height: 0.6rem; accent-color: var(--accent); }
+.pill.tpill-waiting { border-color: var(--warn); background: var(--warn-bg); color: var(--warn); }
+.pill.tpill-running { border-color: var(--accent); color: var(--accent); }
+.pill.tpill-queued { border-style: dashed; }
+.pill.tpill-done { border-color: var(--ok); background: var(--ok-bg); color: var(--ok); }
+.pill.tpill-failed { border-color: var(--danger); background: var(--danger-bg); color: var(--danger); }
+
+.screen-head.tasks-form-head { justify-content: flex-start; }
+.tform { display: flex; flex-direction: column; }
+.tform-pane { flex: 1 1 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 24rem); gap: 0 1.25rem; align-items: start; }
+.tform-main, .tform-side, .tform .field { min-width: 0; }
+.tform fieldset { min-width: 0; }
+.tform [aria-invalid="true"] { border-color: var(--danger); border-width: 2px; }
+.tform-request { min-height: 8rem; }
+.tform-hint { margin: 0; font-size: 0.85rem; }
+.tform-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr)); gap: 0 0.75rem; }
+.tform-folder { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.tform-folder select { flex: 1 1 12rem; min-width: 0; }
+.tform-choice { display: flex; gap: 0.6rem; align-items: flex-start; padding: 0.35rem 0; cursor: pointer; }
+.tform-choice input { flex: none; margin-top: 0.25rem; }
+.tform-choice > span { display: flex; flex-direction: column; min-width: 0; }
+.tform-choice .muted { font-size: 0.85rem; }
+/* Below the pane, so always in reach. */
+.tform-foot { flex: none; display: flex; flex-direction: column; gap: 0.5rem; max-height: 45%; overflow-y: auto; margin: 0 -6px; padding: 0.6rem 6px 6px; }
+.tform-foot > * { flex: none; margin: 0; }
+.tform-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0.5rem; }
+.tform-bar > p { flex: 1 1 14rem; margin: 0; overflow-wrap: anywhere; }
+
+@media (max-width: 900px) {
+  .tasks-cols, .tform-pane { grid-template-columns: minmax(0, 1fr); }
+}

@@ -5,6 +5,7 @@ use crate::commands::agent::{model_ok, settings_for_workspace, WORKSPACE_NOT_ALL
 use crate::error::{err, CmdResult};
 use crate::model::{AppSettings, ErrorCode};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::ops::RangeInclusive;
 
 pub const TITLE_MAX: usize = 120;
@@ -21,6 +22,12 @@ pub const SOURCE_USER: &str = "user";
 pub const STOP_USER: &str = "user";
 /// `stop_reason` when the app was closed before the task ended.
 pub const STOP_APP_CLOSED: &str = "app_closed";
+/// `stop_reason` of a task that reached one of its limits.
+pub const STOP_MAX_ROUNDS: &str = "max_rounds";
+pub const STOP_MAX_MINUTES: &str = "max_minutes";
+pub const STOP_MAX_TOKENS: &str = "max_tokens";
+/// `TaskWaiting.event` is left out when it is larger than this (serialized bytes).
+pub const WAITING_EVENT_MAX: usize = 64 * 1024;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -75,6 +82,9 @@ pub struct TaskWaiting {
     pub kind: TaskWaitingKind,
     pub call_id: String,
     pub summary: String,
+    /// The full `agent:approval` / `agent:question` payload; `None` when it is over `WAITING_EVENT_MAX`.
+    #[serde(default)]
+    pub event: Option<Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -106,6 +116,35 @@ pub struct TaskRecord {
     pub archived: bool,
     /// `user` or `chat:<sessionId>`
     pub source: String,
+}
+
+/// Payload of the `task:update` event.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskUpdate {
+    pub id: String,
+    pub status: TaskStatus,
+    pub waiting: Option<TaskWaiting>,
+    pub rounds: u32,
+    pub tokens_in: u64,
+    pub tokens_out: u64,
+    pub stop_reason: Option<String>,
+    pub run_id: Option<String>,
+}
+
+impl From<&TaskRecord> for TaskUpdate {
+    fn from(t: &TaskRecord) -> Self {
+        TaskUpdate {
+            id: t.id.clone(),
+            status: t.status,
+            waiting: t.waiting.clone(),
+            rounds: t.rounds,
+            tokens_in: t.tokens_in,
+            tokens_out: t.tokens_out,
+            stop_reason: t.stop_reason.clone(),
+            run_id: t.run_id.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

@@ -8,6 +8,7 @@ use crate::audit::AuditLog;
 use crate::error::{err, redact, CmdResult};
 use crate::fs_guard::{self, atomic_write, backup_copy, canonical_roots, display_path, guard_read, is_within, precheck};
 use crate::model::{AppSettings, AuditAction, AuditEntry, AuditResult, CommandError, ErrorCode, TodoItem, TodoStatus};
+use crate::tasks::TaskPermission;
 use crate::util::{rfc3339, sha256_hex, Clock};
 use serde_json::{json, Value};
 use similar::TextDiff;
@@ -156,6 +157,7 @@ pub struct ToolOutput {
 }
 
 const READ_ONLY: &[&str] = &["list_dir", "read_file", "search_files", "glob_files", "skill_view", "todo_write"];
+const FILE_WRITE: &[&str] = &["write_file", "edit_file", "multi_edit"];
 
 /// Whether `name` may be offered and dispatched in this run (no Brave key).
 pub fn tool_available(kind: RunKind, settings: &AppSettings, name: &str) -> bool {
@@ -164,6 +166,8 @@ pub fn tool_available(kind: RunKind, settings: &AppSettings, name: &str) -> bool
 
 /// Like [`tool_available`]; `brave` says a Brave key is present, which enables the `web_search` client tool.
 /// Scheduled runs get neither `ask_user` (nobody can answer) nor `web_search` (it needs approval).
+/// A task gets the read-only set plus `ask_user` and `propose_change` (which only fills the Inbox), and what its
+/// permission adds: file writes, then commands. No web, memory, skill or sub agent tools at any level.
 pub fn tool_available_with(kind: RunKind, settings: &AppSettings, brave: bool, name: &str) -> bool {
     match kind {
         RunKind::Scheduled => READ_ONLY.contains(&name),
@@ -172,7 +176,12 @@ pub fn tool_available_with(kind: RunKind, settings: &AppSettings, brave: bool, n
             "web_fetch" => settings.web_fetch_enabled,
             "web_search" => settings.web_search_enabled && brave,
             "ask_user" | "run_agents" | "propose_change" => true,
-            n => READ_ONLY.contains(&n) || matches!(n, "write_file" | "edit_file" | "multi_edit" | "memory_add" | "skill_save"),
+            n => READ_ONLY.contains(&n) || FILE_WRITE.contains(&n) || matches!(n, "memory_add" | "skill_save"),
+        },
+        RunKind::Task(permission) => match name {
+            "ask_user" | "propose_change" => true,
+            "run_command" => permission == TaskPermission::EditAndRun && settings.shell_enabled,
+            n => READ_ONLY.contains(&n) || (permission != TaskPermission::ReadOnly && FILE_WRITE.contains(&n)),
         },
     }
 }
@@ -536,7 +545,7 @@ pub fn prepare(env: &ToolEnv, name: &str, input: &Value) -> CmdResult<Prepared> 
         );
         let msg = if !known {
             format!("unknown tool '{name}'")
-        } else if name == "run_command" && env.kind == RunKind::Interactive {
+        } else if name == "run_command" && matches!(env.kind, RunKind::Interactive | RunKind::Task(TaskPermission::EditAndRun)) {
             "shell commands are disabled in Settings".to_string()
         } else if name == "web_fetch" && env.kind == RunKind::Interactive {
             "web fetching is disabled in Settings".to_string()
@@ -909,10 +918,13 @@ fn apply_edit(before: &str, old: &str, new: &str) -> CmdResult<String> {
 
 // ---------------------------------------------------------------- audit (F1)
 
-/// Append one entry (actor "agent"). Key and secrets are redacted from every text field; file contents are never logged.
+/// Append one entry (actor "agent"; in a task the source is `task:<id>`). Key and secrets are redacted from every text field; file contents are never logged.
 fn audit(env: &ToolEnv, action: AuditAction, fill: impl FnOnce(&mut AuditEntry)) -> CmdResult<()> {
     let mut e = AuditLog::entry(action, rfc3339(&(env.clock)()));
     e.actor = "agent".to_string();
+    if let RunKind::Task(_) = env.kind {
+        e.source_path = Some(format!("task:{}", env.session_id.strip_prefix(super::TASK_SESSION_PREFIX).unwrap_or(env.session_id)));
+    }
     fill(&mut e);
     let red = |s: Option<String>| s.map(|v| redact(&redact(&v, Some(env.key)), env.brave_key));
     e.reason = red(e.reason.take());
