@@ -39,4 +39,11 @@ describe("ApprovalCard rendering by tool name (F10)", () => {
     expect(pre?.textContent).toBe(detail);
     expect(container.querySelector(".diff, table.diff, [class*='diff-']")).toBeNull();
   });
+  it("the session hint says the allowance covers every call of the tool; run_command gets the stronger warning", () => {
+    const a = render(<ApprovalCard approval={mk("write_file", "new file")} onDecide={() => undefined} />);
+    expect(a.getByRole("status")).toHaveTextContent("mọi lần gọi write_file trong phiên chat hiện tại");
+    a.unmount();
+    const b = render(<ApprovalCard approval={mk("run_command", "$ ls")} onDecide={() => undefined} />);
+    expect(b.getByRole("status")).toHaveTextContent("mọi lệnh shell trong phiên chat hiện tại");
+  });
 });

@@ -84,7 +84,7 @@ export function ApprovalCard({
         </button>
       </div>
       <p className="approval-hint" role="status">
-        {disabled ? t("approval.sent") : t("approval.sessionHint")}
+        {disabled ? t("approval.sent") : (approval.name === "run_command" ? t("approval.sessionHintCommand") : t("approval.sessionHint", { name: approval.name }))}
       </p>
     </section>
   );

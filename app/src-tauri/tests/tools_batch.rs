@@ -714,7 +714,7 @@ async fn web_fetch_asks_approval_every_call_and_audit_has_no_query() {
 }
 
 #[tokio::test]
-async fn web_fetch_session_decision_remembers_only_the_exact_url() {
+async fn web_fetch_session_decision_covers_every_url_of_the_session() {
     let l = loop_fix(
         vec![
             sse(&[("f1", "web_fetch", json!({"url": "https://no-such-host.invalid/a"}))], "tool_use"),
@@ -728,7 +728,7 @@ async fn web_fetch_session_decision_remembers_only_the_exact_url() {
     *l.sink.decision.lock().unwrap() = ApprovalDecision::Session;
     run(&l, RunKind::Interactive).await;
     let seen = approvals_seen(&l);
-    assert_eq!(seen, ["Fetch https://no-such-host.invalid/a", "Fetch https://no-such-host.invalid/b"]);
+    assert_eq!(seen, ["Fetch https://no-such-host.invalid/a"], "asked once; other URLs of the session are allowed");
 }
 
 #[tokio::test]

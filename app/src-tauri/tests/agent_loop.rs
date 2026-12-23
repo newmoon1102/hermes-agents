@@ -469,7 +469,7 @@ async fn s4_write_and_shell_never_run_without_approval() {
 }
 
 #[tokio::test]
-async fn session_allow_covers_only_the_exact_call_in_the_same_session() {
+async fn session_allow_covers_every_call_of_the_tool_in_the_same_session() {
     let call = json!({"path":"s.txt","content":"one"});
     let f = fixture(
         vec![
@@ -484,13 +484,78 @@ async fn session_allow_covers_only_the_exact_call_in_the_same_session() {
     .await;
     f.sink.set_decider(|_, _| Some(ApprovalDecision::Session));
     run(&f, "go").await.unwrap();
-    // t1 asked (and chose "session"); t2 is identical -> auto-approved; t3 has different content -> asked again.
+    // t1 asked (and chose "session"); t2 and t3 (other content) are auto-approved: the allowance is per tool.
     assert_eq!(f.sink.call_trace("t1"), ["tool:Requested", "approval", "tool:AwaitingApproval", "tool:Running", "tool:Done"]);
     assert_eq!(f.sink.call_trace("t2"), ["tool:Requested", "tool:Running", "tool:Done"]);
-    assert_eq!(f.sink.call_trace("t3"), ["tool:Requested", "approval", "tool:AwaitingApproval", "tool:Running", "tool:Done"]);
-    assert_eq!(f.sink.approvals_seen(), 2);
+    assert_eq!(f.sink.call_trace("t3"), ["tool:Requested", "tool:Running", "tool:Done"]);
+    assert_eq!(f.sink.approvals_seen(), 1);
     // A different session id does not inherit the allowance.
-    assert!(!f.env.session_allow.is_allowed("99999999-2222-4333-8444-555555555555", &hermes_companion_lib::agent::approval::allow_key("write_file", &call)));
+    assert!(!f.env.session_allow.is_allowed("99999999-2222-4333-8444-555555555555", &hermes_companion_lib::agent::tools::session_key("write_file", &call)));
+}
+
+#[tokio::test]
+async fn session_allow_for_run_command_covers_other_commands_but_a_denial_allows_nothing() {
+    let f = fixture(
+        vec![
+            tool_turn("c1", "run_command", json!({"command":"echo one"})),
+            tool_turn("c2", "run_command", json!({"command":"echo two"})),
+            text_turn("end"),
+        ],
+        false,
+        |_| {},
+    )
+    .await;
+    f.sink.set_decider(|_, _| Some(ApprovalDecision::Session));
+    run(&f, "go").await.unwrap();
+    assert_eq!(f.sink.approvals_seen(), 1, "second, different command runs without a card");
+    assert_eq!(f.sink.call_trace("c2"), ["tool:Requested", "tool:Running", "tool:Done"]);
+    // Deny never creates an allowance.
+    let g = fixture(
+        vec![tool_turn("d1", "run_command", json!({"command":"echo one"})), tool_turn("d2", "run_command", json!({"command":"echo two"})), text_turn("end")],
+        false,
+        |_| {},
+    )
+    .await;
+    g.sink.set_decider(|_, _| Some(ApprovalDecision::Deny));
+    run(&g, "go").await.unwrap();
+    assert_eq!(g.sink.approvals_seen(), 2);
+}
+
+#[tokio::test]
+async fn session_allow_for_one_tool_leaves_other_tools_asking_and_keeps_the_path_guard() {
+    let f = fixture(
+        vec![
+            tool_turn("w1", "write_file", json!({"path":"a.txt","content":"one"})),
+            tool_turn("r1", "run_command", json!({"command":"echo hi"})),
+            tool_turn("w2", "write_file", json!({"path":"../escape.txt","content":"x"})),
+            text_turn("end"),
+        ],
+        false,
+        |_| {},
+    )
+    .await;
+    f.sink.set_decider(|name, _| if name == "write_file" { Some(ApprovalDecision::Session) } else { Some(ApprovalDecision::Once) });
+    run(&f, "go").await.unwrap();
+    assert_eq!(f.sink.approvals_seen(), 2, "write_file once, run_command still asked");
+    assert_eq!(f.sink.call_trace("r1")[1], "approval");
+    // The allowance does not switch the path guard off: the write outside the workspace is refused, no card.
+    assert_eq!(f.sink.call_trace("w2").last().unwrap(), "tool:Error");
+    assert!(!f.root.parent().unwrap().join("escape.txt").exists());
+}
+
+#[test]
+fn resolving_a_tool_for_the_session_settles_the_other_open_cards_of_that_tool_only() {
+    use hermes_companion_lib::agent::approval::Approvals;
+    let a = Approvals::new();
+    let mut r1 = a.register_tool("c1", "write_file");
+    let mut r2 = a.register_tool("c2", "write_file");
+    let mut r3 = a.register_tool("c3", "run_command");
+    let _ = a.resolve("c1", ApprovalDecision::Session);
+    assert_eq!(a.resolve_tool_session("write_file", "c1"), 1);
+    assert_eq!(r1.try_recv().ok(), Some(ApprovalDecision::Session));
+    assert_eq!(r2.try_recv().ok(), Some(ApprovalDecision::Session));
+    assert!(r3.try_recv().is_err(), "other tools stay pending");
+    assert_eq!(a.pending_count(), 1);
 }
 
 // ------------------------------------------------------------------ (d) run_command approved
