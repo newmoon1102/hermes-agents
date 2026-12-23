@@ -258,7 +258,12 @@ export const vi = {
   "approval.sessionHintCommand": "Áp dụng cho mọi lệnh shell trong phiên chat hiện tại: lệnh sẽ chạy không hỏi lại và bạn không còn xem từng lệnh (chỉ giữ giới hạn thư mục làm việc, thời gian chạy và ghi audit).",
   "approval.sent": "Đã gửi quyết định.",
 
+  // Scroll panes
+  "pane.list": "Khung danh sách",
+  "pane.detail": "Khung chi tiết",
+
   // Sessions
+  "sessions.back": "Quay lại danh sách phiên",
   "sessions.title": "Phiên",
   "sessions.search": "Tìm phiên",
   "sessions.empty": "Chưa có phiên nào",
@@ -288,6 +293,7 @@ export const vi = {
 
   // Skills
   "skills.title": "Kỹ năng",
+  "skills.back": "Quay lại danh sách kỹ năng",
   "skills.empty": "Chưa có kỹ năng nào",
   "skills.list": "Danh sách kỹ năng",
   "skills.select": "Chọn một kỹ năng để xem nội dung.",
@@ -303,6 +309,10 @@ export const vi = {
 
   // Schedules
   "schedules.title": "Lịch chạy",
+  "schedules.back": "Quay lại danh sách lịch",
+  "schedules.runsBack": "Quay lại các lần chạy",
+  "schedules.runsPane": "Khung các lần chạy",
+  "schedules.resultPane": "Khung nội dung kết quả",
   "schedules.empty": "Chưa có lịch chạy",
   "schedules.intro": "Lịch chạy là phiên chỉ đọc, không có công cụ ghi hay shell, và chạy khi app đang mở.",
   "schedules.table": "Danh sách lịch chạy",
@@ -335,6 +345,7 @@ export const vi = {
 
   // Inbox
   "inbox.title": "Hộp đề xuất",
+  "inbox.back": "Quay lại danh sách đề xuất",
   "inbox.import": "Nhập file Markdown",
   "inbox.importing": "Đang nhập…",
   "inbox.empty": "Chưa có đề xuất. Nhập file Markdown từ learning-reviewer hoặc skill-curator.",
@@ -414,7 +425,6 @@ export const vi = {
   "audit.col.ts": "Thời gian",
   "audit.col.action": "Thao tác",
   "audit.col.block": "Đề xuất",
-  "audit.col.target": "Đích",
   "audit.col.result": "Kết quả",
   "audit.action.import": "Nhập",
   "audit.action.apply_intent": "Chuẩn bị áp dụng",
@@ -435,6 +445,9 @@ export const vi = {
   "audit.result.ok": "Thành công",
   "audit.result.error": "Lỗi",
   "audit.detail": "Chi tiết",
+  "audit.back": "Quay lại nhật ký",
+  "audit.block": "Đề xuất: {v}",
+  "audit.target": "Tệp đích: {v}",
   "audit.select": "Chọn một dòng để xem chi tiết.",
   "audit.hashBefore": "Hash trước: {v}",
   "audit.hashAfter": "Hash sau: {v}",

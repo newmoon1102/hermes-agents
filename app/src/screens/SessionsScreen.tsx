@@ -3,6 +3,7 @@ import { sessionGet, sessionsList } from "../api/commands";
 import type { SessionView } from "../api/types";
 import { AsyncView } from "../components/AsyncView";
 import { EmptyState } from "../components/EmptyState";
+import { MasterDetail } from "../components/MasterDetail";
 import { PlainText } from "../components/PlainText";
 import { useLoad } from "../hooks/useLoad";
 import { t } from "../i18n/vi";
@@ -52,15 +53,17 @@ function SessionDetail({ id, onOpenInChat }: { id: string; onOpenInChat?: (id: s
     <AsyncView load={load} isEmpty={() => false} empty={null}>
       {(view) => (
         <div aria-label={t("sessions.detail")}>
-          <h2>{view.title || t("sessions.untitled")}</h2>
+          <div className="pane-head">
+            <h2>{view.title || t("sessions.untitled")}</h2>
+            {onOpenInChat && (
+              <button type="button" className="btn btn-primary" onClick={() => onOpenInChat(view.id)}>
+                {t("sessions.openInChat")}
+              </button>
+            )}
+          </div>
           <p className="muted">
             {t("sessions.model", { model: view.model })} · {t("sessions.updated", { ts: view.updatedAt })}
           </p>
-          {onOpenInChat && (
-            <button type="button" className="btn btn-primary" onClick={() => onOpenInChat(view.id)}>
-              {t("sessions.openInChat")}
-            </button>
-          )}
           <Transcript view={view} />
         </div>
       )}
@@ -72,22 +75,26 @@ export function SessionsScreen({ onOpenInChat }: { onOpenInChat?: (id: string) =
   const searchId = useId();
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
   const q = query.trim();
   const load = useLoad(() => sessionsList(q === "" ? null : q), [q]);
 
   return (
-    <section className="screen" aria-labelledby="sessions-title">
+    <section className="screen screen-fixed" aria-labelledby="sessions-title">
       <header className="screen-head"><h1 id="sessions-title">{t("sessions.title")}</h1></header>
-      <div className="lib-toolbar">
-        <label htmlFor={searchId} className="visually-hidden">{t("sessions.search")}</label>
-        <input
-          id={searchId} type="search" value={query} placeholder={t("sessions.search")}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-        <button type="button" className="btn" onClick={load.reload}>{t("common.refresh")}</button>
-      </div>
-      <div className="split">
-        <div className="split-list">
+      <MasterDetail
+        open={open} onBack={() => setOpen(false)} backLabel={t("sessions.back")} detailKey={selected} listKey={q}
+        toolbar={
+          <div className="lib-toolbar">
+            <label htmlFor={searchId} className="visually-hidden">{t("sessions.search")}</label>
+            <input
+              id={searchId} type="search" value={query} placeholder={t("sessions.search")}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            <button type="button" className="btn" onClick={load.reload}>{t("common.refresh")}</button>
+          </div>
+        }
+        list={
           <AsyncView load={load} isEmpty={(d) => d.length === 0} empty={<EmptyState>{t("sessions.empty")}</EmptyState>}>
             {(items) => (
               <ul className="list" aria-label={t("sessions.list")}>
@@ -95,7 +102,7 @@ export function SessionsScreen({ onOpenInChat }: { onOpenInChat?: (id: string) =
                   <li key={s.id}>
                     <button
                       type="button" className="list-item" aria-current={selected === s.id}
-                      onClick={() => setSelected(s.id)}
+                      onClick={() => { setSelected(s.id); setOpen(true); }}
                     >
                       <strong>{s.title || t("sessions.untitled")}</strong>
                       <span className="muted">{t("sessions.count", { n: s.messageCount })} · {s.updatedAt}</span>
@@ -105,11 +112,9 @@ export function SessionsScreen({ onOpenInChat }: { onOpenInChat?: (id: string) =
               </ul>
             )}
           </AsyncView>
-        </div>
-        <div className="panel">
-          {selected ? <SessionDetail key={selected} id={selected} onOpenInChat={onOpenInChat} /> : <p className="muted">{t("sessions.select")}</p>}
-        </div>
-      </div>
+        }
+        detail={selected ? <SessionDetail key={selected} id={selected} onOpenInChat={onOpenInChat} /> : <p className="muted">{t("sessions.select")}</p>}
+      />
     </section>
   );
 }

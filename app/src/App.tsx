@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { settingsGet, settingsSave } from "./api/commands";
 import type { AppSettings, Theme } from "./api/types";
 import { Sidebar, type ScreenId } from "./components/Sidebar";
+import { usePageKeys } from "./hooks/usePageKeys";
 import { AuditScreen } from "./screens/AuditScreen";
 import { ChatScreen } from "./screens/ChatScreen";
 import { InboxScreen } from "./screens/InboxScreen";
@@ -39,6 +40,13 @@ export default function App() {
 
   useEffect(() => applyTheme(theme), [theme]);
 
+  // <main> is shared by all screens: a new screen starts at its top.
+  const mainRef = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (mainRef.current) mainRef.current.scrollTop = 0;
+  }, [screen]);
+  usePageKeys(screen !== "chat");
+
   const changeTheme = (next: Theme) => {
     setTheme(next);
     const s = settingsRef.current;
@@ -63,7 +71,7 @@ export default function App() {
       <a className="skip-link" href="#main">{t("app.skipToContent")}</a>
       <Sidebar current={screen} onNavigate={setScreen} theme={theme} onTheme={changeTheme} />
       <div className="content">
-        <main id="main" tabIndex={-1} className={screen === "chat" ? "main-chat" : undefined}>
+        <main id="main" ref={mainRef} tabIndex={-1} className={screen === "chat" ? "main-chat" : undefined}>
           {/* Chat stays mounted so an active run survives navigation. */}
           <div className="chat-host" hidden={screen !== "chat"}>
             <ChatScreen

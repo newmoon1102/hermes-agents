@@ -27,6 +27,10 @@ code, pre, .path { font-family: var(--mono); font-size: 0.85rem; }
 .content { display: flex; flex-direction: column; min-width: 0; height: 100%; overflow: hidden; }
 main { flex: 1; overflow: auto; padding: 1rem 1.25rem; min-width: 0; }
 main:focus { outline: none; }
+/* Positioned, so that absolutely placed hidden labels scroll with it instead of making the document scroll. */
+main:not(.main-chat) { position: relative; }
+/* A page that grows past the window does not jump sideways when its scrollbar appears. */
+main:not(.main-chat):not(:has(> .screen-fixed)) { scrollbar-gutter: stable; }
 .banner { display: flex; gap: 1rem; align-items: center; justify-content: space-between; padding: 0.6rem 1.25rem; background: var(--warn-bg); color: var(--warn); border-bottom: 2px solid var(--warn); }
 
 .screen { display: flex; flex-direction: column; gap: 0.75rem; min-height: 100%; }
@@ -80,19 +84,74 @@ legend { font-weight: 600; padding: 0 0.4rem; }
 .chips { list-style: none; padding: 0; display: flex; gap: 0.4rem; flex-wrap: wrap; margin: 0; }
 .chips .chip { margin: 0; }
 
-.split { display: grid; grid-template-columns: minmax(220px, 320px) minmax(0, 1fr); gap: 1rem; align-items: start; }
-.split-list.wide { min-width: 0; }
-.split:has(> .split-list.wide) { grid-template-columns: minmax(0, 1.4fr) minmax(220px, 1fr); }
-@media (max-width: 1000px) { .split, .split:has(> .split-list.wide) { grid-template-columns: minmax(0, 1fr); } .app { grid-template-columns: 180px minmax(0, 1fr); } }
+/* List and detail: the screen keeps the height of the window and each pane has its own scroll area. */
+.screen-fixed { height: 100%; }
+.screen-fixed > * { flex: none; }
+.screen-fixed > .md { flex: 1 1 0; min-height: 18rem; }
+.md { display: grid; grid-template-columns: minmax(220px, 320px) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 1rem; min-height: 0; }
+.md[data-stack="table"] { grid-template-columns: minmax(0, 1.8fr) minmax(280px, 1fr); }
+.md-list, .md-detail { display: flex; flex-direction: column; gap: 0.5rem; min-width: 0; min-height: 0; }
+.md-list > *, .md-detail > * { flex: none; margin: 0; }
+.md-list > .md-pane, .md-detail > .md-pane, .md-detail > .md-bare { flex: 1 1 0; min-height: 0; }
+/* Positioned, so that absolutely placed hidden labels scroll (and are clipped) with their pane. */
+.md-pane { position: relative; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+/* Room for the focus ring of the items, which the pane would clip. */
+.md-list > .md-pane { padding: 6px; margin: -6px; }
+.md-pane:focus-visible, .md-bare:focus-visible { outline-offset: -3px; }
+.md-detail > .md-pane > :first-child { margin-top: 0; }
+.md-pane .form { max-width: none; }
+.md-pane .form > .field { max-width: 720px; }
+.md-pane .form > :first-child { margin-top: 0; }
+.md-pane .empty { border: 0; background: none; }
+.md-back { display: none; align-self: flex-start; }
+.md[data-stack="always"] { grid-template-columns: minmax(0, 1fr); }
+.md[data-stack="always"] > .md-detail > .md-back { display: block; }
+.md[data-stack="always"][data-open="true"] > .md-list, .md[data-stack="always"][data-open="false"] > .md-detail { display: none; }
+@media (max-width: 1280px) {
+  .md[data-stack="table"] { grid-template-columns: minmax(0, 1fr); }
+  .md[data-stack="table"] > .md-detail > .md-back { display: block; }
+  .md[data-stack="table"][data-open="true"] > .md-list, .md[data-stack="table"][data-open="false"] > .md-detail { display: none; }
+}
+@media (max-width: 1000px) {
+  .app { grid-template-columns: 180px minmax(0, 1fr); }
+  .md[data-stack="narrow"] { grid-template-columns: minmax(0, 1fr); }
+  .md[data-stack="narrow"] > .md-detail > .md-back { display: block; }
+  .md[data-stack="narrow"][data-open="true"] > .md-list, .md[data-stack="narrow"][data-open="false"] > .md-detail { display: none; }
+}
+
+/* Bars that stay in reach while their pane scrolls. They cover the padding of a panel. */
+.pane-head { position: sticky; top: -0.75rem; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; flex-wrap: wrap; margin: 0 -1rem; padding: 0.6rem 1rem; background: var(--surface); border-bottom: 1px solid var(--border); }
+.md-detail > .md-pane .pane-head { margin-top: -0.75rem; }
+.pane-head h2 { flex: 1 1 14rem; margin: 0; overflow-wrap: anywhere; }
+.sticky-foot { position: sticky; bottom: -0.75rem; z-index: 2; display: flex; flex-direction: column; align-items: flex-start; gap: 0.5rem; max-height: 50vh; overflow-y: auto; margin: 0.75rem -1rem -0.75rem; padding: 0.6rem 1rem; background: var(--surface); border-top: 1px solid var(--border); }
+.sticky-foot > * { margin: 0; }
+/* Their own controls are in view already: focusing one must not scroll the pane (cancels the scroll padding below). */
+.pane-head * { scroll-margin-top: -3.5rem; }
+.sticky-foot * { scroll-margin-bottom: -5rem; }
+.actions.sticky-foot { flex-direction: row; align-items: center; }
+.sticky-foot > .field-inline { flex: 1 1 14rem; flex-wrap: nowrap; max-width: 32rem; }
+.sticky-foot > .field-inline input { flex: 1 1 5rem; min-width: 0; }
+/* 6px: room for the focus ring, which the bar would clip. */
+main > .screen > .sticky-foot { bottom: -1rem; margin: 0 -6px -1rem; padding: 0.6rem 6px 1rem; background: var(--bg); }
+/* What the focus or a jump brings into view is not left under those bars. */
+.md-pane:has(.pane-head, thead) { scroll-padding-top: 3.5rem; }
+.md-pane:has(.sticky-foot), main:has(> .screen > .sticky-foot) { scroll-padding-bottom: 5rem; }
 .list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .list-item { width: 100%; text-align: left; display: flex; flex-direction: column; gap: 2px; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 0.5rem 0.6rem; cursor: pointer; }
 .list-item:hover { background: var(--surface-2); }
 .list-item[aria-current="true"] { border-color: var(--accent); border-width: 2px; box-shadow: inset 4px 0 0 var(--accent); }
 
-.table-wrap { overflow-x: auto; }
 .table { width: 100%; border-collapse: collapse; }
 .table th, .table td { text-align: left; padding: 0.4rem 0.6rem; border-bottom: 1px solid var(--border); vertical-align: top; }
-.table thead th { background: var(--surface-2); }
+.table thead th { position: sticky; top: -6px; z-index: 1; background: var(--surface-2); }
+.table .row-main > td { border-bottom: 0; }
+.row-error { margin-bottom: 0.35rem; overflow-wrap: anywhere; }
+.row-foot { display: flex; gap: 0.5rem 1rem; align-items: flex-start; justify-content: space-between; }
+.row-foot .path { flex: 1; min-width: 0; }
+.load-more { margin-top: 0.75rem; }
+.table .btn, .table .badge { white-space: nowrap; }
+.wrap-any { overflow-wrap: anywhere; }
+@media (max-width: 1000px) { .table { font-size: 0.93rem; } .table th, .table td { padding: 0.4rem; } }
 .table tr[aria-selected="true"] { background: var(--surface-2); }
 
 .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 0.75rem; }
@@ -103,14 +162,15 @@ legend { font-weight: 600; padding: 0 0.4rem; }
 .entries { padding-left: 1.25rem; }
 
 .plain { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0.25rem 0; padding: 0.5rem 0.75rem; background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; max-height: 60vh; overflow: auto; }
+/* Outside the chat the pane scrolls, not each text in it. */
+.screen .plain, .screen .diff { max-height: none; overflow: visible; }
 
-.inbox-grid { display: grid; grid-template-columns: minmax(240px, 340px) minmax(0, 1fr); gap: 1rem; align-items: start; }
-@media (max-width: 1000px) { .inbox-grid { grid-template-columns: minmax(0, 1fr); } }
 .issues { margin: 0.25rem 0; padding-left: 1.25rem; }
 .field-block { margin: 0.5rem 0; }
 .dialog-backdrop { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; background: rgb(0 0 0 / 0.5); padding: 1rem; }
 .dialog { max-width: min(36rem, 100%); max-height: 90vh; overflow: auto; background: var(--surface); border: 2px solid var(--accent); border-radius: 8px; padding: 0.75rem 1rem; box-shadow: 0 6px 24px rgb(0 0 0 / 0.3); }
 .dialog:focus { outline: none; }
+.kv { margin: 0; }
 .kv dd { margin: 0 0 0.25rem; overflow-wrap: anywhere; }
 .probes { list-style: none; padding: 0; margin: 0 0 0.5rem; }
 .probe-fail { color: var(--danger); }
