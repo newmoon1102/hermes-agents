@@ -207,6 +207,15 @@ describe("Task list", () => {
     expect(screen.queryByRole("button", { name: /^(Mở|Xem và duyệt|Tiếp tục)/ })).toBeNull();
   });
 
+  it.each([
+    [true, "denied", 1], [true, "granted", 0], [true, "unknown", 0], [false, "denied", 0],
+  ])("explains refused notifications (wanted: %s, permission: %s)", async (notifyTasks, permission, notes) => {
+    const ipc = await openList([running], defaultSettings({ notifyTasks }), (cmd) => (cmd === "task_notify_check" ? { permission } : undefined));
+    await waitFor(() => expect(ipc.count("task_notify_check")).toBe(notifyTasks ? 1 : 0));
+    await act(async () => undefined);
+    expect(screen.queryAllByText(/^Hệ điều hành không cho/)).toHaveLength(notes);
+  });
+
   it("explains itself when empty", async () => {
     backend([]);
     render(<Host settings={defaultSettings()} />);

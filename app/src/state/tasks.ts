@@ -1,6 +1,7 @@
 // Pure logic of the background tasks screen: list updates, columns, filters and the form's checks.
-import type { CommandError, TaskInput, TaskPermission, TaskRecord, TaskStatus, TaskUpdateEvent } from "../api/types";
+import type { AgentApprovalEvent, AgentQuestionEvent, CommandError, TaskInput, TaskPermission, TaskRecord, TaskStatus, TaskUpdateEvent, TaskWaiting } from "../api/types";
 import { errorText, t, type ViKey } from "../i18n/vi";
+import type { AgentEventAction, ChatItem } from "./agent";
 import { baseName, isModelId, MODEL_PRESETS } from "./composerOptions";
 
 // ---- List ----
@@ -70,6 +71,9 @@ export const formatTokens = (n: number): string => (n < 1000 ? String(n) : `${Ma
 const REASONS: Record<string, ViKey> = {
   max_rounds: "tasks.reason.maxRounds", max_minutes: "tasks.reason.maxMinutes", max_tokens: "tasks.reason.maxTokens",
   user: "tasks.reason.user", app_closed: "tasks.reason.appClosed",
+  // One reply hit the model's output limit; unlike "max_tokens" this is not the budget of the task.
+  "error:max_tokens": "tasks.reason.replyCut",
+  "error:context_limit": "tasks.reason.contextLimit", "error:internal": "tasks.reason.internal",
 };
 
 /** Why a task ended, for people; null when it simply finished. */
@@ -86,6 +90,92 @@ export function knownTaskError(e: CommandError): string | null {
   if (e.detail === "workspace_not_allowed") return t("tasks.error.workspace");
   if (e.detail === "task_backend_cli") return t("tasks.cliBackend");
   return null;
+}
+
+// ---- Detail ----
+
+export const PERMISSION_LABEL: Record<TaskPermission, ViKey> = {
+  read_only: "tasks.permission.readOnly", edit: "tasks.permission.edit", edit_and_run: "tasks.permission.editAndRun",
+};
+
+/** The card a waiting task shows, as the event that opened it; null when the backend could not keep it (too large). */
+export function waitingAction(waiting: TaskWaiting | null): AgentEventAction | null {
+  if (!waiting?.event) return null;
+  return waiting.kind === "question"
+    ? { type: "question", event: waiting.event as AgentQuestionEvent }
+    : { type: "approval", event: waiting.event as AgentApprovalEvent };
+}
+
+export function elapsedText(from: string | null, to: string | null, now: number): string | null {
+  const start = Date.parse(from ?? "");
+  const end = to === null ? now : Date.parse(to);
+  if (Number.isNaN(start) || Number.isNaN(end)) return null;
+  const m = Math.floor(Math.max(0, end - start) / 60_000);
+  if (m < 1) return t("tasks.detail.underMinute");
+  return m < 60 ? t("tasks.detail.minutes", { m }) : t("tasks.detail.hours", { h: Math.floor(m / 60), m: m % 60 });
+}
+
+const WRITE_TOOLS = new Set(["write_file", "edit_file", "multi_edit"]);
+
+/** Files the successful write calls of a session name, relative to the task's folder where they are inside it. */
+export function changedFiles(items: ChatItem[], workspace: string): string[] {
+  const root = `${workspace.replace(/\\/g, "/").replace(/\/+$/, "")}/`;
+  const files = new Set<string>();
+  for (const it of items) {
+    if (it.kind !== "tool" || !WRITE_TOOLS.has(it.name) || it.phase !== "done" || it.isError) continue;
+    const path = (it.input as { path?: unknown } | null)?.path;
+    if (typeof path !== "string" || path === "") continue;
+    const p = path.replace(/\\/g, "/");
+    files.add((p.startsWith(root) ? p.slice(root.length) : p).replace(/^(\.\/)+/, ""));
+  }
+  return [...files];
+}
+
+// ---- assign_task card ----
+
+export interface AssignedTaskView {
+  title: string; workspace: string; permission: TaskPermission;
+  maxRounds: number; maxMinutes: number; maxTokens: number;
+  model: string | null; skill: string | null; request: string; doneWhen: string | null;
+}
+
+/**
+ * Reads the approval text of `assign_task` (`card_detail` in tasks/assign.rs). Strict: null unless every line is
+ * understood, so that the caller shows the text itself rather than a list with something missing.
+ */
+export function parseAssignDetail(detail: string): AssignedTaskView[] | null {
+  const lines = detail.split("\n");
+  const out: AssignedTaskView[] = [];
+  let at = 0;
+  const take = (re: RegExp): RegExpExecArray | null => {
+    const m = at < lines.length ? re.exec(lines[at]) : null;
+    if (m) at++;
+    return m;
+  };
+  // Free text: every line is marked with "   | " by the backend, so it cannot pose as a field.
+  const quoted = (): string => {
+    const text: string[] = [];
+    for (let m = take(/^ {3}\|(?: ([^]*))?$/); m; m = take(/^ {3}\|(?: ([^]*))?$/)) text.push(m[1] ?? "");
+    return text.join("\n");
+  };
+  while (at < lines.length) {
+    const title = take(/^(\d+)\. ([^]+)$/);
+    const workspace = take(/^ {3}workspace: ([^]+)$/);
+    const permission = take(/^ {3}permission: (read_only|edit_and_run|edit) \([^]*\)$/);
+    const limits = take(/^ {3}limits: (\d+) rounds, (\d+) minutes, (\d+) tokens$/);
+    const model = take(/^ {3}model: ([^]+)$/);
+    const skill = take(/^ {3}skill: ([^]+)$/);
+    if (!title || Number(title[1]) !== out.length + 1 || !workspace || !permission || !limits || !take(/^ {3}request:$/)) return null;
+    const request = quoted();
+    const doneWhen = take(/^ {3}done when:$/) ? quoted() : null;
+    out.push({
+      title: title[2], workspace: workspace[1], permission: permission[1] as TaskPermission,
+      maxRounds: Number(limits[1]), maxMinutes: Number(limits[2]), maxTokens: Number(limits[3]),
+      model: model?.[1] ?? null, skill: skill?.[1] ?? null, request, doneWhen,
+    });
+    if (at < lines.length && !take(/^$/)) return null;
+  }
+  return out.length > 0 ? out : null;
 }
 
 // ---- Form. The limits mirror tasks/model.rs, which is authoritative. ----

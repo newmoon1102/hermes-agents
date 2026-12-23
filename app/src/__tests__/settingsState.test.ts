@@ -1,6 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { createElement } from "react";
+import { describe, expect, it, vi } from "vitest";
 import type { AppSettings } from "../api/types";
+import { SettingsScreen } from "../screens/SettingsScreen";
 import { addRoot, removeRoot, validateSettings } from "../state/settings";
+import { installIpc } from "../test/ipc";
 
 const base: AppSettings = {
   anthropicModel: "claude-opus-5-5", allowedRoots: ["C:\\w"], shellEnabled: true, shellTimeoutSecs: 60,
@@ -31,5 +35,38 @@ describe("settings validation", () => {
     expect(addRoot(a, "C:\\x").allowedRoots).toHaveLength(2);
     expect(addRoot(a, "   ")).toBe(a);
     expect(removeRoot(a, "C:\\w").allowedRoots).toEqual(["C:\\x"]);
+  });
+});
+
+describe("task notifications in Settings", () => {
+  const open = async (notifyTasks: boolean, permission: string) => {
+    const onSaved = vi.fn();
+    const ipc = installIpc((cmd, args) => {
+      if (cmd === "settings_get") return { ...base, notifyTasks };
+      if (cmd === "settings_save") return args!.settings;
+      if (cmd === "task_notify_check") return { permission };
+      return null;
+    });
+    render(createElement(SettingsScreen, { onSaved }));
+    return { ipc, onSaved, toggle: await screen.findByLabelText("Thông báo khi việc cần bạn hoặc đã xong") };
+  };
+  const denied = () => screen.queryByText(/^Hệ điều hành không cho/);
+
+  it.each([[true, false], [false, true]])("saves the switch (%s -> %s)", async (from, to) => {
+    const { ipc, onSaved, toggle } = await open(from, "granted");
+    expect((toggle as HTMLInputElement).checked).toBe(from);
+    fireEvent.click(toggle);
+    expect(ipc.count("settings_save")).toBe(0);
+    fireEvent.click(screen.getByRole("button", { name: "Lưu cài đặt" }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith({ ...base, notifyTasks: to }));
+    expect(ipc.last("settings_save")?.args).toEqual({ settings: { ...base, notifyTasks: to } });
+    expect(denied()).toBeNull();
+  });
+
+  it("explains a refusal of the operating system only while the switch is on", async () => {
+    const { toggle } = await open(true, "denied");
+    await waitFor(() => expect(denied()).toBeInTheDocument());
+    fireEvent.click(toggle);
+    expect(denied()).toBeNull();
   });
 });

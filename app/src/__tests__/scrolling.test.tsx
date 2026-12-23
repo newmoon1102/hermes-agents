@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
@@ -6,7 +7,7 @@ import { InboxScreen } from "../screens/InboxScreen";
 import { SchedulesScreen } from "../screens/SchedulesScreen";
 import { SettingsScreen } from "../screens/SettingsScreen";
 import { SkillsScreen } from "../screens/SkillsScreen";
-import { block, defaultSettings, doc, preview, summary } from "../test/fixtures";
+import { block, defaultSettings, doc, preview, summary, task } from "../test/fixtures";
 import { installIpc } from "../test/ipc";
 
 const secrets = { anthropicKey: { present: true, storage: "keychain" }, braveKey: { present: false, storage: "none" } };
@@ -307,5 +308,29 @@ describe("Skills", () => {
     finish(report);
     await screen.findByLabelText("Tên kỹ năng");
     expect(screen.queryAllByText("Đã cài kỹ năng demo.")).toHaveLength(notices);
+  });
+});
+
+describe("Task detail", () => {
+  it("scrolls in its own pane, also with the page keys from the navigation", async () => {
+    installIpc((cmd) => {
+      if (cmd === "task_list") return [task("d", { status: "done", finalText: "xong" })];
+      if (cmd === "session_get") return { id: "task-d", title: "", createdAt: "", updatedAt: "", model: "m", todos: [], items: [] };
+      return shell(cmd);
+    });
+    render(<App />);
+    const nav = screen.getByRole("button", { name: "Giao việc" });
+    fireEvent.click(nav);
+    fireEvent.click(await screen.findByRole("button", { name: "Mở: Việc d" }));
+    const pane = screen.getByRole("group", { name: "Dòng thời gian: Việc d" });
+    size(pane, 2000, 400);
+    fireEvent.keyDown(nav, { key: "PageDown" });
+    expect(pane.scrollTop).toBe(350);
+    expect(screen.getByRole("main").scrollTop).toBe(0);
+    // jsdom has no layout: check the rules. The layout at 1200x800 and 800x600 is measured in Chromium.
+    expect(pane.closest(".screen-fixed")).not.toBeNull();
+    const css = readFileSync("src/styles/tasks.css", "utf8");
+    expect(css).toMatch(/\.screen-fixed > \.tdetail \{ flex: 1 1 0;/);
+    expect(css).toMatch(/@media \(max-width: 900px\) \{[^@]*\.tdetail-side \{ position: static; order: -1;/);
   });
 });

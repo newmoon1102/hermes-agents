@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { taskGet, taskList } from "../api/commands";
+import { taskGet, taskList, taskNotifyCheck } from "../api/commands";
 import { onTaskUpdate } from "../api/events";
 import type { TaskRecord, TaskUpdateEvent } from "../api/types";
 import { toCommandError } from "../i18n/vi";
@@ -10,6 +10,21 @@ export interface TasksStore {
   load: LoadState<TaskRecord[]> & { reload: () => void };
   /** Runs a command that returns the changed record, and shows that record in the list. */
   run: (command: () => Promise<TaskRecord>) => Promise<TaskRecord>;
+}
+
+/** True when the user wants notifications (`wanted`) but the operating system is known to refuse them. */
+export function useNotifyDenied(wanted: boolean): boolean {
+  const [denied, setDenied] = useState(false);
+  useEffect(() => {
+    if (!wanted) return;
+    let current = true;
+    taskNotifyCheck().then(
+      (r) => { if (current) setDenied(r?.permission === "denied"); },
+      () => undefined, // unknown: nothing to explain
+    );
+    return () => { current = false; };
+  }, [wanted]);
+  return wanted && denied;
 }
 
 /**

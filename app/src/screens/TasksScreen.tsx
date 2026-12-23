@@ -7,9 +7,10 @@ import { ErrorPanel } from "../components/ErrorPanel";
 import { Loading } from "../components/Loading";
 import { TaskCard, type TaskActions } from "../components/TaskCard";
 import { TaskError, TaskForm } from "../components/TaskForm";
-import type { TasksStore } from "../hooks/useTasks";
+import { useNotifyDenied, type TasksStore } from "../hooks/useTasks";
 import { t, toCommandError, type ViKey } from "../i18n/vi";
 import { columns, FILTERS, folderOptions, isActive, matches, type TaskColumn, type TaskFilter } from "../state/tasks";
+import { TaskDetail } from "./TaskDetail";
 import "../styles/tasks.css";
 
 const COLUMNS: { id: TaskColumn; title: ViKey }[] = [
@@ -19,17 +20,22 @@ const COLUMNS: { id: TaskColumn; title: ViKey }[] = [
   { id: "drafts", title: "tasks.status.draft" },
 ];
 
+const detailPane = () => document.querySelector<HTMLElement>(".tdetail-scroll");
+
 interface Props {
   store: TasksStore;
   settings: AppSettings | null;
   onSettings: (s: AppSettings) => void;
   /** Opens a task's detail; without it the cards have no "open" button. */
   onOpenTask?: (task: TaskRecord) => void;
+  /** The task whose detail is shown in place of the list. */
+  openTaskId?: string | null;
+  onCloseTask?: () => void;
   /** Continues a finished task's session in Chat; without it the cards have no such button. */
   onContinueInChat?: (task: TaskRecord) => void;
 }
 
-export function TasksScreen({ store, settings, onSettings, onOpenTask, onContinueInChat }: Props) {
+export function TasksScreen({ store, settings, onSettings, onOpenTask, openTaskId = null, onCloseTask, onContinueInChat }: Props) {
   const { load, run } = store;
   const [form, setForm] = useState<{ draft: TaskRecord | null } | null>(null);
   const [filter, setFilter] = useState<TaskFilter>("all");
@@ -47,6 +53,9 @@ export function TasksScreen({ store, settings, onSettings, onOpenTask, onContinu
   const keepRef = useRef<HTMLButtonElement>(null);
   const acted = useRef(false);
 
+  const notifyDenied = useNotifyDenied(settings?.notifyTasks ?? false);
+  const opened = load.data?.find((x) => x.id === openTaskId) ?? null; // null again once it is archived
+
   // App reads the settings at start; if that failed, the form needs them now.
   const loadSettings = () => {
     setSettingsError(null);
@@ -63,8 +72,20 @@ export function TasksScreen({ store, settings, onSettings, onOpenTask, onContinu
     if (!acted.current || busy.size > 0 || stoppingAll) return;
     acted.current = false;
     const at = document.activeElement;
-    if (!at || at === document.body) paneRef.current?.focus({ preventScroll: true });
+    if (!at || at === document.body) (paneRef.current ?? detailPane())?.focus({ preventScroll: true });
   }, [busy, stoppingAll]);
+
+  const openedId = opened?.id ?? null;
+  const lastOpened = useRef<string | null>(null);
+  useEffect(() => {
+    if (openedId !== null) {
+      detailPane()?.focus({ preventScroll: true });
+    } else if (lastOpened.current !== null) {
+      const card = [...(paneRef.current?.querySelectorAll<HTMLElement>("[data-task-id]") ?? [])].find((c) => c.dataset.taskId === lastOpened.current);
+      (card?.querySelector<HTMLElement>(".tcard-actions button") ?? paneRef.current)?.focus();
+    }
+    lastOpened.current = openedId;
+  }, [openedId]);
 
   const wasForm = useRef(false);
   useEffect(() => {
@@ -139,13 +160,23 @@ export function TasksScreen({ store, settings, onSettings, onOpenTask, onContinu
   const inFolder = all.filter((x) => chosen === "" || x.workspace === chosen);
   const cli = settings?.backend === "claudeCode";
   const actions: TaskActions = {
-    onOpen: onOpenTask,
+    onOpen: onOpenTask && ((task) => { clear(); setConfirming(false); onOpenTask(task); }),
     onContinue: onContinueInChat,
     onEdit: openForm,
     onStop: (task) => void act(task, () => taskStop(task.id)),
     onRun: (task) => void act(task, () => taskSubmit(task.id), t("tasks.notice.assigned")),
     onArchive: (task) => void act(task, () => taskArchive(task.id), t("tasks.notice.archived", { title: task.title })),
   };
+
+  if (opened) {
+    return (
+      <TaskDetail
+        key={opened.id} task={opened} defaultModel={settings?.anthropicModel ?? null} canRun={!cli}
+        busy={busy.has(opened.id)} actions={actions} notice={notice} error={error}
+        onBack={() => { clear(); onCloseTask?.(); }}
+      />
+    );
+  }
 
   const toolbar = (
     <div className="tasks-toolbar">
@@ -222,6 +253,7 @@ export function TasksScreen({ store, settings, onSettings, onOpenTask, onContinu
         <button ref={newRef} type="button" className="btn btn-primary" onClick={() => openForm(null)}>{t("tasks.new")}</button>
       </header>
       {cli && <p className="notice notice-warn" role="note">{t("tasks.cliBackend")}</p>}
+      {notifyDenied && <p className="notice notice-warn" role="note">{t("tasks.notifyDenied")}</p>}
       {notice && <p className="notice" role="status">{notice}</p>}
       {error && <TaskError error={error} />}
       {all.length > 0 && toolbar}

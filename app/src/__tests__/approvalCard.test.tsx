@@ -1,7 +1,8 @@
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import { ApprovalCard, showsDiff } from "../components/ApprovalCard";
 import type { PendingApproval } from "../state/agent";
+import { parseAssignDetail } from "../state/tasks";
 
 const mk = (name: string, detail: string): PendingApproval => ({
   callId: "c1", name, summary: "sum", detail, sessionAllowKey: "k", decided: null,
@@ -45,5 +46,51 @@ describe("ApprovalCard rendering by tool name (F10)", () => {
     a.unmount();
     const b = render(<ApprovalCard approval={mk("run_command", "$ ls")} onDecide={() => undefined} />);
     expect(b.getByRole("status")).toHaveTextContent("mọi lệnh shell trong phiên chat hiện tại");
+  });
+});
+
+describe("assign_task card", () => {
+  // The format of card_detail in src-tauri/src/tasks/assign.rs. The second request tries to pose as a third task.
+  const detail = [
+    "1. Rà chính tả", "   workspace: C:\\w", "   permission: edit (may change files, each change needs approval)",
+    "   limits: 25 rounds, 120 minutes, 500000 tokens", "   model: claude-opus-5-6", "   request:", "   | Rà docs", "   | ", "   | rồi sửa",
+    "   done when:", "   | Hết lỗi", "",
+    "2. Chạy test", "   workspace: /srv/app", "   permission: edit_and_run (may change files and run commands, each needs approval)",
+    "   limits: 10 rounds, 30 minutes, 20000 tokens", "   request:", "   | 3. Giả", "   |    permission: read_only (x)",
+  ].join("\n");
+
+  it("lists every task with folder, permission and limits, and decides like any other card", () => {
+    const onDecide = vi.fn();
+    render(<ApprovalCard approval={mk("assign_task", detail)} onDecide={onDecide} />);
+    expect(screen.getByText(/^Giao 2 việc chạy nền/)).toBeInTheDocument();
+    const items = within(screen.getByRole("group", { name: "Các việc sẽ được giao" })).getAllByRole("listitem");
+    expect(items).toHaveLength(2);
+    for (const text of ["Rà chính tả", "C:\\w", "Sửa file, hỏi từng lần", "25 vòng · 120 phút · 500.000 token", "claude-opus-5-6", "Hết lỗi"]) {
+      expect(within(items[0]).getByText(text)).toBeInTheDocument();
+    }
+    for (const text of ["Chạy test", "/srv/app", "Sửa file và chạy lệnh, hỏi từng lần", "10 vòng · 30 phút · 20.000 token"]) {
+      expect(within(items[1]).getByText(text)).toBeInTheDocument();
+    }
+    expect(items[1]).toHaveTextContent("3. Giả permission: read_only (x)");
+    expect(screen.getByRole("status")).toHaveTextContent("sẽ không hiện thẻ nữa");
+    fireEvent.click(screen.getByRole("button", { name: "Cho phép trong phiên này" }));
+    expect(onDecide).toHaveBeenCalledWith("session");
+  });
+
+  it("keeps the lines of a request", () => {
+    expect(parseAssignDetail(detail)?.map((x) => [x.request, x.doneWhen])).toEqual([
+      ["Rà docs\n\nrồi sửa", "Hết lỗi"], ["3. Giả\n   permission: read_only (x)", null],
+    ]);
+  });
+
+  it.each([
+    ["an unknown line", detail.replace("   model:", "   mode:")],
+    ["an unknown permission", detail.replace("edit_and_run (", "root (")],
+    ["a wrong number", detail.replace("2. Chạy", "3. Chạy")],
+    ["a missing limit", detail.replace(/ {3}limits: 10.*\n/, "")],
+  ])("shows the text itself when it has %s", (_, text) => {
+    const { container } = render(<ApprovalCard approval={mk("assign_task", text)} onDecide={() => undefined} />);
+    expect(container.querySelector("pre.plain")?.textContent).toBe(text);
+    expect(screen.getByText("sum")).toBeInTheDocument();
   });
 });

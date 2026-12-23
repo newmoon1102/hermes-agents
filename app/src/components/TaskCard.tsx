@@ -54,7 +54,7 @@ export function TaskCard({ task, defaultModel, busy, canRun, actions }: {
   );
 
   return (
-    <li className="tcard" data-status={status} aria-labelledby={titleId}>
+    <li className="tcard" data-status={status} data-task-id={task.id} aria-labelledby={titleId}>
       <div className="tcard-head">
         <h3 id={titleId}>{task.title}</h3>
         <span className={`pill tpill-${status}`}>{t(`tasks.status.${status}`)}</span>

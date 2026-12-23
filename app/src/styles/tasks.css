@@ -61,6 +61,32 @@
 .tform-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0.5rem; }
 .tform-bar > p { flex: 1 1 14rem; margin: 0; overflow-wrap: anywhere; }
 
+/* Detail: one scroll area (.messages) for the timeline and the facts beside it, so that a narrow window can stack them. */
+.tdetail-title { display: flex; flex: 1 1 16rem; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.6rem; min-width: 0; }
+.tdetail-title h1 { min-width: 0; font-size: 1.25rem; overflow-wrap: anywhere; }
+.tdetail-title .pill { flex: none; font-weight: 600; }
+.tdetail-actions, .tdetail-chips { display: flex; flex-wrap: wrap; gap: 0.35rem 0.5rem; }
+.tdetail-chips { list-style: none; margin: 0; padding: 0; }
+.tdetail-chips .badge { max-width: 100%; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.screen-fixed > .tdetail { flex: 1 1 0; min-height: 14rem; }
+.tdetail { position: relative; container-type: size; }
+.tdetail-scroll { display: grid; grid-template-columns: minmax(0, 1fr) 19rem; gap: 1rem; align-items: start; overscroll-behavior: contain; scrollbar-gutter: stable; }
+.tdetail-log { min-width: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+.tdetail .chat-col { max-width: none; padding: 0.9rem; }
+.tdetail .approval-detail .plain, .tdetail .approval-detail .diff { max-height: 30vh; overflow: auto; }
+.tdetail .tool-card-body .plain { max-height: 40vh; overflow: auto; }
+/* Beside the timeline the facts stay in view and scroll by themselves. */
+.tdetail-side { position: sticky; top: 0; display: flex; flex-direction: column; gap: 0.6rem; min-width: 0; max-height: 100cqh; overflow-y: auto; }
+.tdetail-side:focus-visible { outline-offset: -3px; }
+.tdetail-side > .panel { flex: none; padding: 0.6rem 0.8rem; font-size: 0.93rem; }
+.tdetail-side h2 { margin: 0 0 0.2rem; font-size: 0.93rem; color: var(--muted); }
+.tdetail-side p { margin: 0.2rem 0 0; overflow-wrap: anywhere; }
+.tdetail-side ul { margin: 0; padding-left: 1.1rem; }
+.tdetail-side .tdetail-waiting { border-color: var(--warn); }
+
 @media (max-width: 900px) {
   .tasks-cols, .tform-pane { grid-template-columns: minmax(0, 1fr); }
+  .tdetail-scroll { grid-template-columns: minmax(0, 1fr); }
+  /* Above the timeline, whose end is what a live task follows. */
+  .tdetail-side { position: static; order: -1; max-height: none; overflow: visible; }
 }

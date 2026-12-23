@@ -81,6 +81,15 @@
 .approval-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.6rem; }
 .approval-hint { margin: 0.4rem 0 0; font-size: 0.85rem; color: var(--muted); }
 .approval-url { word-break: break-all; }
+.approval-tasks { max-height: 40vh; overflow-y: auto; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-2); }
+.approval-tasks ol { margin: 0; padding: 0 0.75rem 0 2rem; }
+.approval-tasks li { padding: 0.5rem 0; }
+.approval-tasks li + li { border-top: 1px solid var(--border); }
+.approval-tasks strong, .approval-tasks dd { overflow-wrap: anywhere; }
+.approval-tasks dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.1rem 0.75rem; margin: 0.2rem 0 0; font-size: 0.93rem; }
+.approval-tasks dt { color: var(--muted); }
+.approval-tasks dd { margin: 0; }
+.approval-task-text { white-space: pre-wrap; }
 
 /* Footer: strips, notices, composer */
 .chat-foot { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 0.4rem; padding-top: 0.4rem; padding-bottom: 0.5rem; }
