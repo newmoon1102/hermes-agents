@@ -496,6 +496,7 @@ async fn agent_loop_on_file_stores_persists_reloads_and_injects() {
         protected: vec![],
         brave_key: None,
         brave_base: None,
+        proposals: std::sync::Arc::new(hermes_companion_lib::agent::NoProposals),
     };
     let approvals = Arc::new(Approvals::new());
     let quiet = Quiet(approvals.clone());

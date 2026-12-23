@@ -207,6 +207,7 @@ async fn fixture_status(scripts: Vec<String>, repeat_last: bool, status: Option<
         protected: vec![],
         brave_key: None,
         brave_base: None,
+        proposals: std::sync::Arc::new(hermes_companion_lib::agent::NoProposals),
     };
     Fix { _tmp: tmp, root, env, sessions, memory, skills, approvals, sink, mock, audit }
 }

@@ -176,6 +176,19 @@ pub fn check_invoked_skill(skills: &dyn SkillStore, name: &str) -> CmdResult<()>
 }
 
 /// Everything a run needs from the outside.
+/// Where `propose_change` hands a finished proposal document (the Inbox in the app). Returns the number of blocks stored.
+pub trait ProposalSink: Send + Sync {
+    fn submit(&self, source: &str, markdown: &str) -> crate::error::CmdResult<usize>;
+}
+
+/// A sink for runs that have no Inbox (the tool then reports that proposals are unavailable).
+pub struct NoProposals;
+impl ProposalSink for NoProposals {
+    fn submit(&self, _: &str, _: &str) -> crate::error::CmdResult<usize> {
+        Err(crate::error::err(crate::model::ErrorCode::EDenied, "the proposals inbox is not available in this run"))
+    }
+}
+
 pub struct AgentEnv {
     pub cfg: AnthropicConfig,
     pub key: String,
@@ -196,6 +209,8 @@ pub struct AgentEnv {
     pub brave_key: Option<String>,
     /// Test seam for the Brave base URL; always `None` in production.
     pub brave_base: Option<String>,
+    /// Inbox for `propose_change`.
+    pub proposals: Arc<dyn ProposalSink>,
 }
 
 pub struct RunParams {
@@ -502,6 +517,7 @@ impl Rt<'_> {
             key: &self.env.key,
             brave_key: self.env.brave_key.as_deref(),
             brave_base: self.env.brave_base.as_deref(),
+            proposals: self.env.proposals.as_ref(),
         };
         let prepared = match tools::prepare(&tenv, &name, &input) {
             Ok(p) => p,

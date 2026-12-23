@@ -244,6 +244,7 @@ pub fn launch_scheduled(app: &AppHandle, s: &Schedule) -> CmdResult<ScheduledRun
         // Scheduled runs never get web_search or ask_user.
         brave_key: None,
         brave_base: None,
+        proposals: std::sync::Arc::new(crate::agent::NoProposals),
     };
     let params = RunParams { run_id: run_id.clone(), session_id: session_id.clone(), kind: RunKind::Scheduled, text: s.prompt.clone(), model, invoked_skill: None };
     let sink: Arc<dyn AgentSink> = Arc::new(TauriSink { app: app.clone(), run_id: run_id.clone() });

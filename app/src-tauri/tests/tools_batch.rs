@@ -68,6 +68,7 @@ impl T {
             key: "sk-ant-FAKE",
             brave_key: None,
             brave_base: None,
+            proposals: &hermes_companion_lib::agent::NoProposals,
         }
     }
 
@@ -660,6 +661,7 @@ async fn loop_fix(scripts: Vec<String>, tweak: impl FnOnce(&mut AppSettings)) ->
         protected: vec![],
         brave_key: None,
         brave_base: None,
+        proposals: std::sync::Arc::new(hermes_companion_lib::agent::NoProposals),
     };
     L { _tmp: tmp, env, sink, approvals, audit, mock: mock_state }
 }
@@ -939,4 +941,81 @@ async fn r2_f6_regex_search_says_when_a_line_was_cut_at_4096_bytes() {
     let defs = tools::tool_schemas(RunKind::Interactive, &default_settings());
     let d = defs.iter().find(|d| d["name"] == "search_files").unwrap()["description"].as_str().unwrap().to_string();
     assert!(d.contains("4096"), "{d}");
+}
+
+// ------------------------------------------------------------------ propose_change
+
+struct RecSink(Mutex<Vec<(String, String)>>);
+impl hermes_companion_lib::agent::ProposalSink for RecSink {
+    fn submit(&self, source: &str, md: &str) -> hermes_companion_lib::error::CmdResult<usize> {
+        self.0.lock().unwrap().push((source.to_string(), md.to_string()));
+        Ok(1)
+    }
+}
+
+fn proposal(extra: Value) -> Value {
+    let mut p = json!({"target": "skills/demo/SKILL.md", "kind": "patch", "signal": "the user corrected the wording", "evidence": "chat: user said always use tabs", "old": "Use spaces.\nKeep it short.", "new": "Use tabs.\nKeep it short."});
+    if let Some(o) = extra.as_object() {
+        for (k, v) in o {
+            if v.is_null() { p.as_object_mut().unwrap().remove(k); } else { p[k] = v.clone(); }
+        }
+    }
+    json!({"proposals": [p]})
+}
+
+#[tokio::test]
+async fn propose_change_builds_a_document_the_inbox_parser_accepts_and_sends_it_without_approval() {
+    let t = tfix();
+    let sink = RecSink(Mutex::new(Vec::new()));
+    let mut env = t.env(RunKind::Interactive);
+    env.proposals = &sink;
+    let prep = tools::prepare(&env, "propose_change", &proposal(json!({}))).unwrap();
+    assert!(prep.approval.is_none(), "it only writes to the Inbox, which the user reviews");
+    let out = tools::execute(&env, prep.call).await.unwrap();
+    assert!(out.text.contains("Inbox"), "{}", out.text);
+    let sent = sink.0.lock().unwrap();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].0, "chat:s1");
+    let parsed = hermes_companion_lib::proposals::parser::parse(&sent[0].1, "d").unwrap();
+    assert_eq!(parsed.blocks.len(), 1);
+    let b = &parsed.blocks[0];
+    assert!(b.applicable && b.issues.iter().all(|i| i.severity != Severity::Error), "{:?}", b.issues);
+    assert_eq!(b.target.as_deref(), Some("skills/demo/SKILL.md"));
+    assert_eq!(b.new_text.as_deref(), Some("Use tabs.\nKeep it short."));
+    assert_eq!(b.old, Some(OldSpec::Exact { text: "Use spaces.\nKeep it short.".into() }));
+}
+
+#[tokio::test]
+async fn propose_change_rejects_bad_input_before_anything_is_sent() {
+    let t = tfix();
+    let env = t.env(RunKind::Interactive);
+    let bad = [
+        proposal(json!({"kind": "rewrite"})),
+        proposal(json!({"old": null})),
+        proposal(json!({"placement": "new file"})),
+        proposal(json!({"old": null, "placement": "somewhere"})),
+        proposal(json!({"new": "x\n```\nbreak out"})),
+        proposal(json!({"signal": "two\nlines"})),
+        proposal(json!({"target": "a — b.md"})),
+        proposal(json!({"new": "use <name> here"})),
+        json!({"proposals": []}),
+        json!({"proposals": [proposal(json!({}))["proposals"][0].clone(), proposal(json!({}))["proposals"][0].clone(), proposal(json!({}))["proposals"][0].clone(), proposal(json!({}))["proposals"][0].clone(), proposal(json!({}))["proposals"][0].clone(), proposal(json!({}))["proposals"][0].clone()]}),
+    ];
+    for (i, b) in bad.iter().enumerate() {
+        assert!(tools::prepare(&env, "propose_change", b).is_err(), "case {i} should be refused: {b}");
+    }
+    let ok = proposal(json!({"old": null, "placement": "new section after ## Notes"}));
+    assert!(tools::prepare(&env, "propose_change", &ok).is_ok());
+}
+
+#[tokio::test]
+async fn propose_change_is_offered_to_interactive_runs_only_in_this_test() {
+    let s = default_settings();
+    assert!(tools::tool_available_with(RunKind::Interactive, &s, false, "propose_change"));
+    assert!(!tools::tool_available_with(RunKind::Scheduled, &s, false, "propose_change"));
+    let t = tfix();
+    let env = t.env(RunKind::Interactive);
+    let none = tools::prepare(&env, "propose_change", &proposal(json!({}))).unwrap();
+    let e = match tools::execute(&env, none.call).await { Err(e) => e, Ok(_) => panic!("expected an error") };
+    assert_eq!(e.code, ErrorCode::EDenied, "no Inbox in this run");
 }

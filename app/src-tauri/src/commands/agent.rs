@@ -24,6 +24,17 @@ impl AgentSink for TauriSink {
     }
 }
 
+/// `propose_change` target in the app: the Inbox service (parse, store, audit `import`).
+struct InboxSink(AppHandle);
+
+impl crate::agent::ProposalSink for InboxSink {
+    fn submit(&self, source: &str, markdown: &str) -> CmdResult<usize> {
+        let state = self.0.state::<AppState>();
+        let doc = state.proposals().import_bytes(source, markdown.as_bytes())?;
+        Ok(doc.blocks.len())
+    }
+}
+
 pub fn model_ok(m: &str) -> bool {
     !m.is_empty() && m.len() <= 100 && m.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':' | '@'))
 }
@@ -114,6 +125,7 @@ pub fn start_run(app: &AppHandle, kind: RunKind, req: AgentSendRequest) -> CmdRe
         protected: state.protected_paths(),
         brave_key,
         brave_base: None,
+        proposals: Arc::new(InboxSink(app.clone())),
     };
     let params = RunParams { run_id: run_id.clone(), session_id: session_id.clone(), kind, text: req.text, model, invoked_skill };
     let sink: Arc<dyn AgentSink> = Arc::new(TauriSink { app: app.clone(), run_id: run_id.clone() });

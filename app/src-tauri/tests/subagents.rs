@@ -212,6 +212,7 @@ async fn fixture(route: impl Fn(&Value) -> Reply + Send + Sync + 'static) -> Fix
         protected: vec![],
         brave_key: None,
         brave_base: None,
+        proposals: std::sync::Arc::new(hermes_companion_lib::agent::NoProposals),
     };
     Fix { _tmp: tmp, root, env, sessions, approvals, sink, mock }
 }
@@ -268,7 +269,7 @@ async fn run_agents_is_offered_to_the_main_run_only_and_sub_agents_get_the_restr
     assert_eq!(subs.len(), 2);
     for s in &subs {
         let names = tool_names(s);
-        for banned in ["run_agents", "ask_user", "todo_write", "memory_add", "skill_save"] {
+        for banned in ["run_agents", "ask_user", "todo_write", "memory_add", "skill_save", "propose_change"] {
             assert!(!names.contains(&banned.to_string()), "{banned} must not reach a sub agent: {names:?}");
         }
         assert!(names.contains(&"write_file".to_string()) && names.contains(&"read_file".to_string()));
@@ -726,7 +727,7 @@ async fn the_sub_agent_prompt_says_which_tools_it_does_not_have() {
     let f = fixture(move |b| if is_sub(b) { Reply::Sse(text_turn("ok")) } else { main_reply(b, &input) }).await;
     run(&f, "go").await.unwrap();
     let sys = sub_bodies(&f)[0]["system"].to_string();
-    assert!(sys.contains("todo_write, ask_user, memory_add, skill_save and run_agents are NOT available"), "{sys}");
+    assert!(sys.contains("todo_write, ask_user, memory_add, skill_save, propose_change and run_agents are NOT available"), "{sys}");
 }
 
 // ================================================================== review round 2 fixes (F1-F5)
