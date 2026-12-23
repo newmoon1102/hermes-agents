@@ -40,12 +40,17 @@ describe("ApprovalCard rendering by tool name (F10)", () => {
     expect(pre?.textContent).toBe(detail);
     expect(container.querySelector(".diff, table.diff, [class*='diff-']")).toBeNull();
   });
-  it("the session hint says the allowance covers every call of the tool; run_command gets the stronger warning", () => {
+  it("the session hint says the allowance covers every call of the tool; run_command and assign_task always ask (no session button)", () => {
     const a = render(<ApprovalCard approval={mk("write_file", "new file")} onDecide={() => undefined} />);
     expect(a.getByRole("status")).toHaveTextContent("mọi lần gọi write_file trong phiên chat hiện tại");
     a.unmount();
     const b = render(<ApprovalCard approval={mk("run_command", "$ ls")} onDecide={() => undefined} />);
-    expect(b.getByRole("status")).toHaveTextContent("mọi lệnh shell trong phiên chat hiện tại");
+    expect(b.getByRole("status")).toHaveTextContent("luôn hỏi từng lần");
+    expect(b.queryByRole("button", { name: /phiên|việc này/ })).toBeNull();
+    expect(b.getAllByRole("button")).toHaveLength(2);
+    b.unmount();
+    const c = render(<ApprovalCard approval={mk("assign_task", "1. x")} onDecide={() => undefined} />);
+    expect(c.getAllByRole("button")).toHaveLength(2);
   });
 });
 
@@ -72,9 +77,8 @@ describe("assign_task card", () => {
       expect(within(items[1]).getByText(text)).toBeInTheDocument();
     }
     expect(items[1]).toHaveTextContent("3. Giả permission: read_only (x)");
-    expect(screen.getByRole("status")).toHaveTextContent("sẽ không hiện thẻ nữa");
-    fireEvent.click(screen.getByRole("button", { name: "Cho phép trong phiên này" }));
-    expect(onDecide).toHaveBeenCalledWith("session");
+    expect(screen.getByRole("status")).toHaveTextContent("luôn hỏi từng lần");
+    expect(screen.queryByRole("button", { name: "Cho phép trong phiên này" })).toBeNull();
   });
 
   it("keeps the lines of a request", () => {

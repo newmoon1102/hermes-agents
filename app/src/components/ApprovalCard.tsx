@@ -44,9 +44,11 @@ export function showsDiff(name: string, detail: string): boolean {
 /** What "allow for this session" covers: the chat session, or one run of a background task. */
 export const ApprovalScope = createContext<"chat" | "task">("chat");
 
+/** Tools whose card has no "allow for this session" button: they ask every time (mirrors `session_allowable` in Rust). */
+export const ALWAYS_ASK = new Set(["run_command", "assign_task"]);
+
 function sessionHint(name: string, scope: "chat" | "task"): string {
-  if (name === "assign_task") return t("approval.assign.sessionHint");
-  if (name === "run_command") return t(scope === "task" ? "approval.task.sessionHintCommand" : "approval.sessionHintCommand");
+  if (ALWAYS_ASK.has(name)) return t("approval.alwaysAsk");
   return t(scope === "task" ? "approval.task.sessionHint" : "approval.sessionHint", { name });
 }
 
@@ -120,9 +122,11 @@ export function ApprovalCard({
         <button type="button" className="btn btn-primary" disabled={disabled} onClick={decide("once")}>
           {t("approval.once")}
         </button>
-        <button type="button" className="btn" disabled={disabled} onClick={decide("session")}>
-          {t(scope === "task" ? "approval.task.session" : "approval.session")}
-        </button>
+        {!ALWAYS_ASK.has(approval.name) && (
+          <button type="button" className="btn" disabled={disabled} onClick={decide("session")}>
+            {t(scope === "task" ? "approval.task.session" : "approval.session")}
+          </button>
+        )}
         <button type="button" className="btn btn-danger" disabled={disabled} onClick={decide("deny")}>
           {t("approval.deny")}
         </button>

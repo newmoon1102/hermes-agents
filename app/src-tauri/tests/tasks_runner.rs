@@ -65,6 +65,7 @@ fn write(id: &str, path: &str) -> String {
 #[derive(Default)]
 struct Mock {
     scripts: Mutex<HashMap<String, Vec<String>>>,
+    /// Requests that get no reply yet: every one of a title, or only the n-th (from 0) as `title#n`.
     held: Mutex<HashSet<String>>,
     bodies: Mutex<Vec<(String, Value)>>,
     unauthorized: Mutex<bool>,
@@ -79,7 +80,8 @@ async fn handler(State(m): State<Arc<Mock>>, body: String) -> Response {
         b.push((title.clone(), body));
         b.iter().filter(|(t, _)| *t == title).count() - 1
     };
-    while m.held.lock().unwrap().contains(&title) {
+    let this_request = format!("{title}#{n}");
+    while m.held.lock().unwrap().iter().any(|h| *h == title || *h == this_request) {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     if *m.unauthorized.lock().unwrap() {
@@ -682,16 +684,15 @@ async fn counter_updates_are_throttled_and_status_changes_are_not() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_held_counter_update_is_sent_without_another_event() {
     let f = fixture().await;
-    f.script("one", vec![call("t1", "run_command", json!({"command":"exit 0"})), call("t2", "run_command", json!({"command":"sleep 5"}))]);
-    let id = f.save("one", EditAndRun, |_| {});
-    f.submit(&id);
-    f.reach(&id, Waiting).await;
-    f.decide(&id, ApprovalDecision::Session);
-    // Round 2 follows the change to `running` at once and needs no approval: its counters are held back, and the
-    // sleeping command sends nothing that could push them out.
-    let start = Instant::now();
-    f.until("round 2 on the wire", || f.updates.lock().unwrap().iter().any(|(_, u)| u.rounds == 2)).await;
-    assert!(start.elapsed() < Duration::from_secs(4) && f.status(&id) == Running);
+    f.script("one", vec![call("t", "list_dir", json!({"path":"."})), say("ok")]);
+    // Round 1 ends right after the change to `running`, so its counters are held back. The model then never answers
+    // the second request: nothing else happens that could push them out.
+    f.hold(&["one#1"]);
+    let id = f.start("one", ReadOnly, vec![]);
+    f.until("the second request", || f.bodies("one").len() == 2).await;
+    f.until("round 1 on the wire", || f.updates.lock().unwrap().iter().any(|(_, u)| u.rounds == 1)).await;
+    let sent: Vec<_> = f.updates.lock().unwrap().iter().map(|(_, u)| (u.status, u.rounds)).collect();
+    assert_eq!(sent, [(Queued, 0), (Running, 0), (Running, 1)]);
     stop_task(&f.st, &id).unwrap();
 }
 

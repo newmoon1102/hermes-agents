@@ -299,11 +299,12 @@ async fn a_denied_call_creates_nothing_and_says_so() {
 }
 
 #[tokio::test]
-async fn once_asks_again_and_session_does_not() {
+async fn once_and_session_both_ask_again() {
     let f = fix();
     let calls = |f: &Fix| vec![("assign_task", f.many(1)), ("assign_task", f.many(1))];
     assert_eq!(f.run(RunKind::Interactive, ApprovalDecision::Once, calls(&f)).await.cards().len(), 2);
-    assert_eq!(f.run(RunKind::Interactive, ApprovalDecision::Session, calls(&f)).await.cards().len(), 1);
+    // assign_task always asks: choosing "session" is treated as "once".
+    assert_eq!(f.run(RunKind::Interactive, ApprovalDecision::Session, calls(&f)).await.cards().len(), 2);
     assert_eq!(f.tasks().len(), 4);
 }
 

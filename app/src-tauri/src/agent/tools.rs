@@ -208,6 +208,12 @@ pub fn session_key(name: &str, _input: &Value) -> String {
     name.to_string()
 }
 
+/// Tools whose card can never be settled with "allow for this session": a decision of that kind counts as "once".
+/// `run_command` (a command is not reviewed again) and `assign_task` (it creates background work) always ask.
+pub fn session_allowable(name: &str) -> bool {
+    !matches!(name, "run_command" | "assign_task")
+}
+
 fn schema(name: &str, description: &str, props: Value, required: &[&str]) -> Value {
     json!({"name": name, "description": description, "input_schema": {"type": "object", "properties": props, "required": required}})
 }

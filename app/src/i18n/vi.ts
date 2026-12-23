@@ -260,15 +260,13 @@ export const vi = {
   "approval.session": "Cho phép trong phiên này",
   "approval.deny": "Từ chối",
   "approval.sessionHint": "Áp dụng cho mọi lần gọi {name} trong phiên chat hiện tại (không lưu lại sau khi đóng app). Các thao tác vẫn được ghi audit.",
-  "approval.sessionHintCommand": "Áp dụng cho mọi lệnh shell trong phiên chat hiện tại: lệnh sẽ chạy không hỏi lại và bạn không còn xem từng lệnh (chỉ giữ giới hạn thư mục làm việc, thời gian chạy và ghi audit).",
   "approval.sent": "Đã gửi quyết định.",
   "approval.task.session": "Cho phép trong việc này",
   "approval.task.sessionHint": "“Cho phép trong việc này” áp dụng cho mọi lần gọi {name} đến khi lượt chạy này kết thúc. Các thao tác vẫn được ghi audit.",
-  "approval.task.sessionHintCommand": "“Cho phép trong việc này” áp dụng cho mọi lệnh shell đến khi lượt chạy này kết thúc: lệnh sẽ chạy không hỏi lại và bạn không còn xem từng lệnh (vẫn giữ thời gian chạy tối đa và ghi audit).",
   "approval.assign.summary": "Giao {n} việc chạy nền. Các việc chỉ được tạo và xếp hàng khi bạn cho phép.",
   "approval.assign.list": "Các việc sẽ được giao",
   "approval.assign.limits": "{rounds} vòng · {minutes} phút · {tokens} token",
-  "approval.assign.sessionHint": "“Cho phép trong phiên này”: các lần giao việc sau trong phiên chat này sẽ không hiện thẻ nữa, với bất kỳ thư mục và mức quyền nào (vẫn tối đa 5 việc mỗi lần, 10 việc đang mở mỗi phiên). Thao tác ghi và lệnh của từng việc vẫn chờ bạn duyệt.",
+  "approval.alwaysAsk": "Thao tác này luôn hỏi từng lần: không có tuỳ chọn cho phép trong phiên.",
 
   // Scroll panes
   "pane.list": "Khung danh sách",

@@ -549,10 +549,11 @@ impl Rt<'_> {
         }
         if let Some(info) = &prepared.approval {
             let key = tools::session_key(&name, &input);
-            if !self.env.session_allow.is_allowed(&self.p.session_id, &key) {
+            let allowable = tools::session_allowable(&name);
+            if !(allowable && self.env.session_allow.is_allowed(&self.p.session_id, &key)) {
                 let rx = self.approvals.register_tool(&cid, &name);
                 // Allowed meanwhile (another card of this tool was just settled with "session"): do not ask.
-                if self.env.session_allow.is_allowed(&self.p.session_id, &key) {
+                if allowable && self.env.session_allow.is_allowed(&self.p.session_id, &key) {
                     self.approvals.forget(&cid);
                 } else {
                     self.pending_approvals.fetch_add(1, Ordering::SeqCst);
@@ -583,11 +584,12 @@ impl Rt<'_> {
                             ev(ToolPhase::Denied, Some(DENIED_TEXT), true);
                             return result(DENIED_TEXT.to_string(), true);
                         }
-                        ApprovalDecision::Session => {
+                        // `run_command` and `assign_task` always ask: "session" is treated as "once" for them.
+                        ApprovalDecision::Session if allowable => {
                             self.env.session_allow.allow(&self.p.session_id, &key);
                             self.approvals.resolve_tool_session(&name, &cid);
                         }
-                        ApprovalDecision::Once => {}
+                        ApprovalDecision::Session | ApprovalDecision::Once => {}
                     }
                 }
             }

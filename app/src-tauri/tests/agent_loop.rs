@@ -495,7 +495,7 @@ async fn session_allow_covers_every_call_of_the_tool_in_the_same_session() {
 }
 
 #[tokio::test]
-async fn session_allow_for_run_command_covers_other_commands_but_a_denial_allows_nothing() {
+async fn run_command_always_asks_even_when_session_is_chosen_and_a_denial_allows_nothing() {
     let f = fixture(
         vec![
             tool_turn("c1", "run_command", json!({"command":"echo one"})),
@@ -508,8 +508,10 @@ async fn session_allow_for_run_command_covers_other_commands_but_a_denial_allows
     .await;
     f.sink.set_decider(|_, _| Some(ApprovalDecision::Session));
     run(&f, "go").await.unwrap();
-    assert_eq!(f.sink.approvals_seen(), 1, "second, different command runs without a card");
-    assert_eq!(f.sink.call_trace("c2"), ["tool:Requested", "tool:Running", "tool:Done"]);
+    // "Session" counts as "once" for run_command: the second command asks again and still runs after it is approved.
+    assert_eq!(f.sink.approvals_seen(), 2, "every command gets its own card");
+    assert_eq!(f.sink.call_trace("c2").last().map(String::as_str), Some("tool:Done"));
+    assert!(!f.env.session_allow.is_allowed(SESSION, "run_command"), "nothing was remembered");
     // Deny never creates an allowance.
     let g = fixture(
         vec![tool_turn("d1", "run_command", json!({"command":"echo one"})), tool_turn("d2", "run_command", json!({"command":"echo two"})), text_turn("end")],
