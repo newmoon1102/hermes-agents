@@ -47,6 +47,9 @@ pub struct TurnRequest {
     /// Text that changes between runs (memory, todo list, date, a skill run with `/`): a second system block with
     /// no breakpoint, so a change here leaves the cached tools and stable system text valid.
     pub system_tail: String,
+    /// Keep the cached prefix (tools and stable system text) for 1 hour instead of 5 minutes. The write costs more,
+    /// so only background tasks ask for it: they may wait long for the user.
+    pub long_ttl: bool,
     pub messages: Vec<Value>,
     pub tools: Vec<Value>,
 }
@@ -63,6 +66,12 @@ pub struct TurnResult {
 /// Prompt-caching marker (contract section 3): at most 4 breakpoints per request; we use 3.
 fn cache_marker() -> Value {
     json!({"type":"ephemeral"})
+}
+
+/// Marker for the tools and the stable system text. The API wants 1-hour entries before 5-minute ones, which holds
+/// because the prefix comes before the messages; the message breakpoint always uses `cache_marker`.
+fn prefix_marker(long_ttl: bool) -> Value {
+    if long_ttl { json!({"type":"ephemeral","ttl":"1h"}) } else { cache_marker() }
 }
 
 /// `system` goes to the top-level field as a one-block array carrying a cache breakpoint; the last tool
@@ -133,7 +142,7 @@ pub fn build_turn_body(req: &TurnRequest) -> Value {
     if stable || tail {
         let mut blocks = Vec::new();
         if stable {
-            blocks.push(json!({"type":"text","text":req.system,"cache_control":cache_marker()}));
+            blocks.push(json!({"type":"text","text":req.system,"cache_control":prefix_marker(req.long_ttl)}));
         }
         if tail {
             let mut b = json!({"type":"text","text":req.system_tail});
@@ -148,7 +157,7 @@ pub fn build_turn_body(req: &TurnRequest) -> Value {
         let mut tools = req.tools.clone();
         // The breakpoint goes on the last CLIENT tool; Anthropic server tools (`web_search_20250305` ...) never carry it.
         if let Some(t) = tools.iter_mut().rev().find(|t| t.is_object() && !is_server_tool(t)) {
-            t["cache_control"] = cache_marker();
+            t["cache_control"] = prefix_marker(req.long_ttl);
         }
         body["tools"] = Value::Array(tools);
     }
@@ -531,7 +540,7 @@ mod tests {
             model: "claude-opus-5-5".into(),
             system: "S1".into(),
             messages: vec![json!({"role":"user","content":"hi"}), json!({"role":"assistant","content":"  "}), json!({"role":"assistant","content":"yo"})],
-            system_tail: String::new(), tools: vec![json!({"name":"t","description":"d","input_schema":{"type":"object"}})],
+            system_tail: String::new(), long_ttl: false, tools: vec![json!({"name":"t","description":"d","input_schema":{"type":"object"}})],
         });
         assert_eq!(b["system"][0]["text"], "S1");
         assert_eq!(b["stream"], true);
@@ -556,7 +565,7 @@ mod tests {
                 json!({"role":"assistant","content":[th.clone(),{"type":"tool_use","id":"t","name":"n","input":{}}]}),
                 json!({"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":"r"}]}),
             ],
-            system_tail: String::new(), tools: vec![],
+            system_tail: String::new(), long_ttl: false, tools: vec![],
         });
         assert_eq!(b["messages"][1]["content"], json!([{"type":"text","text":"a1"}]));
         assert_eq!(b["messages"][3]["content"][0], th, "the turn in progress is replayed unchanged");
@@ -569,7 +578,7 @@ mod tests {
             model: "m".into(),
             system: String::new(),
             messages: vec![json!({"role":"user","content":"q1"}), json!({"role":"assistant","content":[th]}), json!({"role":"user","content":"q2"})],
-            system_tail: String::new(), tools: vec![],
+            system_tail: String::new(), long_ttl: false, tools: vec![],
         });
         assert_eq!(b["messages"].as_array().unwrap().len(), 2);
     }
@@ -581,7 +590,7 @@ mod tests {
             model: "m".into(),
             system: "S".into(),
             messages: vec![json!({"role":"user","content":"one"}), json!({"role":"assistant","content":[{"type":"text","text":"x"}]}), json!({"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":"r"},{"type":"text","text":"q"}]})],
-            system_tail: String::new(), tools: tools.clone(),
+            system_tail: String::new(), long_ttl: false, tools: tools.clone(),
         });
         assert_eq!(b.to_string().matches("cache_control").count(), 3);
         assert_eq!(b["system"][0]["cache_control"]["type"], "ephemeral");
@@ -591,7 +600,7 @@ mod tests {
         assert!(b["messages"][2]["content"][0].get("cache_control").is_none());
         assert_eq!(b["messages"][2]["content"][1]["cache_control"]["type"], "ephemeral");
         // No system, no tools: only the message breakpoint.
-        let b = build_turn_body(&TurnRequest { model: "m".into(), system: String::new(), messages: vec![json!({"role":"user","content":"hi"})], system_tail: String::new(), tools: vec![] });
+        let b = build_turn_body(&TurnRequest { model: "m".into(), system: String::new(), messages: vec![json!({"role":"user","content":"hi"})], system_tail: String::new(), long_ttl: false, tools: vec![] });
         assert_eq!(b.to_string().matches("cache_control").count(), 1);
         assert!(b.get("system").is_none() && b.get("tools").is_none());
     }
@@ -625,7 +634,7 @@ mod tests {
                 model: "m".into(),
                 system: "S".into(),
                 messages: vec![json!({"role":"user","content":"hi"}), last],
-                system_tail: String::new(), tools: vec![],
+                system_tail: String::new(), long_ttl: false, tools: vec![],
             })
         };
         let marks = |b: &Value| -> Vec<(String, bool)> {
@@ -663,6 +672,7 @@ mod tests {
                 model: "m".into(),
                 system: "STABLE".into(),
                 system_tail: tail.into(),
+                long_ttl: false,
                 messages: vec![json!({"role":"user","content":"hi"})],
                 tools: vec![json!({"name":"t","input_schema":{"type":"object"}})],
             })
@@ -679,8 +689,40 @@ mod tests {
         assert_eq!(a.to_string().matches("cache_control").count(), 3);
         // an empty tail adds no block; a tail alone takes the breakpoint
         assert_eq!(mk("")["system"].as_array().unwrap().len(), 1);
-        let only = build_turn_body(&TurnRequest { model: "m".into(), system: String::new(), system_tail: "T".into(), messages: vec![json!({"role":"user","content":"hi"})], tools: vec![] });
+        let only = build_turn_body(&TurnRequest { model: "m".into(), system: String::new(), system_tail: "T".into(), long_ttl: false, messages: vec![json!({"role":"user","content":"hi"})], tools: vec![] });
         assert_eq!(only["system"].as_array().unwrap().len(), 1);
         assert_eq!(only["system"][0]["cache_control"]["type"], "ephemeral");
+    }
+
+    #[test]
+    fn long_ttl_marks_only_the_tools_and_the_stable_system_text() {
+        let mk = |long_ttl: bool, system: &str| {
+            build_turn_body(&TurnRequest {
+                model: "m".into(),
+                system: system.into(),
+                system_tail: "TAIL".into(),
+                long_ttl,
+                messages: vec![json!({"role":"user","content":"hi"})],
+                tools: vec![json!({"name":"a","input_schema":{}}), json!({"name":"b","input_schema":{}})],
+            })
+        };
+        let (five_min, hour) = (json!({"type":"ephemeral"}), json!({"type":"ephemeral","ttl":"1h"}));
+        let long = mk(true, "STABLE");
+        assert_eq!(long["tools"][1]["cache_control"], hour);
+        assert_eq!(long["system"][0]["cache_control"], hour);
+        assert_eq!(long["messages"][0]["content"][0]["cache_control"], five_min);
+        assert!(long["tools"][0].get("cache_control").is_none() && long["system"][1].get("cache_control").is_none());
+        assert_eq!(long.to_string().matches("cache_control").count(), 3);
+        // Off: the exact body sent before the option existed.
+        let short = mk(false, "STABLE");
+        let expected = json!({
+            "model": "m", "max_tokens": MAX_TOKENS, "stream": true,
+            "messages": [{"role":"user","content":[{"type":"text","text":"hi","cache_control":five_min}]}],
+            "system": [{"type":"text","text":"STABLE","cache_control":five_min}, {"type":"text","text":"TAIL"}],
+            "tools": [{"name":"a","input_schema":{}}, {"name":"b","input_schema":{},"cache_control":five_min}],
+        });
+        assert_eq!(short.to_string(), expected.to_string());
+        // A tail without stable text changes between runs, so its breakpoint stays at 5 minutes.
+        assert_eq!(mk(true, "")["system"][0]["cache_control"], five_min);
     }
 }

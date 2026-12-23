@@ -78,6 +78,24 @@ describe("ChatScreen", () => {
     expect(screen.getByText("Hoàn tất")).toBeInTheDocument();
   });
 
+  it("shows the cache line at the end of a run, until the next one starts", async () => {
+    setup();
+    render(<ChatScreen />);
+    await new Promise((r) => setTimeout(r, 20));
+    await send("hi");
+    await fire("agent:delta", { runId: R, seq: 1, text: "reply" });
+    expect(screen.queryByTestId("cache-line")).toBeNull();
+    const usage = { input_tokens: 1500, cache_read_input_tokens: 12300, cache_creation_input_tokens: 1200, output_tokens: 9 };
+    await fire("agent:done", { runId: R, sessionId: "s", stopReason: "end_turn", rounds: 1, usage });
+    const line = screen.getByTestId("cache-line");
+    expect(line).toHaveTextContent("Bộ nhớ đệm: 82% trúng (12.3k / 15.0k token đầu vào), ghi mới 1.2k");
+    expect(screen.getByText("reply").compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await send("again");
+    expect(screen.queryByTestId("cache-line")).toBeNull();
+    await fire("agent:done", { runId: R, sessionId: "s", stopReason: "end_turn", rounds: 1, usage: { output_tokens: 3 } });
+    expect(screen.queryByTestId("cache-line")).toBeNull();
+  });
+
   it("ignores events from another run", async () => {
     setup();
     render(<ChatScreen />);

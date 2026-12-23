@@ -20,6 +20,7 @@ pub fn default_settings() -> AppSettings {
         web_search_enabled: true,
         context_budget_tokens: 150_000,
         notify_tasks: true,
+        task_cache_1h: true,
         theme: Theme::System,
         backend: Backend::Api,
         cli_mode: CliMode::ReadOnly,

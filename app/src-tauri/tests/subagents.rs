@@ -578,6 +578,10 @@ async fn sub_agent_usage_is_added_to_the_run_usage() {
     assert_eq!(r.usage.unwrap()["input_tokens"], 40);
     let done = f.sink.evs().into_iter().find_map(|e| if let AgentEvent::Done { usage, .. } = e { usage } else { None }).unwrap();
     assert_eq!(done["input_tokens"], 40);
+    // The 1-hour cache is for tasks only: neither the chat nor its sub agents ask for it.
+    let bodies = f.mock.bodies.lock().unwrap();
+    assert!(f.env.settings.task_cache_1h && bodies.iter().any(is_sub));
+    assert!(bodies.iter().all(|b| b.to_string().contains("cache_control") && !b.to_string().contains("\"ttl\"")));
 }
 
 // ================================================================== criterion 8: events and secrecy

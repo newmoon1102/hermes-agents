@@ -19,6 +19,8 @@ export interface RunTimelineProps {
   onAnswer: (callId: string, text: string) => Promise<boolean>;
   /** Shown while there is nothing to display. */
   emptyContent?: ReactNode;
+  /** Shown after the last entry. */
+  endContent?: ReactNode;
   /** Wording of the error bubble. */
   describeError?: (e: CommandError) => ErrorView;
 }
@@ -40,7 +42,7 @@ function labelledItems(items: ChatItem[]): Set<number> {
 }
 
 /** Transcript of one agent run: messages, tool cards, approval and question cards, error. The caller owns the scroll area. */
-export function RunTimeline({ run, onApprove, onAnswer, emptyContent, describeError = defaultError }: RunTimelineProps) {
+export function RunTimeline({ run, onApprove, onAnswer, emptyContent, endContent, describeError = defaultError }: RunTimelineProps) {
   const { items, approvals, question } = run;
   const orphans = orphanApprovals(run);
   const labelled = labelledItems(items);
@@ -92,6 +94,7 @@ export function RunTimeline({ run, onApprove, onAnswer, emptyContent, describeEr
           {error.detail && <p className="error-detail" data-testid="error-detail">{error.detail}</p>}
         </div>
       )}
+      {endContent}
     </div>
   );
 }

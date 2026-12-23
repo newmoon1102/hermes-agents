@@ -348,6 +348,61 @@ async fn a_finished_task_stores_its_report_totals_and_a_session() {
     assert_eq!(f.statuses(&id), [Queued, Running, Done]);
 }
 
+/// Replace the usage of a mock turn's `message_start`.
+fn with_usage(turn: String, usage: Value) -> String {
+    let old = r#""usage":{"input_tokens":10,"output_tokens":1}"#;
+    assert!(turn.contains(old));
+    turn.replace(old, &format!(r#""usage":{usage}"#))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cache_counters_are_summed_into_the_record_and_the_updates() {
+    let f = fixture().await;
+    let first = with_usage(call("t1", "list_dir", json!({"path":"."})), json!({"input_tokens":10,"cache_creation_input_tokens":900,"output_tokens":1}));
+    let second = with_usage(say("done"), json!({"input_tokens":20,"cache_read_input_tokens":900,"cache_creation_input_tokens":70,"output_tokens":1}));
+    let id = f.start("cached", ReadOnly, vec![first, second]);
+    let t = f.reach(&id, Done).await;
+    assert_eq!((t.tokens_in, t.cache_read, t.cache_created), (1_900, 900, 970));
+    let last = f.updates.lock().unwrap().last().unwrap().1.clone();
+    let wire = serde_json::to_value(&last).unwrap();
+    assert_eq!((&wire["tokensIn"], &wire["cacheRead"], &wire["cacheCreated"]), (&json!(1_900), &json!(900), &json!(970)));
+    // Counters also reach the record while the task is still running.
+    f.script("live", vec![with_usage(call("t1", "list_dir", json!({"path":"."})), json!({"input_tokens":1,"cache_read_input_tokens":5,"output_tokens":1})), say("done")]);
+    f.hold(&["live#1"]);
+    let live = f.start("live", ReadOnly, vec![]);
+    f.until("the second request", || f.bodies("live").len() == 2).await;
+    let t = f.get(&live);
+    assert_eq!((t.status, t.tokens_in, t.cache_read, t.cache_created), (Running, 6, 5, 0));
+    f.release("live#1");
+    f.reach(&live, Done).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_asks_for_the_one_hour_cache_only_while_the_setting_is_on() {
+    let f = fixture().await;
+    let script = || vec![call("t1", "list_dir", json!({"path":"."})), say("done")];
+    let on = f.start("on", ReadOnly, script());
+    f.reach(&on, Done).await;
+    f.st.settings.write().unwrap().task_cache_1h = false;
+    let off = f.start("off", ReadOnly, script());
+    f.reach(&off, Done).await;
+
+    let hour = json!({"type":"ephemeral","ttl":"1h"});
+    let five_min = json!({"type":"ephemeral"});
+    for (title, prefix) in [("on", &hour), ("off", &five_min)] {
+        let bodies = f.bodies(title);
+        assert_eq!(bodies.len(), 2);
+        for b in bodies {
+            let marked = b["tools"].as_array().unwrap().iter().filter_map(|t| t.get("cache_control")).collect::<Vec<_>>();
+            assert_eq!(marked, [prefix], "{title}");
+            assert_eq!(&b["system"][0]["cache_control"], prefix, "{title}");
+            let last = b["messages"].as_array().unwrap().last().unwrap()["content"].as_array().unwrap().last().unwrap();
+            assert_eq!(last["cache_control"], five_min, "{title}: messages stay at 5 minutes");
+            assert_eq!(b.to_string().matches("cache_control").count(), 3, "{title}");
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn each_limit_stops_the_task_with_its_reason() {
     let f = fixture_with_minute(Duration::from_millis(300)).await;

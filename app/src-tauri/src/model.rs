@@ -61,6 +61,8 @@ pub struct AppSettings {
   #[serde(default = "d_context_budget")] pub context_budget_tokens: u32,
   /// OS notification when a background task needs the user or has ended.
   #[serde(default = "d_true")] pub notify_tasks: bool,
+  /// Background tasks (API backend) keep the cached tools and stable system text for 1 hour instead of 5 minutes.
+  #[serde(default = "d_true")] pub task_cache_1h: bool,
   #[serde(default)] pub theme: Theme,
   /// Chat backend; `api` keeps the existing behaviour.
   #[serde(default)] pub backend: Backend,

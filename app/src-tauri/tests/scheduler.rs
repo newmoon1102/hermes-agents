@@ -373,6 +373,7 @@ async fn scheduled_run_can_never_write_or_run_commands() {
     let b = mock.bodies.lock().unwrap();
     let offered: Vec<&str> = b[0]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert_eq!(offered, ["list_dir", "read_file", "search_files", "glob_files", "skill_view", "todo_write"]);
+    assert!(b.iter().all(|x| !x.to_string().contains("\"ttl\"")), "the 1-hour cache is for tasks only");
     // recorded like any run
     let file = reports[0].file.clone().unwrap();
     assert_eq!(f.store.read_run(&s.id, &file).unwrap(), "Could not write; here is the report.");

@@ -15,6 +15,7 @@ import type { AppSettings, Backend, CommandError, SkillInfo } from "../api/types
 import { pendingCallId } from "../state/agent";
 import { autoGrow } from "../state/autoGrow";
 import { complete, filterSkills, parseInvocation, slashQuery } from "../state/slash";
+import { cacheStats, cacheText } from "../state/usage";
 
 /** `detail` marker of the backend (WORKSPACE_NOT_ALLOWED in commands/agent.rs); not text for the user. */
 const WORKSPACE_NOT_ALLOWED = "workspace_not_allowed";
@@ -242,6 +243,7 @@ export function ChatScreen(
 
   const list = sessions.data ?? [];
 
+  const cache = cacheStats(state.usage);
   const roundLimit = state.runState === "done" && state.stopReason === "round_limit";
 
   return (
@@ -289,6 +291,7 @@ export function ChatScreen(
             onApprove={(callId, d) => void agent.approve(callId, d)}
             onAnswer={agent.answer}
             emptyContent={<ChatWelcome onPick={pickExample} />}
+            endContent={cache && <p className="muted" data-testid="cache-line">{cacheText(cache)}</p>}
             describeError={(e) => ({
               text: errorText(e, backend),
               detail: e.detail && e.detail !== WORKSPACE_NOT_ALLOWED ? e.detail : null,

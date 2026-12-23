@@ -109,6 +109,9 @@ export const vi = {
   "settings.section.tasks": "Giao việc",
   "settings.notifyTasks": "Thông báo khi việc cần bạn hoặc đã xong",
   "settings.notifyTasksHint": "Chỉ thông báo khi cửa sổ ứng dụng không ở phía trước. Nội dung gồm tên việc và trạng thái.",
+  "settings.taskCache1h": "Giữ bộ nhớ đệm 1 giờ cho việc nền",
+  "settings.taskCache1hHint":
+    "Có ích khi một việc chờ bạn quá 5 phút. Đổi lại, lần ghi bộ nhớ đệm cho phần công cụ và phần cố định của lời nhắc hệ thống tốn 2 lần giá token đầu vào thay vì 1,25 lần. Không áp dụng cho Chat và backend Claude Code CLI.",
   "settings.anthropicModel": "Mô hình Claude",
   "settings.anthropicKey": "Khóa API Anthropic (chỉ ghi)",
   "settings.apiKeyHint":
@@ -207,6 +210,8 @@ export const vi = {
   // Tool timeline and approval
   "tool.editsCount": "{n} chỉnh sửa",
   "tool.todoCount": "{n} mục việc",
+  "cache.line": "Bộ nhớ đệm: {percent}% trúng ({read} / {input} token đầu vào), ghi mới {created}",
+  "cache.badge": "Bộ nhớ đệm: {percent}% trúng",
   "context.label": "Ngữ cảnh",
   "context.meter": "{percent}% ngữ cảnh",
   "context.usage": "{used} / {budget} token",

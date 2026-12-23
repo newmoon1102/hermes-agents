@@ -57,6 +57,8 @@ export interface AgentState {
   seenSeq: Record<number, true>;
   stopReason: string | null;
   rounds: number | null;
+  /** Raw token usage of the finished run (see state/usage.ts). */
+  usage: unknown | null;
   error: CommandError | null;
   nextId: number;
   /** agent:* actions received while `starting`; replayed on runStarted if their runId matches. */
@@ -65,7 +67,7 @@ export interface AgentState {
 
 export const initialAgentState: AgentState = {
   context: null, todos: [], subAgents: [], items: [], approvals: {}, question: null, runId: null, starting: false, sessionId: null, runState: "idle",
-  seenSeq: {}, stopReason: null, rounds: null, error: null, nextId: 1, buffered: [],
+  seenSeq: {}, stopReason: null, rounds: null, usage: null, error: null, nextId: 1, buffered: [],
 };
 
 export type AgentAction =
@@ -212,7 +214,7 @@ function reduce(state: AgentState, action: AgentAction): AgentState {
       const items = [...finalize(state.items), { kind: "user" as const, id: state.nextId, text: action.text }];
       return {
         ...state, items, nextId: state.nextId + 1, runId: null, starting: true, runState: "connecting", buffered: [],
-        seenSeq: {}, approvals: {}, question: null, error: null, stopReason: null, rounds: null, context: null, subAgents: [],
+        seenSeq: {}, approvals: {}, question: null, error: null, stopReason: null, rounds: null, usage: null, context: null, subAgents: [],
       };
     }
     case "runStarted": {
@@ -306,7 +308,7 @@ function reduce(state: AgentState, action: AgentAction): AgentState {
       const s = state;
       return {
         ...s, runState: "done", sessionId: e.sessionId, items: finalize(s.items), approvals: {}, question: null,
-        stopReason: e.stopReason, rounds: e.rounds, starting: false, context: settleContext(s.context), subAgents: settleSubs(s.subAgents),
+        stopReason: e.stopReason, rounds: e.rounds, usage: e.usage ?? null, starting: false, context: settleContext(s.context), subAgents: settleSubs(s.subAgents),
       };
     }
     case "error": {

@@ -47,7 +47,7 @@ const WRITE: &str = r#"cat <<'S'
 S"#;
 const RESULT: &str = r#"cat <<'S'
 {"type":"assistant","message":{"content":[{"type":"text","text":"All done, key sk-ant-FAKEKEY-0123456789."}]}}
-{"type":"result","subtype":"success","is_error":false,"result":"x","session_id":"aaaaaaaa-1111-4222-8333-444444444444","num_turns":3,"usage":{"input_tokens":5,"cache_read_input_tokens":7,"output_tokens":4}}
+{"type":"result","subtype":"success","is_error":false,"result":"x","session_id":"aaaaaaaa-1111-4222-8333-444444444444","num_turns":3,"usage":{"input_tokens":5,"cache_read_input_tokens":7,"cache_creation_input_tokens":2,"output_tokens":4}}
 S"#;
 /// Never ends by itself, with a child of its own.
 const HANG: &str = r#"sleep 60 &
@@ -254,7 +254,8 @@ async fn a_read_only_task_runs_read_only_and_stores_the_report_totals_and_cli_se
     assert_eq!((flag(&a, "--add-dir"), flag(&a, "--model").as_str()), (f.ws.clone(), "claude-sonnet-5-5"));
     assert!(!a.iter().any(|x| x.starts_with("--resume")));
     assert_eq!(f.dump("look", "stdin"), "look\n\nDo it\n\nDone when: A list exists");
-    assert_eq!((t.stop_reason.as_deref(), t.rounds, t.tokens_in, t.tokens_out), (Some("end_turn"), 3, 12, 4));
+    assert_eq!((t.stop_reason.as_deref(), t.rounds, t.tokens_in, t.tokens_out), (Some("end_turn"), 3, 14, 4));
+    assert_eq!((t.cache_read, t.cache_created), (7, 2));
     assert_eq!(t.final_text.as_deref(), Some("All done, key ***."));
     assert!(t.started_at.is_some() && t.finished_at.is_some());
     assert_eq!(f.statuses(&id), [Queued, Running, Done]);
@@ -361,7 +362,7 @@ async fn round_and_token_limits_are_not_applied() {
     let id = f.save(&i).unwrap().id;
     f.submit(&id);
     let t = f.reach(&id, Done).await;
-    assert_eq!((t.rounds, t.tokens_in), (3, 90_007));
+    assert_eq!((t.rounds, t.tokens_in), (3, 90_009));
 }
 
 #[tokio::test(flavor = "multi_thread")]

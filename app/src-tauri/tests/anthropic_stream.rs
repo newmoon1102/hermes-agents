@@ -129,7 +129,7 @@ fn msgs() -> Vec<serde_json::Value> {
 }
 
 fn req(messages: Vec<serde_json::Value>) -> TurnRequest {
-    TurnRequest { model: "claude-opus-5-5".into(), system: String::new(), messages, system_tail: String::new(), tools: vec![] }
+    TurnRequest { model: "claude-opus-5-5".into(), system: String::new(), messages, system_tail: String::new(), long_ttl: false, tools: vec![] }
 }
 
 #[tokio::test]
