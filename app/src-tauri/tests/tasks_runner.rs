@@ -501,6 +501,30 @@ async fn stopping_a_waiting_task_leaves_nothing_pending_and_is_not_a_failure() {
     assert_eq!((f.status(&id), f.get(&id).stop_reason.as_deref()), (Stopped, Some("user")));
 }
 
+/// `abort` stops the task future, but code already running on another thread can still reach the sink. The test plays
+/// that late caller through the sink the run was registered with.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_late_event_after_abort_does_not_touch_the_record() {
+    let f = fixture().await;
+    f.hold(&["late"]);
+    let id = f.start("late", Edit, vec![]);
+    let running = f.reach(&id, Running).await;
+    let sink = f.st.runs.lock().unwrap()[running.run_id.as_deref().unwrap()].sink.clone();
+    let updates = f.updates.lock().unwrap().len();
+
+    f.st.task_control.get().unwrap().abort(&id);
+    let usage = json!({"input_tokens":70,"output_tokens":7});
+    sink.progress(9, usage.as_object().unwrap());
+    assert_eq!(f.get(&id), running, "late counters");
+    // A status change goes through the same gate as the end of a run.
+    sink.emit(AgentEvent::Question { call_id: "q".into(), question: "late?".into(), options: vec![] });
+    assert_eq!(f.get(&id), running, "late status change");
+    assert_eq!(f.updates.lock().unwrap().len(), updates, "no task:update either");
+
+    let t = stop_task(&f.st, &id).unwrap();
+    assert_eq!((t.status, t.stop_reason.as_deref(), t.rounds, t.waiting), (Stopped, Some("user"), 0, None));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn stop_all_empties_the_queue_and_the_slots() {
     let f = fixture().await;

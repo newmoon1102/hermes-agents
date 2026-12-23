@@ -298,11 +298,12 @@ async fn the_runner_reports_a_failed_task_and_not_one_the_user_stopped() {
     }
 }
 
-/// The plugin is in the app: registered, allowed for the main window and pinned.
+/// The plugin is in the app: registered and pinned. The webview is NOT granted notification permissions: notifications
+/// are emitted from Rust only.
 #[test]
 fn the_plugin_is_registered() {
     let read = |p: &str| std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(p)).unwrap();
     assert!(read("Cargo.toml").contains("tauri-plugin-notification = \"=2."));
     assert!(read("src/lib.rs").contains(".plugin(tauri_plugin_notification::init())"));
-    assert!(read("capabilities/default.json").contains("\"notification:default\""));
+    assert!(!read("capabilities/default.json").contains("notification:"));
 }

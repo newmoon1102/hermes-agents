@@ -1,12 +1,11 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Main window: own commands, event listen and notifications only",
+  "description": "Main window: own commands and event listen only (OS notifications are emitted from Rust)",
   "windows": ["main"],
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten",
-    "notification:default",
     "allow-app-info",
     "allow-settings-get",
     "allow-settings-save",
