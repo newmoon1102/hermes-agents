@@ -9,6 +9,7 @@
     "allow-app-info",
     "allow-settings-get",
     "allow-settings-save",
+    "allow-workspace-pick",
     "allow-secret-status",
     "allow-secret-set",
     "allow-secret-clear",

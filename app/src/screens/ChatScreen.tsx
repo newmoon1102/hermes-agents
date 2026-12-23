@@ -3,6 +3,7 @@ import { sessionsList, skillsList } from "../api/commands";
 import { AgentsPanel } from "../components/AgentsPanel";
 import { ApprovalCard } from "../components/ApprovalCard";
 import { ChatWelcome, EXAMPLE_KEYS } from "../components/ChatWelcome";
+import { ComposerOptions } from "../components/ComposerOptions";
 import { ContextMeter } from "../components/ContextMeter";
 import { MessageText } from "../components/MessageText";
 import { SkillSlashMenu, slashOptionId } from "../components/SkillSlashMenu";
@@ -11,25 +12,39 @@ import { StatusIndicator } from "../components/StatusIndicator";
 import { TodoPanel } from "../components/TodoPanel";
 import { ToolCard } from "../components/ToolCard";
 import { useAgent } from "../hooks/useAgent";
+import { useComposerOptions } from "../hooks/useComposerOptions";
 import { useLoad } from "../hooks/useLoad";
 import { useStickToEnd } from "../hooks/useStickToEnd";
 import { t } from "../i18n/vi";
-import type { Backend, CommandError, SkillInfo } from "../api/types";
+import type { AppSettings, Backend, CommandError, SkillInfo } from "../api/types";
 import { autoGrow } from "../state/autoGrow";
 import { complete, filterSkills, parseInvocation, slashQuery } from "../state/slash";
+
+/** `detail` marker of the backend (WORKSPACE_NOT_ALLOWED in commands/agent.rs); not text for the user. */
+const WORKSPACE_NOT_ALLOWED = "workspace_not_allowed";
 
 function errorText(e: CommandError, backend: Backend): string {
   if (e.code === "E_AUTH" && backend === "claudeCode") return t("chat.cliLogin");
   if (e.code === "E_CONFIG" && backend === "claudeCode") return t("chat.cliConfigError", { message: e.message });
+  if (e.code === "E_CONFIG" && e.detail === WORKSPACE_NOT_ALLOWED) return t("chat.folderNotAllowed");
   if (e.code === "E_CONFIG" || e.code === "E_AUTH") return t("chat.noKey");
   return t("chat.errorBubble", { message: e.message });
 }
 
 export function ChatScreen(
-  { initialSessionId = null, backend = "api" }: { initialSessionId?: string | null; backend?: Backend } = {},
+  { initialSessionId = null, backend = "api", settings = null, onSettings }: {
+    initialSessionId?: string | null;
+    backend?: Backend;
+    /** Folder and model choices appear once the settings are loaded. */
+    settings?: AppSettings | null;
+    /** The settings changed on the backend (a folder was added). */
+    onSettings?: (s: AppSettings) => void;
+  } = {},
 ) {
   const agent = useAgent(initialSessionId);
   const { state, running } = agent;
+  const choice = useComposerOptions(settings, onSettings);
+  const showOptions = settings !== null && backend === "api"; // the CLI ignores both choices
   const [draft, setDraft] = useState("");
   const [loadError, setLoadError] = useState<CommandError | null>(null);
   const sessions = useLoad(() => sessionsList(null), [state.runState === "done" ? state.sessionId : null]);
@@ -193,6 +208,7 @@ export function ChatScreen(
     const text = draft.trim();
     if (!text || running || sending.current) return;
     const sessionId = state.sessionId;
+    const options = showOptions ? { model: choice.model, workspace: choice.workspace } : {};
     let known = skills;
     const looksSlash = slashEnabled ? /^\/([A-Za-z0-9_-]+)(\s|$)/.exec(text) : null;
     const retry = looksSlash !== null && failedText.current === text;
@@ -220,7 +236,7 @@ export function ChatScreen(
       setCursor(0);
     }
     const inv = slashEnabled && !plainRetry ? parseInvocation(text, known) : null;
-    void agent.send(text, inv ? inv.name : undefined, sessionId);
+    void agent.send(text, inv ? inv.name : undefined, sessionId, options);
   };
 
   const onSelect = async (id: string) => {
@@ -333,7 +349,7 @@ export function ChatScreen(
             {state.error && (
               <div className="msg bubble-error" role="alert">
                 <p>{errorText(state.error, backend)}</p>
-                {state.error.detail && <p className="error-detail" data-testid="error-detail">{state.error.detail}</p>}
+                {state.error.detail && state.error.detail !== WORKSPACE_NOT_ALLOWED && <p className="error-detail" data-testid="error-detail">{state.error.detail}</p>}
               </div>
             )}
           </div>
@@ -428,6 +444,16 @@ export function ChatScreen(
             )}
           </div>
         </form>
+        {showOptions && (
+          <ComposerOptions
+            choice={choice}
+            roots={settings.allowedRoots}
+            defaultModel={settings.anthropicModel}
+            disabled={running}
+            onOpen={() => setDismissed(draft)} // the skill list would lie under the menu
+            onDone={() => inputRef.current?.focus()}
+          />
+        )}
         <p id={hintId} className="chat-hint">{slashEnabled ? t("chat.hint") : t("chat.hintNoSkill")}</p>
       </div>
     </section>

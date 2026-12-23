@@ -34,7 +34,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            app_info, settings_get, settings_save, secret_status, secret_set, secret_clear,
+            app_info, settings_get, settings_save, workspace_pick, secret_status, secret_set, secret_clear,
             proposals_import, proposals_list, proposal_doc_get, proposal_preview, proposal_approve,
             proposal_reject, apply_undo, audit_list, agent_send, agent_stop, agent_approve, agent_answer,
             sessions_list, session_get, memory_get, memory_save, skills_list, skill_get, skill_save, skill_import,

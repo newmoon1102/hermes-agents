@@ -90,6 +90,10 @@ pub struct AgentSendRequest {
     /// Skill the user invoked with `/<name>` (API backend only; the CLI backend ignores it).
     #[serde(default)]
     pub skill: Option<String>,
+    /// Working folder chosen under the input box for this run. It must be one of the allowed folders in Settings;
+    /// the run then sees only that folder (API backend only). Empty / absent keeps all configured folders.
+    #[serde(default)]
+    pub workspace: Option<String>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
 pub struct AgentStarted { pub run_id: String, pub session_id: String }

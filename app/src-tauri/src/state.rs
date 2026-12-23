@@ -23,6 +23,8 @@ pub struct AppState {
     pub agent_home: PathBuf,
     pub settings_path: PathBuf,
     pub settings: RwLock<AppSettings>,
+    /// Held across read-modify-write of the settings (save, add workspace) so one update cannot overwrite another.
+    pub settings_gate: std::sync::Mutex<()>,
     pub audit: Arc<AuditLog>,
     pub proposals: Mutex<ProposalService>,
     pub runs: Mutex<HashMap<String, RunHandle>>,
@@ -51,6 +53,7 @@ impl AppState {
             agent_home: agent_home.clone(),
             settings_path,
             settings: RwLock::new(settings),
+            settings_gate: std::sync::Mutex::new(()),
             audit,
             proposals: Mutex::new(proposals),
             runs: Mutex::new(HashMap::new()),
