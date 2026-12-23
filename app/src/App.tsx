@@ -63,9 +63,9 @@ export default function App() {
       <a className="skip-link" href="#main">{t("app.skipToContent")}</a>
       <Sidebar current={screen} onNavigate={setScreen} theme={theme} onTheme={changeTheme} />
       <div className="content">
-        <main id="main" tabIndex={-1}>
+        <main id="main" tabIndex={-1} className={screen === "chat" ? "main-chat" : undefined}>
           {/* Chat stays mounted so an active run survives navigation. */}
-          <div hidden={screen !== "chat"}>
+          <div className="chat-host" hidden={screen !== "chat"}>
             <ChatScreen key={chatKey} initialSessionId={chatSession} backend={settings?.backend ?? "api"} />
           </div>
           {screen === "sessions" && <SessionsScreen onOpenInChat={openInChat} />}

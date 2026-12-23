@@ -18,22 +18,25 @@ export function ContextMeter({ context }: { context: ContextInfo }) {
     : null;
   // "ok" with a note = a skipped clearing/compaction: a quiet line, not a progress notice.
   const skipped = context.state === "ok" && context.note ? t("context.state.skipped", { note: context.note }) : null;
+  const usage = t("context.usage", { used: context.usedTokens, budget: context.budgetTokens });
   return (
     <div className="context-meter" data-testid="context-meter">
-      <div
-        className="context-bar"
-        role="progressbar"
-        aria-label={t("context.label")}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={width}
-        aria-valuetext={label}
-      >
-        <div className="context-bar-fill" style={{ width: `${width}%` }} />
+      <div className="context-chip" title={usage}>
+        <div
+          className="context-bar"
+          role="progressbar"
+          aria-label={t("context.label")}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={width}
+          aria-valuetext={label}
+        >
+          <div className="context-bar-fill" style={{ width: `${width}%` }} />
+        </div>
+        <p className="muted context-text">
+          {label} <span className="context-usage">({usage})</span>
+        </p>
       </div>
-      <p className="muted context-text">
-        {label} ({t("context.usage", { used: context.usedTokens, budget: context.budgetTokens })})
-      </p>
       {skipped && (
         <p className="muted context-skipped" role="status" data-testid="context-skipped">{skipped}</p>
       )}

@@ -1,3 +1,4 @@
+import type { MouseEvent } from "react";
 import type { ApprovalDecision, DiffHunk, DiffLine } from "../api/types";
 import { t } from "../i18n/vi";
 import type { PendingApproval } from "../state/agent";
@@ -43,6 +44,10 @@ export function ApprovalCard({
   approval, onDecide,
 }: { approval: PendingApproval; onDecide: (decision: ApprovalDecision) => void }) {
   const disabled = approval.decided !== null;
+  // A second click of a double click may land on the next card once this one goes away: never let it decide.
+  const decide = (decision: ApprovalDecision) => (ev: MouseEvent) => {
+    if (ev.detail <= 1) onDecide(decision);
+  };
   const titleId = `approval-title-${approval.callId}`;
   const agentId = `approval-agent-${approval.callId}`;
   return (
@@ -73,13 +78,13 @@ export function ApprovalCard({
         </div>
       )}
       <div className="approval-actions">
-        <button type="button" className="btn btn-primary" disabled={disabled} onClick={() => onDecide("once")}>
+        <button type="button" className="btn btn-primary" disabled={disabled} onClick={decide("once")}>
           {t("approval.once")}
         </button>
-        <button type="button" className="btn" disabled={disabled} onClick={() => onDecide("session")}>
+        <button type="button" className="btn" disabled={disabled} onClick={decide("session")}>
           {t("approval.session")}
         </button>
-        <button type="button" className="btn btn-danger" disabled={disabled} onClick={() => onDecide("deny")}>
+        <button type="button" className="btn btn-danger" disabled={disabled} onClick={decide("deny")}>
           {t("approval.deny")}
         </button>
       </div>
