@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { sessionsList, skillsList } from "../api/commands";
+import { AgentsPanel } from "../components/AgentsPanel";
 import { ApprovalCard } from "../components/ApprovalCard";
 import { ContextMeter } from "../components/ContextMeter";
 import { PlainText } from "../components/PlainText";
@@ -206,6 +207,7 @@ export function ChatScreen(
 
       {state.context && <ContextMeter context={state.context} />}
       <TodoPanel items={state.todos} />
+      <AgentsPanel agents={state.subAgents} />
 
       <div className="messages" role="log" aria-label={t("chat.messages")} aria-live="polite">
         {state.items.length === 0 && <p className="empty-hint">{t("chat.empty")}</p>}
@@ -250,6 +252,7 @@ export function ChatScreen(
         {state.error && (
           <div className="msg bubble-error" role="alert">
             <p>{errorText(state.error, backend)}</p>
+            {state.error.detail && <p className="muted" data-testid="error-detail">{state.error.detail}</p>}
           </div>
         )}
         <div ref={endRef} />

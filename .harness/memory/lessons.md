@@ -15,3 +15,6 @@ Format: imperative rule + one clause of why. No incident stories.
 - 20261222-102902: caps for uploads must apply to every input path (.md bypassed the per-file cap) (review/r1/findings.md F1).
 - 20261222-131748: building a prompt section from a helper that returns text meant for display lost the supporting-files line; reuse the exact function the matching tool uses and test the same string (review/r1/findings.md F1).
 - 20261222-131748: a cached list loaded once on mount goes stale after other screens change data; refresh at the point of use (review/r1/findings.md F2).
+- 20261222-150431: ids that restart per call (s1..sN) break UI state keyed by id; make ids unique per run (review/r1/findings.md F1).
+- 20261222-150431: when a report is clipped, clip only the free text and append the structured parts (notes, work list) after it; otherwise the most important lines are cut first (review/r2/findings.md F1).
+- 20261222-150431: redact before truncating or slicing any text that may hold a key (review/r1/findings.md F5, review/r2/findings.md F3).

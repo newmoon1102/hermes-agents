@@ -87,6 +87,16 @@ describe("ChatScreen", () => {
     expect(screen.queryByText("intruder")).toBeNull();
   });
 
+  it("shows the error detail (HTTP status and API message) under the error", async () => {
+    setup();
+    render(<ChatScreen />);
+    await new Promise((r) => setTimeout(r, 20));
+    await send("hi");
+    await fire("agent:error", { runId: R, error: { code: "E_HTTP", message: "Anthropic returned an error", detail: "HTTP 400: invalid_request_error: model: bad" } });
+    expect(await screen.findByText(/Anthropic returned an error/)).toBeInTheDocument();
+    expect(screen.getByTestId("error-detail")).toHaveTextContent("HTTP 400: invalid_request_error: model: bad");
+  });
+
   it("Stop calls agent_stop with the run id", async () => {
     const ipc = setup();
     render(<ChatScreen />);

@@ -175,7 +175,7 @@ impl CliParser {
                                 let name = b.get("name").and_then(|s| s.as_str()).unwrap_or("").to_string();
                                 let input = b.get("input").cloned().unwrap_or(Value::Null);
                                 self.tools.insert(id.clone(), (name.clone(), input.clone()));
-                                out.push(AgentEvent::Tool { call_id: id, name, phase: ToolPhase::Running, input, output: None, is_error: false });
+                                out.push(AgentEvent::Tool { call_id: id, name, phase: ToolPhase::Running, input, output: None, is_error: false, agent: None });
                             }
                             _ => {}
                         }
@@ -203,6 +203,7 @@ impl CliParser {
                             input,
                             output: Some(output),
                             is_error,
+                            agent: None,
                         });
                     }
                 }
