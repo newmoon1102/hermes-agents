@@ -1,17 +1,21 @@
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { sessionsList, skillsList } from "../api/commands";
 import { AgentsPanel } from "../components/AgentsPanel";
 import { ApprovalCard } from "../components/ApprovalCard";
+import { ChatWelcome, EXAMPLE_KEYS } from "../components/ChatWelcome";
 import { ContextMeter } from "../components/ContextMeter";
-import { PlainText } from "../components/PlainText";
+import { MessageText } from "../components/MessageText";
 import { SkillSlashMenu, slashOptionId } from "../components/SkillSlashMenu";
 import { QuestionCard } from "../components/QuestionCard";
+import { StatusIndicator } from "../components/StatusIndicator";
 import { TodoPanel } from "../components/TodoPanel";
 import { ToolCard } from "../components/ToolCard";
 import { useAgent } from "../hooks/useAgent";
 import { useLoad } from "../hooks/useLoad";
+import { useStickToEnd } from "../hooks/useStickToEnd";
 import { t } from "../i18n/vi";
 import type { Backend, CommandError, SkillInfo } from "../api/types";
+import { autoGrow } from "../state/autoGrow";
 import { complete, filterSkills, parseInvocation, slashQuery } from "../state/slash";
 
 function errorText(e: CommandError, backend: Backend): string {
@@ -29,7 +33,16 @@ export function ChatScreen(
   const [draft, setDraft] = useState("");
   const [loadError, setLoadError] = useState<CommandError | null>(null);
   const sessions = useLoad(() => sessionsList(null), [state.runState === "done" ? state.sessionId : null]);
-  const endRef = useRef<HTMLDivElement | null>(null);
+  const itemIds = new Set(state.items.map((i) => (i.kind === "tool" ? i.callId : "")));
+  const orphanApprovals = Object.values(state.approvals).filter((a) => !itemIds.has(a.callId));
+
+  /** The card the user has to act on next: the first undecided approval in display order, else the open question. */
+  const pendingId = (
+    state.items.map((i) => (i.kind === "tool" ? state.approvals[i.callId] : undefined)).concat(orphanApprovals)
+      .find((a) => a && a.decided === null)?.callId
+  ) ?? state.question?.callId ?? null;
+  const { scrollRef, away, following, toEnd, settle, onScroll, keepPlace, readerOpened } = useStickToEnd(pendingId !== null);
+  const hintId = useId();
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const listId = useId();
   const [skills, setSkills] = useState<SkillInfo[]>([]);
@@ -98,13 +111,22 @@ export function ChatScreen(
 
   const onKeyDown = (ev: KeyboardEvent<HTMLTextAreaElement>) => {
     if (ev.nativeEvent.isComposing || ev.keyCode === 229) return;
-    if (!menuOpen) return;
-    if (ev.key === "Escape") {
+    if (menuOpen && ev.key === "Escape") {
       ev.preventDefault();
       setDismissed(draft);
       return;
     }
-    if (!listOpen) return;
+    if (ev.key === "Enter" && !ev.shiftKey && ev.repeat) {
+      ev.preventDefault(); // a held key acts once: it must not pick a skill and then send it
+      return;
+    }
+    if (!listOpen) {
+      if (ev.key === "Enter" && !ev.shiftKey) {
+        ev.preventDefault();
+        void submit();
+      }
+      return;
+    }
     if (ev.key === "ArrowDown") {
       ev.preventDefault();
       setActive((activeIdx + 1) % matches.length);
@@ -119,12 +141,54 @@ export function ChatScreen(
     }
   };
 
-  useEffect(() => {
-    endRef.current?.scrollIntoView?.({ block: "end" });
-  }, [state.items, state.approvals, state.question]);
+  const lastUserId = state.items.reduce((id, i) => (i.kind === "user" ? i.id : id), 0);
+  const seenUser = useRef(0);
+  const seenPending = useRef<string | null>(null);
 
-  const submit = async (ev: FormEvent) => {
-    ev.preventDefault();
+  useLayoutEffect(() => {
+    const newUser = seenUser.current !== lastUserId;
+    const newPending = seenPending.current !== pendingId;
+    seenUser.current = lastUserId;
+    seenPending.current = pendingId;
+    if (newUser) {
+      toEnd();
+    } else if (pendingId !== null) {
+      // Bring a new card into view, then hold still: content must not move under the pointer while a decision is open.
+      if (newPending) {
+        const cards = scrollRef.current?.querySelectorAll<HTMLElement>("[data-call-id]") ?? [];
+        Array.from(cards).find((c) => c.dataset.callId === pendingId)?.scrollIntoView?.({ block: "nearest" });
+      }
+      settle();
+    } else if (following()) {
+      toEnd();
+    } else {
+      settle();
+    }
+  }, [state.items, state.approvals, state.question, state.error, pendingId, lastUserId, scrollRef, following, toEnd, settle]);
+
+  useLayoutEffect(() => {
+    // Measuring collapses the input for a moment, which can clamp the conversation's scroll position.
+    const fit = () => keepPlace(() => {
+      if (inputRef.current) autoGrow(inputRef.current);
+    });
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, [draft, keepPlace]);
+
+  /** Fills the input with an example; text the user already typed is kept above it. */
+  const pickExample = (example: string) => {
+    const replace = draft.trim() === "" || EXAMPLE_KEYS.some((k) => t(k) === draft);
+    const next = replace ? example : `${draft}\n${example}`;
+    setDismissed(null);
+    setSkillsError(false);
+    failedText.current = null;
+    setDraft(next);
+    setCursor(next.length);
+    inputRef.current?.focus();
+  };
+
+  const submit = async () => {
     // Capture everything the send depends on before any await.
     const text = draft.trim();
     if (!text || running || sending.current) return;
@@ -161,6 +225,7 @@ export function ChatScreen(
 
   const onSelect = async (id: string) => {
     setLoadError(null);
+    toEnd(); // a freshly opened session starts at its latest message
     if (id === "") {
       agent.newChat();
       return;
@@ -168,25 +233,27 @@ export function ChatScreen(
     setLoadError(await agent.loadSession(id));
   };
 
-  const statusLabel =
-    state.runState === "connecting" ? t("chat.connecting")
-    : state.runState === "streaming" ? t("chat.streaming")
-    : state.runState === "awaitingApproval" ? t("chat.awaitingApproval")
-    : state.runState === "awaitingInput" ? t("chat.awaitingInput")
-    : state.runState === "stopped" ? t("chat.stopped")
-    : state.runState === "done" ? t("chat.done")
-    : "";
-
-  const itemIds = new Set(state.items.filter((i) => i.kind === "tool").map((i) => (i.kind === "tool" ? i.callId : "")));
-  const orphanApprovals = Object.values(state.approvals).filter((a) => !itemIds.has(a.callId));
   const list = sessions.data ?? [];
 
+  /** Tool-only stretches between two assistant texts do not repeat the visible "Agent" label. */
+  const labelled = new Set<number>();
+  let inTurn = false;
+  for (const it of state.items) {
+    if (it.kind === "user") inTurn = false;
+    else if (it.kind === "assistant" && !inTurn) {
+      inTurn = true;
+      labelled.add(it.id);
+    }
+  }
+  const empty = state.items.length === 0 && orphanApprovals.length === 0 && !state.question && !state.error;
+  const roundLimit = state.runState === "done" && state.stopReason === "round_limit";
+
   return (
-    <section className="screen chat" aria-labelledby="chat-title">
-      <header className="screen-head">
+    <section className="chat" aria-labelledby="chat-title">
+      <header className="chat-head">
         <h1 id="chat-title">{t("chat.title")}</h1>
         <div className="chat-session">
-          <label htmlFor="chat-session-select">{t("chat.sessionSelect")}</label>{" "}
+          <label className="visually-hidden" htmlFor="chat-session-select">{t("chat.sessionSelect")}</label>
           <select
             id="chat-session-select"
             value={state.sessionId && list.some((s) => s.id === state.sessionId) ? state.sessionId : ""}
@@ -199,108 +266,170 @@ export function ChatScreen(
             ))}
           </select>
         </div>
+        {state.context && <ContextMeter context={state.context} />}
       </header>
 
-      {backend === "claudeCode" && <p className="notice" role="note" data-testid="cli-banner">{t("chat.cliBanner")}</p>}
-      {sessions.status === "error" && <p role="status">{t("chat.sessionsFailed")}</p>}
-      {loadError && <p role="alert">{t("chat.errorBubble", { message: loadError.message })}</p>}
-
-      {state.context && <ContextMeter context={state.context} />}
-      <TodoPanel items={state.todos} />
-      <AgentsPanel agents={state.subAgents} />
-
-      <div className="messages" role="log" aria-label={t("chat.messages")} aria-live="polite">
-        {state.items.length === 0 && <p className="empty-hint">{t("chat.empty")}</p>}
-        {state.items.map((it) => {
-          if (it.kind === "tool") {
-            const ap = state.approvals[it.callId];
-            return (
-              <div key={it.id} className="tool-entry">
-                <ul className="tool-list" aria-label={t("tool.timeline")}>
-                  <ToolCard tool={it} />
-                </ul>
-                {ap && <ApprovalCard approval={ap} onDecide={(d) => void agent.approve(ap.callId, d)} />}
-              </div>
-            );
-          }
-          if (it.kind === "summary") {
-            return (
-              <details key={it.id} className="msg msg-summary" data-testid="summary-note">
-                <summary>{t("chat.summary")}</summary>
-                <PlainText text={it.text} />
-              </details>
-            );
-          }
-          const user = it.kind === "user";
-          return (
-            <article key={it.id} className={`msg ${user ? "msg-user" : "msg-assistant"}`} aria-busy={!user && it.streaming}>
-              <p className="msg-role">{user ? t("chat.role.user") : t("chat.role.assistant")}</p>
-              <PlainText text={it.text} />
-            </article>
-          );
-        })}
-        {orphanApprovals.map((ap) => (
-          <ApprovalCard key={ap.callId} approval={ap} onDecide={(d) => void agent.approve(ap.callId, d)} />
-        ))}
-        {state.question && (
-          <QuestionCard
-            key={state.question.callId}
-            question={state.question}
-            onAnswer={(a) => agent.answer(state.question!.callId, a)}
-          />
-        )}
-        {state.error && (
-          <div className="msg bubble-error" role="alert">
-            <p>{errorText(state.error, backend)}</p>
-            {state.error.detail && <p className="muted" data-testid="error-detail">{state.error.detail}</p>}
-          </div>
-        )}
-        <div ref={endRef} />
+      <div className="chat-notices">
+        {backend === "claudeCode" && <p className="notice" role="note" data-testid="cli-banner">{t("chat.cliBanner")}</p>}
+        {sessions.status === "error" && <p className="notice notice-warn" role="status">{t("chat.sessionsFailed")}</p>}
+        {loadError && <p className="notice notice-error" role="alert">{t("chat.errorBubble", { message: loadError.message })}</p>}
       </div>
 
-      {statusLabel && <p className="chat-status" role="status">{statusLabel}</p>}
-      {state.runState === "done" && state.stopReason === "round_limit" && <p role="status">{t("chat.roundLimit")}</p>}
-
-      <form className="composer" onSubmit={(ev) => void submit(ev)}>
-        <label htmlFor="chat-input">{t("chat.input")}</label>
-        <textarea
-          id="chat-input"
-          ref={inputRef}
-          rows={3}
-          value={draft}
-          placeholder={t("chat.inputPlaceholder")}
-          {...(slashEnabled
-            ? {
-              "aria-autocomplete": "list" as const,
-              "aria-controls": listOpen ? listId : undefined,
-              "aria-activedescendant": listOpen ? slashOptionId(listId, activeIdx) : undefined,
-            }
-            : {})}
-          onChange={(e) => {
-            if (slashEnabled && draft === "" && e.target.value.startsWith("/")) void refreshSkills();
-            setDismissed(null);
-            setSkillsError(false);
-            if (failedText.current !== null && failedText.current !== e.target.value.trim()) failedText.current = null;
-            setDraft(e.target.value);
-            setCursor(e.target.selectionStart ?? e.target.value.length);
-            setActive(0);
+      <div className="chat-body">
+        <div
+          ref={scrollRef}
+          className="messages"
+          role="log"
+          aria-label={t("chat.messages")}
+          aria-live="polite"
+          tabIndex={0}
+          onScroll={onScroll}
+          onClick={(ev) => {
+            if ((ev.target as Element).closest(".tool-card-head, summary")) readerOpened();
           }}
-          onSelect={(e) => setCursor(e.currentTarget.selectionStart ?? 0)}
-          onKeyDown={onKeyDown}
-        />
-        {skillsError && <p role="alert">{t("chat.skillsLoadFailed")}</p>}
-        {menuOpen && <SkillSlashMenu listId={listId} items={matches} activeIndex={activeIdx} onPick={pick} />}
-        <div className="composer-actions">
-          {running && (
-            <button type="button" className="btn btn-danger" onClick={() => void agent.stop()}>
-              {t("chat.stop")}
-            </button>
-          )}
-          <button type="submit" className="btn btn-primary" disabled={running || draft.trim() === ""}>
-            {t("chat.send")}
-          </button>
+        >
+          <div className={empty ? "chat-col chat-col-empty" : "chat-col"}>
+            {empty && <ChatWelcome onPick={pickExample} />}
+            {state.items.map((it) => {
+              if (it.kind === "tool") {
+                const ap = state.approvals[it.callId];
+                return (
+                  <div key={it.id} className="tool-entry">
+                    <ul className="tool-list" aria-label={t("tool.timeline")}>
+                      <ToolCard tool={it} />
+                    </ul>
+                    {ap && <ApprovalCard approval={ap} onDecide={(d) => void agent.approve(ap.callId, d)} />}
+                  </div>
+                );
+              }
+              if (it.kind === "summary") {
+                return (
+                  <details key={it.id} className="msg msg-summary" data-testid="summary-note">
+                    <summary>{t("chat.summary")}</summary>
+                    <MessageText text={it.text} />
+                  </details>
+                );
+              }
+              const user = it.kind === "user";
+              return (
+                <article key={it.id} className={`msg ${user ? "msg-user" : "msg-assistant"}`} aria-busy={!user && it.streaming}>
+                  <p className={labelled.has(it.id) ? "msg-role" : "msg-role visually-hidden"}>
+                    {user ? t("chat.role.user") : t("chat.role.assistant")}
+                  </p>
+                  <MessageText text={it.text} />
+                </article>
+              );
+            })}
+            {orphanApprovals.map((ap) => (
+              <ApprovalCard key={ap.callId} approval={ap} onDecide={(d) => void agent.approve(ap.callId, d)} />
+            ))}
+            {state.question && (
+              <QuestionCard
+                key={state.question.callId}
+                question={state.question}
+                onAnswer={(a) => agent.answer(state.question!.callId, a)}
+              />
+            )}
+            {state.error && (
+              <div className="msg bubble-error" role="alert">
+                <p>{errorText(state.error, backend)}</p>
+                {state.error.detail && <p className="error-detail" data-testid="error-detail">{state.error.detail}</p>}
+              </div>
+            )}
+          </div>
         </div>
-      </form>
+        {away && (
+          <button
+            type="button"
+            className="btn chat-latest"
+            onClick={() => {
+              toEnd();
+              // This button goes away: hand keyboard focus to the conversation.
+              scrollRef.current?.focus({ preventScroll: true });
+            }}
+          >
+            {t("chat.latest")}
+          </button>
+        )}
+      </div>
+
+      <div className="chat-foot">
+        <div className="strips">
+          <TodoPanel items={state.todos} running={running} />
+          <AgentsPanel agents={state.subAgents} running={running} />
+        </div>
+        {roundLimit && <p className="notice notice-warn" role="status">{t("chat.roundLimit")}</p>}
+        {skillsError && <p className="notice notice-error" role="alert">{t("chat.skillsLoadFailed")}</p>}
+
+        <form
+          className="composer"
+          onSubmit={(ev) => {
+            ev.preventDefault();
+            inputRef.current?.focus(); // the send button is about to be replaced by Stop
+            void submit();
+          }}
+        >
+          <label className="visually-hidden" htmlFor="chat-input">{t("chat.input")}</label>
+          <textarea
+            id="chat-input"
+            ref={inputRef}
+            rows={1}
+            value={draft}
+            placeholder={t("chat.inputPlaceholder")}
+            aria-describedby={hintId}
+            {...(slashEnabled
+              ? {
+                "aria-autocomplete": "list" as const,
+                "aria-controls": listOpen ? listId : undefined,
+                "aria-activedescendant": listOpen ? slashOptionId(listId, activeIdx) : undefined,
+              }
+              : {})}
+            onChange={(e) => {
+              if (slashEnabled && draft === "" && e.target.value.startsWith("/")) void refreshSkills();
+              setDismissed(null);
+              setSkillsError(false);
+              if (failedText.current !== null && failedText.current !== e.target.value.trim()) failedText.current = null;
+              setDraft(e.target.value);
+              setCursor(e.target.selectionStart ?? e.target.value.length);
+              setActive(0);
+            }}
+            onSelect={(e) => setCursor(e.currentTarget.selectionStart ?? 0)}
+            onKeyDown={onKeyDown}
+          />
+          {menuOpen && <SkillSlashMenu listId={listId} items={matches} activeIndex={activeIdx} onPick={pick} />}
+          <div className="composer-bar">
+            <StatusIndicator runState={state.runState} />
+            {running ? (
+              <button
+                key="stop"
+                type="button"
+                className="icon-btn icon-stop"
+                aria-label={t("chat.stop")}
+                title={t("chat.stop")}
+                onClick={(ev) => {
+                  if (ev.detail > 1) return; // second half of a double click on Send
+                  inputRef.current?.focus();
+                  void agent.stop();
+                }}
+              >
+                <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9" rx="1.5" fill="currentColor" /></svg>
+              </button>
+            ) : (
+              <button
+                key="send"
+                type="submit"
+                className="icon-btn icon-send"
+                aria-label={t("chat.send")}
+                title={t("chat.send")}
+                disabled={draft.trim() === ""}
+              >
+                <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" /></svg>
+              </button>
+            )}
+          </div>
+        </form>
+        <p id={hintId} className="chat-hint">{slashEnabled ? t("chat.hint") : t("chat.hintNoSkill")}</p>
+      </div>
     </section>
   );
 }

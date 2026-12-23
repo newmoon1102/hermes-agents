@@ -18,6 +18,7 @@
   --add-text: #0f5a2a;
   --del-bg: #fde8e8;
   --del-text: #8c1d18;
+  --bubble: #dfe7fb;
   --focus: #b45309;
   --font: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
   --mono: ui-monospace, "Cascadia Mono", Consolas, "Courier New", monospace;
@@ -42,6 +43,7 @@
     --add-text: #8be8aa;
     --del-bg: #3a1a1a;
     --del-text: #ffa39e;
+    --bubble: #26345a;
     --focus: #ffd666;
   }
 }
@@ -65,6 +67,7 @@
   --add-text: #8be8aa;
   --del-bg: #3a1a1a;
   --del-text: #ffa39e;
+  --bubble: #26345a;
   --focus: #ffd666;
 }
 :root[data-theme="light"] {
