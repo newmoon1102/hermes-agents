@@ -66,7 +66,7 @@ export function MemoryScreen() {
   const limit = base?.charLimit ?? 0;
 
   return (
-    <section className="screen" aria-labelledby="memory-title">
+    <section className="screen screen-fixed" aria-labelledby="memory-title">
       <header className="screen-head"><h1 id="memory-title">{t("memory.title")}</h1></header>
       <AsyncView load={load} isEmpty={(d) => d.length === 0} empty={<EmptyState>{t("memory.empty")}</EmptyState>}>
         {(list) => (
@@ -89,12 +89,12 @@ export function MemoryScreen() {
               </div>
             )}
             {base && (
-              <div role="tabpanel">
+              <div role="tabpanel" className="memory-panel">
                 <p className="muted">{t("memory.hint")}</p>
                 {!base.exists && <p className="muted">{t("memory.missing")}</p>}
                 <label htmlFor={areaId}>{t("memory.editor", { name: base.name })}</label>
                 <textarea
-                  id={areaId} className="lib-textarea" value={draft}
+                  id={areaId} className="lib-textarea" value={draft} data-page-scroll
                   onChange={(e) => { setDrafts((d) => ({ ...d, [active]: e.target.value })); setOk(false); }}
                 />
                 <div className="gauge">

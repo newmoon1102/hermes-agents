@@ -3,6 +3,8 @@ import { skillGet, skillSave, skillsList } from "../api/commands";
 import type { CommandError, SkillDoc } from "../api/types";
 import { AsyncView } from "../components/AsyncView";
 import { EmptyState } from "../components/EmptyState";
+import { GrowingTextarea } from "../components/GrowingTextarea";
+import { MasterDetail } from "../components/MasterDetail";
 import { SkillUpload } from "../components/SkillUpload";
 import { ErrorPanel } from "../components/ErrorPanel";
 import { clearInstallFailure, recordInstallFailure, useInstallFailures } from "../state/skillInstallErrors";
@@ -12,8 +14,8 @@ import "../styles/library.css";
 
 export const SKILL_NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
-function SkillForm({ initial, isNew, onSaved }: {
-  initial: SkillDoc | null; isNew: boolean; onSaved: (name: string) => void;
+function SkillForm({ initial, isNew, onSaved, onClean }: {
+  initial: SkillDoc | null; isNew: boolean; onSaved: (name: string) => void; onClean?: (clean: boolean) => void;
 }) {
   const ids = { n: useId(), d: useId(), b: useId() };
   const [name, setName] = useState(initial?.name ?? "");
@@ -24,16 +26,22 @@ function SkillForm({ initial, isNew, onSaved }: {
   const [ok, setOk] = useState(false);
   const [busy, setBusy] = useState(false);
 
+  // Tells the parent whether everything in the form is saved, also when it is edited while saving.
+  const edits = useRef(0);
+  const edited = () => { edits.current += 1; onClean?.(false); };
+
   const nameBad = !SKILL_NAME_RE.test(name);
   const descBad = description.trim() === "";
 
   const submit = async () => {
     setTried(true); setOk(false); setError(null);
-    if (nameBad || descBad) return;
+    if (nameBad || descBad) { document.getElementById(nameBad ? ids.n : ids.d)?.focus(); return; }
     setBusy(true);
+    const saving = edits.current;
     try {
       await skillSave(name, description.trim(), body);
       setOk(true);
+      if (edits.current === saving) onClean?.(true);
       onSaved(name);
     } catch (e) {
       setError(toCommandError(e));
@@ -43,7 +51,7 @@ function SkillForm({ initial, isNew, onSaved }: {
   };
 
   return (
-    <form className="form" aria-label={t("skills.view")} noValidate onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+    <form className="form" aria-label={t("skills.view")} noValidate onChange={edited} onSubmit={(e) => { e.preventDefault(); void submit(); }}>
       {initial && <p className="muted">{t("skills.path", { p: initial.path })}</p>}
       <div className="field">
         <label htmlFor={ids.n}>{t("skills.name")}</label>
@@ -53,16 +61,16 @@ function SkillForm({ initial, isNew, onSaved }: {
       </div>
       <div className="field">
         <label htmlFor={ids.d}>{t("skills.description")}</label>
-        <textarea id={ids.d} className="lib-textarea short" value={description} onChange={(e) => setDescription(e.target.value)} />
+        <GrowingTextarea id={ids.d} className="lib-textarea short" value={description} onChange={(e) => setDescription(e.target.value)} />
         {tried && descBad && <p className="field-error" role="alert">{t("skills.descriptionRequired")}</p>}
       </div>
       <div className="field">
         <label htmlFor={ids.b}>{t("skills.body")}</label>
-        <textarea id={ids.b} className="lib-textarea" value={body} onChange={(e) => setBody(e.target.value)} />
+        <GrowingTextarea id={ids.b} className="lib-textarea" value={body} onChange={(e) => setBody(e.target.value)} />
       </div>
-      {ok && <p className="notice" role="status">{t("common.saved")}</p>}
-      {error && <ErrorPanel error={error} />}
-      <div className="lib-actions">
+      <div className="sticky-foot">
+        {ok && <p className="notice" role="status">{t("common.saved")}</p>}
+        {error && <ErrorPanel error={error} />}
         <button type="submit" className="btn btn-primary" disabled={busy}>{t("skills.save")}</button>
       </div>
     </form>
@@ -87,12 +95,24 @@ export function SkillsScreen() {
   const [uploadId, setUploadId] = useState(0);
   const activeUpload = useRef<number | null>(null);
   const seq = useRef(0);
+  const [open, setOpen] = useState(false);
+  const openRef = useRef(open);
+  openRef.current = open;
+  const [newId, setNewId] = useState(0);
+  const newSaved = useRef(false);
 
   const select = (v: string | "@new" | "@upload" | null) => {
     if (v !== "@upload") activeUpload.current = null;
     setSelectedState(v);
+    setOpen(v !== null);
+  };
+  const openNew = () => {
+    // A form that was saved is done: the next "new" starts empty.
+    if (newSaved.current) { newSaved.current = false; setNewId((n) => n + 1); }
+    select("@new");
   };
   const openUpload = () => {
+    setOpen(true);
     if (activeUpload.current !== null) return;
     seq.current += 1;
     activeUpload.current = seq.current;
@@ -101,12 +121,8 @@ export function SkillsScreen() {
   };
 
   return (
-    <section className="screen" aria-labelledby="skills-title">
+    <section className="screen screen-fixed" aria-labelledby="skills-title">
       <header className="screen-head"><h1 id="skills-title">{t("skills.title")}</h1></header>
-      <div className="lib-toolbar">
-        <button type="button" className="btn" onClick={() => select("@new")}>{t("skills.new")}</button>
-        <button type="button" className="btn" onClick={openUpload}>{t("skills.upload")}</button>
-      </div>
       {notice && <p className="notice" role="status">{notice}</p>}
       {failures.map(({ name, error }) => (
         <div key={name} className="panel panel-error" role="alert">
@@ -120,8 +136,15 @@ export function SkillsScreen() {
           </button>
         </div>
       ))}
-      <div className="split">
-        <div className="split-list">
+      <MasterDetail
+        open={open} onBack={() => setOpen(false)} backLabel={t("skills.back")} detailKey={selected}
+        toolbar={
+          <div className="lib-toolbar">
+            <button type="button" className="btn" onClick={openNew}>{t("skills.new")}</button>
+            <button type="button" className="btn" onClick={openUpload}>{t("skills.upload")}</button>
+          </div>
+        }
+        list={
           <AsyncView load={list} isEmpty={(d) => d.length === 0} empty={<EmptyState>{t("skills.empty")}</EmptyState>}>
             {(items) => (
               <ul className="list" aria-label={t("skills.list")}>
@@ -137,25 +160,32 @@ export function SkillsScreen() {
               </ul>
             )}
           </AsyncView>
-        </div>
-        <div className="panel">
-          {selected === null && <p className="muted">{t("skills.select")}</p>}
-          {selected === "@new" && <SkillForm key="new" initial={null} isNew onSaved={() => list.reload()} />}
-          {selected === "@upload" && (() => {
-            const id = uploadId;
-            return (
-              <SkillUpload key={id} onInstalled={(n) => {
-                list.reload();
-                clearInstallFailure(n);
-                // Switch to the new skill only if the panel that started this install is still the one on screen.
-                if (activeUpload.current === id) { activeUpload.current = null; setNotice(null); setSelectedState(n); }
-                else { setNotice(t("skills.upload.done", { n })); }
-              }} onFailed={(err, name) => { setNotice(null); recordInstallFailure(name, err); }} onClose={() => select(null)} />
-            );
-          })()}
-          {selected !== null && selected !== "@new" && selected !== "@upload" && <SkillLoader key={selected} name={selected} onSaved={() => list.reload()} />}
-        </div>
-      </div>
+        }
+        detail={
+          <>
+            {selected === null && <p className="muted">{t("skills.select")}</p>}
+            {selected === "@new" && <SkillForm key={`new-${newId}`} initial={null} isNew onClean={(c) => { newSaved.current = c; }} onSaved={() => list.reload()} />}
+            {selected === "@upload" && (() => {
+              const id = uploadId;
+              return (
+                <SkillUpload key={id} onInstalled={(n) => {
+                  list.reload();
+                  clearInstallFailure(n);
+                  // Switch to the new skill only if the panel that started this install is still the one on screen.
+                  if (activeUpload.current === id) { 
+                    activeUpload.current = null;
+                    // After "back" the new skill waits in the hidden pane: say that it is there.
+                    setNotice(openRef.current ? null : t("skills.upload.done", { n }));
+                    setSelectedState(n);
+                  }
+                  else { setNotice(t("skills.upload.done", { n })); }
+                }} onFailed={(err, name) => { setNotice(null); recordInstallFailure(name, err); }} onClose={() => select(null)} />
+              );
+            })()}
+            {selected !== null && selected !== "@new" && selected !== "@upload" && <SkillLoader key={selected} name={selected} onSaved={() => list.reload()} />}
+          </>
+        }
+      />
     </section>
   );
 }

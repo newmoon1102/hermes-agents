@@ -1,10 +1,13 @@
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { scheduleRunNow, scheduleRunRead, scheduleRuns, scheduleSave, schedulesList } from "../api/commands";
 import type { CommandError, Schedule, ScheduleInput, ScheduleKind } from "../api/types";
 import { AsyncView } from "../components/AsyncView";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorPanel } from "../components/ErrorPanel";
+import { GrowingTextarea } from "../components/GrowingTextarea";
+import { MasterDetail } from "../components/MasterDetail";
 import { PlainText } from "../components/PlainText";
+import { Timestamp } from "../components/Timestamp";
 import { useLoad } from "../hooks/useLoad";
 import { t, toCommandError, type ViKey } from "../i18n/vi";
 import "../styles/library.css";
@@ -35,13 +38,18 @@ export function validateDraft(d: Draft): ViKey[] {
   return errs;
 }
 
-function ScheduleForm({ initial, onSaved }: { initial: Schedule | null; onSaved: () => void }) {
+function ScheduleForm({ initial, onSaved, onClean }: {
+  initial: Schedule | null; onSaved: () => void; onClean?: (clean: boolean) => void;
+}) {
   const ids = { n: useId(), p: useId(), k: useId(), e: useId(), a: useId() };
   const [d, setD] = useState<Draft>(() => toDraft(initial));
   const [tried, setTried] = useState(false);
   const [error, setError] = useState<CommandError | null>(null);
   const [ok, setOk] = useState(false);
   const errs = validateDraft(d);
+  // Tells the parent whether everything in the form is saved, also when it is edited while saving.
+  const edits = useRef(0);
+  const edited = () => { edits.current += 1; onClean?.(false); };
   const set = (p: Partial<Draft>) => { setD((x) => ({ ...x, ...p })); setOk(false); };
 
   const submit = async () => {
@@ -52,10 +60,12 @@ function ScheduleForm({ initial, onSaved }: { initial: Schedule | null; onSaved:
       everyMinutes: d.kind === "interval" ? Number(d.every) : null,
       dailyAt: d.kind === "daily" ? d.dailyAt : null, enabled: d.enabled,
     };
+    const saving = edits.current;
     try {
       const res = await scheduleSave(input);
       setD((x) => ({ ...x, id: res?.id ?? x.id }));
       setOk(true);
+      if (edits.current === saving) onClean?.(true);
       onSaved();
     } catch (e) {
       setError(toCommandError(e));
@@ -63,14 +73,14 @@ function ScheduleForm({ initial, onSaved }: { initial: Schedule | null; onSaved:
   };
 
   return (
-    <form className="form" aria-label={t("schedules.formTitle")} noValidate onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+    <form className="form" aria-label={t("schedules.formTitle")} noValidate onChange={edited} onSubmit={(e) => { e.preventDefault(); void submit(); }}>
       <div className="field">
         <label htmlFor={ids.n}>{t("schedules.name")}</label>
         <input id={ids.n} value={d.name} onChange={(e) => set({ name: e.target.value })} />
       </div>
       <div className="field">
         <label htmlFor={ids.p}>{t("schedules.prompt")}</label>
-        <textarea id={ids.p} className="lib-textarea short" value={d.prompt} onChange={(e) => set({ prompt: e.target.value })} />
+        <GrowingTextarea id={ids.p} className="lib-textarea short" value={d.prompt} onChange={(e) => set({ prompt: e.target.value })} />
       </div>
       <div className="field">
         <label htmlFor={ids.k}>{t("schedules.kind")}</label>
@@ -94,10 +104,10 @@ function ScheduleForm({ initial, onSaved }: { initial: Schedule | null; onSaved:
         <input type="checkbox" checked={d.enabled} onChange={(e) => set({ enabled: e.target.checked })} />
         {t("schedules.enabled")}
       </label>
-      {tried && errs.map((k) => <p key={k} className="field-error" role="alert">{t(k)}</p>)}
-      {ok && <p className="notice" role="status">{t("common.saved")}</p>}
-      {error && <ErrorPanel error={error} />}
-      <div className="lib-actions">
+      <div className="sticky-foot">
+        {tried && errs.map((k) => <p key={k} className="field-error" role="alert">{t(k)}</p>)}
+        {ok && <p className="notice" role="status">{t("common.saved")}</p>}
+        {error && <ErrorPanel error={error} />}
         <button type="submit" className="btn btn-primary">{t("schedules.save")}</button>
       </div>
     </form>
@@ -107,24 +117,31 @@ function ScheduleForm({ initial, onSaved }: { initial: Schedule | null; onSaved:
 function RunsPanel({ id }: { id: string }) {
   const load = useLoad(() => scheduleRuns(id), [id]);
   const [file, setFile] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
   return (
-    <div>
+    <div className="runs">
       <h2>{t("schedules.runs")}</h2>
-      <AsyncView load={load} isEmpty={(d) => d.length === 0} empty={<EmptyState>{t("schedules.runsEmpty")}</EmptyState>}>
-        {(runs) => (
-          <ul className="list" aria-label={t("schedules.runs")}>
-            {runs.map((r) => (
-              <li key={r.file}>
-                <button type="button" className="list-item" aria-current={file === r.file} onClick={() => setFile(r.file)}>
-                  <strong>{r.startedAt}</strong>
-                  <span className="muted">{t("common.bytes", { n: r.sizeBytes })}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </AsyncView>
-      {file ? <RunViewer key={file} id={id} file={file} /> : <p className="muted">{t("schedules.selectRun")}</p>}
+      <MasterDetail
+        open={open} onBack={() => setOpen(false)} backLabel={t("schedules.runsBack")}
+        listLabel={t("schedules.runsPane")} detailLabel={t("schedules.resultPane")} detailKey={file}
+        list={
+          <AsyncView load={load} isEmpty={(d) => d.length === 0} empty={<EmptyState>{t("schedules.runsEmpty")}</EmptyState>}>
+            {(runs) => (
+              <ul className="list" aria-label={t("schedules.runs")}>
+                {runs.map((r) => (
+                  <li key={r.file}>
+                    <button type="button" className="list-item" aria-current={file === r.file} onClick={() => { setFile(r.file); setOpen(true); }}>
+                      <strong>{r.startedAt}</strong>
+                      <span className="muted">{t("common.bytes", { n: r.sizeBytes })}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </AsyncView>
+        }
+        detail={file ? <RunViewer key={file} id={id} file={file} /> : <p className="muted">{t("schedules.selectRun")}</p>}
+      />
     </div>
   );
 }
@@ -147,7 +164,12 @@ function ruleText(s: Schedule): string {
 export function SchedulesScreen() {
   const load = useLoad(schedulesList, []);
   const [editing, setEditing] = useState<Schedule | "new" | null>(null);
-  const [runsFor, setRunsFor] = useState<string | null>(null);
+  // `seq` makes each opening load the runs again.
+  const [runsFor, setRunsFor] = useState<{ id: string; seq: number } | null>(null);
+  const [view, setView] = useState<"form" | "runs">("form");
+  const [open, setOpen] = useState(false);
+  const [newId, setNewId] = useState(0);
+  const newSaved = useRef(false);
   const [notice, setNotice] = useState(false);
   const [error, setError] = useState<CommandError | null>(null);
 
@@ -162,66 +184,92 @@ export function SchedulesScreen() {
     }
   };
 
+  const edit = (s: Schedule | "new") => {
+    // A form that was saved is done: the next "new" starts empty.
+    if (s === "new" && newSaved.current) { newSaved.current = false; setNewId((n) => n + 1); }
+    setEditing(s); setView("form"); setOpen(true);
+  };
+  const showRuns = (id: string) => {
+    setRunsFor((r) => ({ id, seq: (r?.seq ?? 0) + 1 })); setView("runs"); setOpen(true);
+  };
+
   return (
-    <section className="screen" aria-labelledby="schedules-title">
+    <section className="screen screen-fixed" aria-labelledby="schedules-title">
       <header className="screen-head"><h1 id="schedules-title">{t("schedules.title")}</h1></header>
-      <p className="notice" role="note">{t("schedules.intro")}</p>
-      <div className="lib-toolbar">
-        <button type="button" className="btn" onClick={() => setEditing("new")}>{t("schedules.new")}</button>
-      </div>
       {notice && <p className="notice" role="status">{t("schedules.started")}</p>}
       {error && <ErrorPanel error={error} />}
-      <AsyncView load={load} isEmpty={(d) => d.length === 0} empty={<EmptyState>{t("schedules.empty")}</EmptyState>}>
-        {(items) => (
-          <div className="table-wrap">
-            <table className="table" aria-label={t("schedules.table")}>
-              <thead>
-                <tr>
-                  <th scope="col">{t("schedules.col.name")}</th>
-                  <th scope="col">{t("schedules.col.schedule")}</th>
-                  <th scope="col">{t("common.enabled")}</th>
-                  <th scope="col">{t("schedules.col.last")}</th>
-                  <th scope="col">{t("schedules.col.next")}</th>
-                  <th scope="col">{t("schedules.col.status")}</th>
-                  <th scope="col"><span className="visually-hidden">{t("common.edit")}</span></th>
-                </tr>
-              </thead>
-              <tbody>
-                {items.map((s) => (
-                  <tr key={s.id}>
-                    <th scope="row">{s.name}</th>
-                    <td>{ruleText(s)}</td>
-                    <td>{s.enabled ? t("common.yes") : t("common.no")}</td>
-                    <td>{s.lastRunAt ?? t("common.none")}</td>
-                    <td>{s.nextRunAt ?? t("common.none")}</td>
-                    <td>
-                      {s.lastStatus ? t(s.lastStatus === "ok" ? "schedules.status.ok" : "schedules.status.error") : t("schedules.status.none")}
-                      {s.lastError && <div className="muted">{t("schedules.lastError", { e: s.lastError })}</div>}
-                    </td>
-                    <td>
-                      <div className="lib-row-actions">
-                        <button type="button" className="btn" aria-label={`${t("common.edit")} ${s.name}`} onClick={() => setEditing(s)}>{t("common.edit")}</button>
-                        <button type="button" className="btn" aria-label={`${t("schedules.runNow")} ${s.name}`} onClick={() => void runNow(s.id)}>{t("schedules.runNow")}</button>
-                        <button type="button" className="btn" aria-label={`${t("schedules.viewRuns")} ${s.name}`} onClick={() => setRunsFor(s.id)}>{t("schedules.viewRuns")}</button>
-                      </div>
-                    </td>
+      <MasterDetail
+        stack="always" bare={view === "runs"}
+        open={open} onBack={() => setOpen(false)} backLabel={t("schedules.back")}
+        detailKey={view === "runs" ? `runs-${runsFor?.seq}` : editing === "new" ? `new-${newId}` : (editing?.id ?? null)}
+        toolbar={
+          <>
+            <p className="notice" role="note">{t("schedules.intro")}</p>
+            <div className="lib-toolbar">
+              <button type="button" className="btn" onClick={() => edit("new")}>{t("schedules.new")}</button>
+            </div>
+          </>
+        }
+        list={
+          <AsyncView load={load} isEmpty={(d) => d.length === 0} empty={<EmptyState>{t("schedules.empty")}</EmptyState>}>
+            {(items) => (
+              <table className="table" aria-label={t("schedules.table")}>
+                <thead>
+                  <tr>
+                    <th scope="col">{t("schedules.col.name")}</th>
+                    <th scope="col">{t("schedules.col.schedule")}</th>
+                    <th scope="col">{t("common.enabled")}</th>
+                    <th scope="col">{t("schedules.col.last")}</th>
+                    <th scope="col">{t("schedules.col.next")}</th>
+                    <th scope="col">{t("schedules.col.status")}</th>
                   </tr>
+                </thead>
+                {/* Two rows per schedule: its data, then its actions and last error over the full width. */}
+                {items.map((s) => (
+                  <tbody key={s.id}>
+                    <tr className="row-main">
+                      <th scope="row" rowSpan={2}>{s.name}</th>
+                      <td>{ruleText(s)}</td>
+                      <td>{s.enabled ? t("common.yes") : t("common.no")}</td>
+                      <td>{s.lastRunAt ? <Timestamp value={s.lastRunAt} /> : t("common.none")}</td>
+                      <td>{s.nextRunAt ? <Timestamp value={s.nextRunAt} /> : t("common.none")}</td>
+                      <td>
+                        {s.lastStatus ? t(s.lastStatus === "ok" ? "schedules.status.ok" : "schedules.status.error") : t("schedules.status.none")}
+                      </td>
+                    </tr>
+                    <tr>
+                      <td colSpan={5}>
+                        {s.lastError && <div className="muted row-error">{t("schedules.lastError", { e: s.lastError })}</div>}
+                        <div className="lib-row-actions">
+                          <button type="button" className="btn" aria-label={`${t("common.edit")} ${s.name}`} onClick={() => edit(s)}>{t("common.edit")}</button>
+                          <button type="button" className="btn" aria-label={`${t("schedules.runNow")} ${s.name}`} onClick={() => void runNow(s.id)}>{t("schedules.runNow")}</button>
+                          <button type="button" className="btn" aria-label={`${t("schedules.viewRuns")} ${s.name}`} onClick={() => showRuns(s.id)}>{t("schedules.viewRuns")}</button>
+                        </div>
+                      </td>
+                    </tr>
+                  </tbody>
                 ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </AsyncView>
-      {editing !== null && (
-        <div className="panel">
-          <ScheduleForm
-            key={editing === "new" ? "new" : editing.id}
-            initial={editing === "new" ? null : editing}
-            onSaved={() => load.reload()}
-          />
-        </div>
-      )}
-      {runsFor && <div className="panel"><RunsPanel key={runsFor} id={runsFor} /></div>}
+              </table>
+            )}
+          </AsyncView>
+        }
+        detail={
+          <>
+            {editing !== null && (
+              // Stays mounted behind the results, so that unsaved text is not lost.
+              <div hidden={view !== "form"}>
+                <ScheduleForm
+                  key={editing === "new" ? `new-${newId}` : editing.id}
+                  initial={editing === "new" ? null : editing}
+                  onClean={(c) => { if (editing === "new") newSaved.current = c; }}
+                  onSaved={() => load.reload()}
+                />
+              </div>
+            )}
+            {view === "runs" && runsFor && <RunsPanel key={runsFor.seq} id={runsFor.id} />}
+          </>
+        }
+      />
     </section>
   );
 }

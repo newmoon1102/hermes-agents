@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { cliCheck, secretClear, secretSet, secretStatus, settingsGet, settingsSave } from "../api/commands";
 import type { AppSettings, Backend, CliCheck, CliMode, CommandError, SecretSlotName, SecretStatus, Theme } from "../api/types";
 import { ErrorPanel } from "../components/ErrorPanel";
@@ -82,8 +82,14 @@ export function SettingsScreen({ onSaved }: Props) {
   const [savedCliPath, setSavedCliPath] = useState("");
   const ids = {
     model: useId(), root: useId(), shellTimeout: useId(), rounds: useId(),
-    ct: useId(), ctx: useId(), idle: useId(), theme: useId(), cliMode: useId(), cliPath: useId(),
+    ct: useId(), ctx: useId(), idle: useId(), theme: useId(), cliMode: useId(), cliPath: useId(), form: useId(),
   };
+
+  const formRef = useRef<HTMLFormElement>(null);
+  // Save is always in reach, the field it refuses may not be: go to the first one.
+  useEffect(() => {
+    formRef.current?.querySelector(".field:has(> .field-error[id])")?.querySelector<HTMLElement>("input, select")?.focus();
+  }, [fieldErrors]);
 
   const load = () => {
     setLoadError(null);
@@ -150,7 +156,7 @@ export function SettingsScreen({ onSaved }: Props) {
         <SecretField slot="braveKey" label={t("settings.braveKey")} status={secrets} onChanged={setSecrets} onError={setSaveError} />
       </fieldset>
 
-      <form className="form" onSubmit={(e) => { e.preventDefault(); void save(); }} noValidate>
+      <form id={ids.form} ref={formRef} className="form" onSubmit={(e) => { e.preventDefault(); void save(); }} noValidate>
         <fieldset>
           <legend>{t("settings.section.backend")}</legend>
           <div role="radiogroup" aria-label={t("settings.backend.legend")} className="field">
@@ -307,14 +313,15 @@ export function SettingsScreen({ onSaved }: Props) {
             </select>
           </Field>
         </fieldset>
+      </form>
 
+      {/* Outside the form, so that it stays in view from the first section on. */}
+      <div className="sticky-foot">
         {Object.keys(fieldErrors).length > 0 && <p className="field-error" role="alert">{t("settings.fixErrors")}</p>}
         {saveError && <ErrorPanel error={saveError} />}
         {saved && <p className="notice" role="status">{t("settings.saved")}</p>}
-        <div className="actions">
-          <button type="submit" className="btn btn-primary" disabled={saving}>{t("settings.save")}</button>
-        </div>
-      </form>
+        <button type="submit" form={ids.form} className="btn btn-primary" disabled={saving}>{t("settings.save")}</button>
+      </div>
     </section>
   );
 }

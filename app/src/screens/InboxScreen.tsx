@@ -8,6 +8,7 @@ import { DiffView } from "../components/DiffView";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorPanel } from "../components/ErrorPanel";
 import { Loading } from "../components/Loading";
+import { MasterDetail } from "../components/MasterDetail";
 import { PlainText } from "../components/PlainText";
 import { errorText, t, toCommandError, type ViKey } from "../i18n/vi";
 import {
@@ -52,6 +53,10 @@ export function InboxScreen() {
   const [working, setWorking] = useState(false);
   const [reason, setReason] = useState("");
   const [message, setMessage] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
+  // Counts outcomes (message or error): each one is shown at the top of the detail.
+  const [outcome, setOutcome] = useState(0);
+  const blocksRef = useRef<HTMLHeadingElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const bgRef = useRef<HTMLElement>(null);
   const triggerRef = useRef<HTMLElement | null>(null);
@@ -75,6 +80,16 @@ export function InboxScreen() {
   useEffect(() => {
     void loadList();
   }, [loadList]);
+
+  // The proposals follow the documents in the same pane: bring them into view when a document opens.
+  const docId = state.doc?.docId;
+  useEffect(() => {
+    if (docId !== undefined) blocksRef.current?.scrollIntoView?.({ block: "start" });
+  }, [docId]);
+
+  useEffect(() => {
+    if (message !== null || error !== null) setOutcome((n) => n + 1);
+  }, [message, error]);
 
   // Modal behaviour: background is inert while open, focus moves into the dialog
   // and returns to the trigger on close.
@@ -139,7 +154,10 @@ export function InboxScreen() {
     setMessage(null);
     try {
       const doc = await proposalsImport(null);
-      if (doc) dispatch({ type: "imported", doc });
+      if (doc) {
+        dispatch({ type: "imported", doc });
+        setOpen(false);
+      }
     } catch (e) {
       setError(toCommandError(e));
     } finally {
@@ -167,6 +185,7 @@ export function InboxScreen() {
     setPreviewError(null);
     setReason("");
     dispatch({ type: "select", blockRef: b.blockRef });
+    setOpen(true);
     if (!isCurator(b) && canApproveStatus(b.status) && b.applicable) void loadPreview(b);
   };
 
@@ -247,7 +266,7 @@ export function InboxScreen() {
   const ack = block ? isCurator(block) : false;
 
   const content = (
-    <section className="screen" aria-labelledby="inbox-title" ref={bgRef}>
+    <section className="screen screen-fixed" aria-labelledby="inbox-title" ref={bgRef}>
       <header className="screen-head">
         <h1 id="inbox-title">{t("inbox.title")}</h1>
         <button type="button" className="btn btn-primary" disabled={importing} onClick={() => void doImport()}>
@@ -259,178 +278,185 @@ export function InboxScreen() {
       {!listLoading && !listError && state.docs.length === 0 && !state.doc && (
         <EmptyState>{t("inbox.empty")}</EmptyState>
       )}
+      {/* With no detail on screen (none opened yet, or the list replaces it) the error goes above the list. */}
+      {error && !open && <ErrorPanel error={error} />}
 
       {state.docs.length > 0 && (
-        <div className="inbox-grid">
-          <div className="inbox-col" aria-label={t("inbox.docs")}>
-            <h2>{t("inbox.docs")}</h2>
-            <ul className="list">
-              {state.docs.map((d) => (
-                <li key={d.docId}>
-                  <button
-                    type="button"
-                    className="list-item"
-                    aria-current={state.doc?.docId === d.docId ? "true" : undefined}
-                    onClick={() => void openDoc(d.docId)}
-                  >
-                    <strong>{d.title}</strong>
-                    <span className="muted">{t(`inbox.format.${d.format}`)}</span>
-                    <span className="muted">
-                      {t("inbox.counts", { total: d.total, pending: d.pending, invalid: d.invalid, done: d.done })}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-
-            <h2>{t("inbox.blocks")}</h2>
-            {docLoading && <Loading rows={2} />}
-            {!state.doc && !docLoading && <p className="muted">{t("inbox.selectDoc")}</p>}
-            {state.doc && state.doc.blocks.length === 0 && <p className="muted">{t("inbox.blocksEmpty")}</p>}
-            {state.doc && state.doc.issues.length > 0 && (
-              <ul className="issues">
-                {state.doc.issues.map((i, n) => (
-                  <li key={n}>{t("inbox.issue.line", { line: i.line })}: {i.code} {i.message}</li>
+        <MasterDetail
+          open={open} onBack={() => setOpen(false)} backLabel={t("inbox.back")}
+          detailKey={`${state.selectedRef ?? ""}/${outcome}`}
+          list={
+            <>
+              <h2>{t("inbox.docs")}</h2>
+              <ul className="list">
+                {state.docs.map((d) => (
+                  <li key={d.docId}>
+                    <button
+                      type="button"
+                      className="list-item"
+                      aria-current={state.doc?.docId === d.docId ? "true" : undefined}
+                      onClick={() => void openDoc(d.docId)}
+                    >
+                      <strong>{d.title}</strong>
+                      <span className="muted">{t(`inbox.format.${d.format}`)}</span>
+                      <span className="muted">
+                        {t("inbox.counts", { total: d.total, pending: d.pending, invalid: d.invalid, done: d.done })}
+                      </span>
+                    </button>
+                  </li>
                 ))}
               </ul>
-            )}
-            <ul className="list">
-              {state.doc?.blocks.map((b) => (
-                <li key={b.blockRef}>
-                  <button
-                    type="button"
-                    className="list-item"
-                    aria-current={state.selectedRef === b.blockRef ? "true" : undefined}
-                    onClick={() => selectBlock(b)}
-                  >
-                    <strong>{b.blockId} · {b.kind ? t(`inbox.kind.${b.kind}` as ViKey) : t("inbox.kind.unknown")}</strong>
-                    <span className="muted">{b.target ?? b.qualifier ?? ""}</span>
-                    <span className={`chip chip-${b.status}`}>
-                      <span aria-hidden="true">{STATUS_ICON[b.status]} </span>
-                      {t(`inbox.status.${b.status}`)}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </div>
 
-          <div className="inbox-detail">
-            {error && <ErrorPanel error={error} />}
-            {message && <p className="notice" role="status">{message}</p>}
-            {!block && <EmptyState>{t("inbox.selectBlock")}</EmptyState>}
-            {block && decision && (
-              <article aria-label={block.blockId}>
-                <h2>
-                  {block.blockId} · {block.kind ? t(`inbox.kind.${block.kind}` as ViKey) : block.kindRaw}
-                  <span className={`chip chip-${block.status}`}>
-                    <span aria-hidden="true">{STATUS_ICON[block.status]} </span>
-                    {t(`inbox.status.${block.status}`)}
-                  </span>
-                  {ack && <span className="badge">{t("inbox.advisoryOnly")}</span>}
-                </h2>
-                {ack && <p className="muted">{t("inbox.advisoryHint")}</p>}
-
-                {block.issues.length > 0 && (
-                  <div className="panel">
-                    <h3>{t("inbox.issues")}</h3>
-                    <ul className="issues">
-                      {block.issues.map((i, n) => (
-                        <li key={n}>
-                          <strong>{t(i.severity === "error" ? "inbox.issue.error" : "inbox.issue.warning")}</strong>{" "}
-                          ({t("inbox.issue.line", { line: i.line })}) {i.code}: {i.message}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-
-                {block.format === "learningReviewer" ? (
-                  <>
-                    <Field label={t("inbox.field.target")} value={block.target} />
-                    <Field label={t("inbox.field.signal")} value={block.signal} />
-                    <Field label={t("inbox.field.evidence")} value={block.evidence} />
-                    <Field label={t("inbox.field.old")} value={oldText(block.old)} />
-                    <Field label={t("inbox.field.new")} value={block.newText} />
-                  </>
-                ) : (
-                  block.fields.map((f, i) => (
-                    <Field key={i} label={f.labelNote ? `${f.label} (${f.labelNote})` : f.label} value={f.value} />
-                  ))
-                )}
-
-                {block.status === "invalid" && <Field label={t("inbox.raw")} value={block.raw} />}
-
-                {!ack && canApproveStatus(block.status) && block.applicable && (
-                  <div className="preview">
-                    <h3>{t("inbox.preview")}</h3>
-                    {previewLoading && <div role="status"><Loading rows={2} /><span className="visually-hidden">{t("inbox.previewLoading")}</span></div>}
-                    {previewError && <ErrorPanel error={previewError} onRetry={() => void loadPreview(block)} />}
-                    {preview && (
-                      <>
-                        <p className="path">{preview.targetPath ? t("inbox.targetPath", { path: preview.targetPath }) : t("inbox.noTarget")}</p>
-                        {preview.matchCount !== null && <p className="muted">{t("inbox.matchCount", { n: preview.matchCount })}</p>}
-                        {preview.warnings.map((w, i) => <p key={i} className="notice notice-warn">{w}</p>)}
-                        {preview.hunks.length === 0 ? <p className="muted">{t("inbox.noChanges")}</p> : <DiffView hunks={preview.hunks} />}
-                      </>
-                    )}
-                  </div>
-                )}
-
-                {decision.reasons.length > 0 && (
-                  <div className="panel panel-error" role="alert">
-                    <p className="panel-title">{t("inbox.denyTitle")}</p>
-                    <ul>
-                      {decision.reasons.map((r, i) => (
-                        <li key={i}>
-                          <strong>{r.code}</strong>: {errorText(r.code)}{r.message ? ` ${r.message}` : ""}
-                          {r.detail ? ` (${r.detail})` : ""}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-
-                {(canApproveStatus(block.status) || canRejectStatus(block.status)) && (
-                  <div className="actions">
-                    {canApproveStatus(block.status) && (
-                      <button
-                        type="button"
-                        className="btn btn-primary"
-                        disabled={!decision.allowed || working || previewLoading}
-                        onClick={(e) => {
-                          triggerRef.current = e.currentTarget;
-                          setConfirming(true);
-                        }}
-                      >
-                        {t(approveLabelKey(block))}
-                      </button>
-                    )}
-                    {canRejectStatus(block.status) && (
-                      <>
-                        <label className="field-inline">
-                          <span>{t("inbox.rejectReason")}</span>
-                          <input type="text" value={reason} onChange={(e) => setReason(e.target.value)} />
-                        </label>
-                        <button type="button" className="btn" disabled={working} onClick={() => void doReject()}>
-                          {t("inbox.reject")}
-                        </button>
-                      </>
-                    )}
-                  </div>
-                )}
-                {block.status === "applied" && (
-                  <div className="actions">
-                    <button type="button" className="btn" disabled={working} onClick={() => void doUndo()}>
-                      {t("inbox.undo")}
+              <h2 ref={blocksRef}>{t("inbox.blocks")}</h2>
+              {docLoading && <Loading rows={2} />}
+              {!state.doc && !docLoading && <p className="muted">{t("inbox.selectDoc")}</p>}
+              {state.doc && state.doc.blocks.length === 0 && <p className="muted">{t("inbox.blocksEmpty")}</p>}
+              {state.doc && state.doc.issues.length > 0 && (
+                <ul className="issues">
+                  {state.doc.issues.map((i, n) => (
+                    <li key={n}>{t("inbox.issue.line", { line: i.line })}: {i.code} {i.message}</li>
+                  ))}
+                </ul>
+              )}
+              <ul className="list">
+                {state.doc?.blocks.map((b) => (
+                  <li key={b.blockRef}>
+                    <button
+                      type="button"
+                      className="list-item"
+                      aria-current={state.selectedRef === b.blockRef ? "true" : undefined}
+                      onClick={() => selectBlock(b)}
+                    >
+                      <strong>{b.blockId} · {b.kind ? t(`inbox.kind.${b.kind}` as ViKey) : t("inbox.kind.unknown")}</strong>
+                      <span className="muted">{b.target ?? b.qualifier ?? ""}</span>
+                      <span className={`chip chip-${b.status}`}>
+                        <span aria-hidden="true">{STATUS_ICON[b.status]} </span>
+                        {t(`inbox.status.${b.status}`)}
+                      </span>
                     </button>
-                  </div>
-                )}
+                  </li>
+                ))}
+              </ul>
+            </>
+          }
+          detail={
+            <>
+              {error && open && <ErrorPanel error={error} />}
+              {message && <p className="notice" role="status">{message}</p>}
+              {!block && <EmptyState>{t("inbox.selectBlock")}</EmptyState>}
+              {block && decision && (
+                <article aria-label={block.blockId}>
+                  <h2>
+                    {block.blockId} · {block.kind ? t(`inbox.kind.${block.kind}` as ViKey) : block.kindRaw}
+                    <span className={`chip chip-${block.status}`}>
+                      <span aria-hidden="true">{STATUS_ICON[block.status]} </span>
+                      {t(`inbox.status.${block.status}`)}
+                    </span>
+                    {ack && <span className="badge">{t("inbox.advisoryOnly")}</span>}
+                  </h2>
+                  {ack && <p className="muted">{t("inbox.advisoryHint")}</p>}
 
-              </article>
-            )}
-          </div>
-        </div>
+                  {block.issues.length > 0 && (
+                    <div className="panel">
+                      <h3>{t("inbox.issues")}</h3>
+                      <ul className="issues">
+                        {block.issues.map((i, n) => (
+                          <li key={n}>
+                            <strong>{t(i.severity === "error" ? "inbox.issue.error" : "inbox.issue.warning")}</strong>{" "}
+                            ({t("inbox.issue.line", { line: i.line })}) {i.code}: {i.message}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {block.format === "learningReviewer" ? (
+                    <>
+                      <Field label={t("inbox.field.target")} value={block.target} />
+                      <Field label={t("inbox.field.signal")} value={block.signal} />
+                      <Field label={t("inbox.field.evidence")} value={block.evidence} />
+                      <Field label={t("inbox.field.old")} value={oldText(block.old)} />
+                      <Field label={t("inbox.field.new")} value={block.newText} />
+                    </>
+                  ) : (
+                    block.fields.map((f, i) => (
+                      <Field key={i} label={f.labelNote ? `${f.label} (${f.labelNote})` : f.label} value={f.value} />
+                    ))
+                  )}
+
+                  {block.status === "invalid" && <Field label={t("inbox.raw")} value={block.raw} />}
+
+                  {!ack && canApproveStatus(block.status) && block.applicable && (
+                    <div className="preview">
+                      <h3>{t("inbox.preview")}</h3>
+                      {previewLoading && <div role="status"><Loading rows={2} /><span className="visually-hidden">{t("inbox.previewLoading")}</span></div>}
+                      {previewError && <ErrorPanel error={previewError} onRetry={() => void loadPreview(block)} />}
+                      {preview && (
+                        <>
+                          <p className="path">{preview.targetPath ? t("inbox.targetPath", { path: preview.targetPath }) : t("inbox.noTarget")}</p>
+                          {preview.matchCount !== null && <p className="muted">{t("inbox.matchCount", { n: preview.matchCount })}</p>}
+                          {preview.warnings.map((w, i) => <p key={i} className="notice notice-warn">{w}</p>)}
+                          {preview.hunks.length === 0 ? <p className="muted">{t("inbox.noChanges")}</p> : <DiffView hunks={preview.hunks} />}
+                        </>
+                      )}
+                    </div>
+                  )}
+
+                  {decision.reasons.length > 0 && (
+                    <div className="panel panel-error" role="alert">
+                      <p className="panel-title">{t("inbox.denyTitle")}</p>
+                      <ul>
+                        {decision.reasons.map((r, i) => (
+                          <li key={i}>
+                            <strong>{r.code}</strong>: {errorText(r.code)}{r.message ? ` ${r.message}` : ""}
+                            {r.detail ? ` (${r.detail})` : ""}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {(canApproveStatus(block.status) || canRejectStatus(block.status)) && (
+                    <div className="actions sticky-foot">
+                      {canApproveStatus(block.status) && (
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          disabled={!decision.allowed || working || previewLoading}
+                          onClick={(e) => {
+                            triggerRef.current = e.currentTarget;
+                            setConfirming(true);
+                          }}
+                        >
+                          {t(approveLabelKey(block))}
+                        </button>
+                      )}
+                      {canRejectStatus(block.status) && (
+                        <>
+                          <label className="field-inline">
+                            <span>{t("inbox.rejectReason")}</span>
+                            <input type="text" value={reason} onChange={(e) => setReason(e.target.value)} />
+                          </label>
+                          <button type="button" className="btn" disabled={working} onClick={() => void doReject()}>
+                            {t("inbox.reject")}
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  )}
+                  {block.status === "applied" && (
+                    <div className="actions sticky-foot">
+                      <button type="button" className="btn" disabled={working} onClick={() => void doUndo()}>
+                        {t("inbox.undo")}
+                      </button>
+                    </div>
+                  )}
+
+                </article>
+              )}
+            </>
+          }
+        />
       )}
     </section>
   );
@@ -455,7 +481,7 @@ export function InboxScreen() {
             <p>{t("inbox.confirm.match", { n: preview?.matchCount ?? 0 })}</p>
           </>
         )}
-        <div className="actions">
+        <div className="actions sticky-foot">
           <button type="button" className="btn btn-primary" disabled={working} onClick={() => void doApprove()}>
             {ack ? t("inbox.confirm.yesAck") : t("inbox.confirm.yes")}
           </button>
