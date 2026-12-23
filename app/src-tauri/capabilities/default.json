@@ -38,6 +38,14 @@
     "allow-schedule-run-now",
     "allow-schedule-runs",
     "allow-schedule-run-read",
-    "allow-cli-check"
+    "allow-cli-check",
+    "allow-task-list",
+    "allow-task-get",
+    "allow-task-save",
+    "allow-task-submit",
+    "allow-task-stop",
+    "allow-task-stop-all",
+    "allow-task-archive",
+    "allow-task-notify-check"
   ]
 }

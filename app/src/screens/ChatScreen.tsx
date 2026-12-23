@@ -1,22 +1,18 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { sessionsList, skillsList } from "../api/commands";
-import { AgentsPanel } from "../components/AgentsPanel";
-import { ApprovalCard } from "../components/ApprovalCard";
 import { ChatWelcome, EXAMPLE_KEYS } from "../components/ChatWelcome";
 import { ComposerOptions } from "../components/ComposerOptions";
 import { ContextMeter } from "../components/ContextMeter";
-import { MessageText } from "../components/MessageText";
+import { RunStrips, RunTimeline } from "../components/RunTimeline";
 import { SkillSlashMenu, slashOptionId } from "../components/SkillSlashMenu";
-import { QuestionCard } from "../components/QuestionCard";
 import { StatusIndicator } from "../components/StatusIndicator";
-import { TodoPanel } from "../components/TodoPanel";
-import { ToolCard } from "../components/ToolCard";
 import { useAgent } from "../hooks/useAgent";
 import { useComposerOptions } from "../hooks/useComposerOptions";
 import { useLoad } from "../hooks/useLoad";
 import { useStickToEnd } from "../hooks/useStickToEnd";
 import { t } from "../i18n/vi";
 import type { AppSettings, Backend, CommandError, SkillInfo } from "../api/types";
+import { pendingCallId } from "../state/agent";
 import { autoGrow } from "../state/autoGrow";
 import { complete, filterSkills, parseInvocation, slashQuery } from "../state/slash";
 
@@ -48,14 +44,9 @@ export function ChatScreen(
   const [draft, setDraft] = useState("");
   const [loadError, setLoadError] = useState<CommandError | null>(null);
   const sessions = useLoad(() => sessionsList(null), [state.runState === "done" ? state.sessionId : null]);
-  const itemIds = new Set(state.items.map((i) => (i.kind === "tool" ? i.callId : "")));
-  const orphanApprovals = Object.values(state.approvals).filter((a) => !itemIds.has(a.callId));
 
   /** The card the user has to act on next: the first undecided approval in display order, else the open question. */
-  const pendingId = (
-    state.items.map((i) => (i.kind === "tool" ? state.approvals[i.callId] : undefined)).concat(orphanApprovals)
-      .find((a) => a && a.decided === null)?.callId
-  ) ?? state.question?.callId ?? null;
+  const pendingId = pendingCallId(state);
   const { scrollRef, away, following, toEnd, settle, onScroll, keepPlace, readerOpened } = useStickToEnd(pendingId !== null);
   const hintId = useId();
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -251,17 +242,6 @@ export function ChatScreen(
 
   const list = sessions.data ?? [];
 
-  /** Tool-only stretches between two assistant texts do not repeat the visible "Agent" label. */
-  const labelled = new Set<number>();
-  let inTurn = false;
-  for (const it of state.items) {
-    if (it.kind === "user") inTurn = false;
-    else if (it.kind === "assistant" && !inTurn) {
-      inTurn = true;
-      labelled.add(it.id);
-    }
-  }
-  const empty = state.items.length === 0 && orphanApprovals.length === 0 && !state.question && !state.error;
   const roundLimit = state.runState === "done" && state.stopReason === "round_limit";
 
   return (
@@ -304,55 +284,16 @@ export function ChatScreen(
             if ((ev.target as Element).closest(".tool-card-head, summary")) readerOpened();
           }}
         >
-          <div className={empty ? "chat-col chat-col-empty" : "chat-col"}>
-            {empty && <ChatWelcome onPick={pickExample} />}
-            {state.items.map((it) => {
-              if (it.kind === "tool") {
-                const ap = state.approvals[it.callId];
-                return (
-                  <div key={it.id} className="tool-entry">
-                    <ul className="tool-list" aria-label={t("tool.timeline")}>
-                      <ToolCard tool={it} />
-                    </ul>
-                    {ap && <ApprovalCard approval={ap} onDecide={(d) => void agent.approve(ap.callId, d)} />}
-                  </div>
-                );
-              }
-              if (it.kind === "summary") {
-                return (
-                  <details key={it.id} className="msg msg-summary" data-testid="summary-note">
-                    <summary>{t("chat.summary")}</summary>
-                    <MessageText text={it.text} />
-                  </details>
-                );
-              }
-              const user = it.kind === "user";
-              return (
-                <article key={it.id} className={`msg ${user ? "msg-user" : "msg-assistant"}`} aria-busy={!user && it.streaming}>
-                  <p className={labelled.has(it.id) ? "msg-role" : "msg-role visually-hidden"}>
-                    {user ? t("chat.role.user") : t("chat.role.assistant")}
-                  </p>
-                  <MessageText text={it.text} />
-                </article>
-              );
+          <RunTimeline
+            run={state}
+            onApprove={(callId, d) => void agent.approve(callId, d)}
+            onAnswer={agent.answer}
+            emptyContent={<ChatWelcome onPick={pickExample} />}
+            describeError={(e) => ({
+              text: errorText(e, backend),
+              detail: e.detail && e.detail !== WORKSPACE_NOT_ALLOWED ? e.detail : null,
             })}
-            {orphanApprovals.map((ap) => (
-              <ApprovalCard key={ap.callId} approval={ap} onDecide={(d) => void agent.approve(ap.callId, d)} />
-            ))}
-            {state.question && (
-              <QuestionCard
-                key={state.question.callId}
-                question={state.question}
-                onAnswer={(a) => agent.answer(state.question!.callId, a)}
-              />
-            )}
-            {state.error && (
-              <div className="msg bubble-error" role="alert">
-                <p>{errorText(state.error, backend)}</p>
-                {state.error.detail && state.error.detail !== WORKSPACE_NOT_ALLOWED && <p className="error-detail" data-testid="error-detail">{state.error.detail}</p>}
-              </div>
-            )}
-          </div>
+          />
         </div>
         {away && (
           <button
@@ -370,10 +311,7 @@ export function ChatScreen(
       </div>
 
       <div className="chat-foot">
-        <div className="strips">
-          <TodoPanel items={state.todos} running={running} />
-          <AgentsPanel agents={state.subAgents} running={running} />
-        </div>
+        <RunStrips run={state} running={running} />
         {roundLimit && <p className="notice notice-warn" role="status">{t("chat.roundLimit")}</p>}
         {skillsError && <p className="notice notice-error" role="alert">{t("chat.skillsLoadFailed")}</p>}
 

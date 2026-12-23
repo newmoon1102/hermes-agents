@@ -1,4 +1,4 @@
-// Typed invoke wrappers for the 33 Tauri commands (T1 contract section 3).
+// Typed invoke wrappers for the 41 Tauri commands (T1 contract section 3).
 // JS arg keys are camelCase; Tauri maps them to snake_case Rust parameters.
 import { invoke } from "@tauri-apps/api/core";
 import type {
@@ -6,6 +6,7 @@ import type {
   AppSettings, AuditPage, CliCheck, DecisionResult, MemoryDoc, ProposalDocSummary, ProposalDocument,
   Schedule, ScheduleInput, ScheduleRun, SecretSlotName, SecretStatus, SessionSummary,
   SessionView, SkillDoc, SkillImportReport, SkillInfo,
+  TaskInput, TaskNotifyCheck, TaskRecord,
 } from "./types";
 
 export const appInfo = (): Promise<AppInfo> => invoke<AppInfo>("app_info");
@@ -75,5 +76,19 @@ export const applyUndo = (auditId: string): Promise<ApplyResult> =>
   invoke<ApplyResult>("apply_undo", { auditId });
 export const auditList = (limit: number, beforeId: string | null): Promise<AuditPage> =>
   invoke<AuditPage>("audit_list", { limit, beforeId });
+
+/** Newest first; archived tasks only when asked for. */
+export const taskList = (includeArchived = false): Promise<TaskRecord[]> =>
+  invoke<TaskRecord[]>("task_list", { includeArchived });
+export const taskGet = (id: string): Promise<TaskRecord> => invoke<TaskRecord>("task_get", { id });
+/** Creates a draft, or updates one when `input.id` is set. */
+export const taskSave = (input: TaskInput): Promise<TaskRecord> => invoke<TaskRecord>("task_save", { input });
+/** Queues a draft or runs a finished task again. */
+export const taskSubmit = (id: string): Promise<TaskRecord> => invoke<TaskRecord>("task_submit", { id });
+export const taskStop = (id: string): Promise<TaskRecord> => invoke<TaskRecord>("task_stop", { id });
+/** Resolves to the number of tasks stopped. */
+export const taskStopAll = (): Promise<number> => invoke<number>("task_stop_all");
+export const taskArchive = (id: string): Promise<TaskRecord> => invoke<TaskRecord>("task_archive", { id });
+export const taskNotifyCheck = (): Promise<TaskNotifyCheck> => invoke<TaskNotifyCheck>("task_notify_check");
 
 export const cliCheck = (): Promise<CliCheck> => invoke<CliCheck>("cli_check");

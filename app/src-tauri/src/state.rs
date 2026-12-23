@@ -8,13 +8,14 @@ use crate::store::memory::FileMemoryStore;
 use crate::store::schedules::ScheduleStore;
 use crate::store::sessions::FileSessionStore;
 use crate::store::skills::FileSkillStore;
+use crate::tasks::{TaskControl, TaskStore};
 use crate::model::AppSettings;
 use crate::proposals::resolve::ApplyCtx;
 use crate::proposals::service::ProposalService;
 use crate::util::{system_clock, Clock};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 pub struct AppState {
     pub config_dir: PathBuf,
@@ -32,6 +33,9 @@ pub struct AppState {
     pub memory: Arc<FileMemoryStore>,
     pub skills: Arc<FileSkillStore>,
     pub schedules: Arc<ScheduleStore>,
+    pub tasks: Arc<TaskStore>,
+    /// The task runner's hooks, installed once at startup (see `TaskControl`).
+    pub task_control: OnceLock<Arc<dyn TaskControl>>,
     /// At most one scheduled run at a time (loop and run-now share it).
     pub scheduler_gate: Arc<SchedulerGate>,
     /// "Allow for this session" choices, per session id (memory only, never persisted).
@@ -47,6 +51,9 @@ impl AppState {
         let audit = Arc::new(AuditLog::new(data_dir.join("audit").join("audit.jsonl")));
         let clock = system_clock();
         let proposals = ProposalService::new(data_dir.join("inbox"), audit.clone(), clock.clone());
+        let tasks = Arc::new(TaskStore::new(agent_home.clone(), clock.clone()));
+        // Best effort: an unwritable task file must not stop the app from starting.
+        let _ = tasks.interrupt_active();
         AppState {
             config_dir,
             data_dir,
@@ -61,6 +68,8 @@ impl AppState {
             memory: Arc::new(FileMemoryStore::new(agent_home.clone(), clock.clone())),
             skills: Arc::new(FileSkillStore::new(agent_home.clone(), clock.clone())),
             schedules: Arc::new(ScheduleStore::new(agent_home.clone(), clock.clone())),
+            tasks,
+            task_control: OnceLock::new(),
             scheduler_gate: SchedulerGate::new(),
             session_allow: Arc::new(SessionAllow::new()),
             clock,

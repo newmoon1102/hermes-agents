@@ -6,6 +6,7 @@ pub mod proposals;
 pub mod secrets;
 pub mod settings;
 pub mod store;
+pub mod tasks;
 
 pub use agent::*;
 pub use app::*;
@@ -15,3 +16,4 @@ pub use proposals::*;
 pub use secrets::*;
 pub use settings::*;
 pub use store::*;
+pub use tasks::*;

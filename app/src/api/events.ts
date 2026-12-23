@@ -1,8 +1,8 @@
-// Typed event helpers for the 9 agent:* Tauri events (T1 contract section 4). Each returns an unlisten function.
+// Typed event helpers for the agent:* and task:update Tauri events. Each returns an unlisten function.
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AgentApprovalEvent, AgentDeltaEvent, AgentDoneEvent, AgentErrorEvent, AgentQuestionEvent, AgentStatusEvent, AgentToolEvent,
-  ContextEvent, SubAgentEvent, TodosEvent,
+  ContextEvent, SubAgentEvent, TaskUpdateEvent, TodosEvent,
 } from "./types";
 
 export const EVENT_NAMES = {
@@ -16,6 +16,7 @@ export const EVENT_NAMES = {
   todos: "agent:todos",
   question: "agent:question",
   sub: "agent:sub",
+  taskUpdate: "task:update",
 } as const;
 
 export const onAgentStatus = (cb: (e: AgentStatusEvent) => void): Promise<UnlistenFn> =>
@@ -38,3 +39,5 @@ export const onAgentQuestion = (cb: (e: AgentQuestionEvent) => void): Promise<Un
   listen<AgentQuestionEvent>(EVENT_NAMES.question, (ev) => cb(ev.payload));
 export const onAgentSub = (cb: (e: SubAgentEvent) => void): Promise<UnlistenFn> =>
   listen<SubAgentEvent>(EVENT_NAMES.sub, (ev) => cb(ev.payload));
+export const onTaskUpdate = (cb: (e: TaskUpdateEvent) => void): Promise<UnlistenFn> =>
+  listen<TaskUpdateEvent>(EVENT_NAMES.taskUpdate, (ev) => cb(ev.payload));

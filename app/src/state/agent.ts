@@ -88,12 +88,28 @@ export type AgentAction =
   | { type: "approvalSent"; callId: string; decision: ApprovalDecision }
   | { type: "approvalFailed"; callId: string }
   | { type: "loadHistory"; view: SessionView }
+  /** Start following a run that already exists; its events are buffered until `attached`. */
+  | { type: "attach"; sessionId: string; missed: AgentEventAction[] }
+  /** The saved part of the run is known (null = it could not be read): show it, then replay the buffered events. */
+  | { type: "attached"; runId: string; view: SessionView | null }
   | { type: "newChat" };
 
-type AgentEventAction = Extract<AgentAction, { type: "status" | "delta" | "tool" | "approval" | "done" | "error" | "context" | "todos" | "question" | "sub" }>;
+export type AgentEventAction = Extract<AgentAction, { type: "status" | "delta" | "tool" | "approval" | "done" | "error" | "context" | "todos" | "question" | "sub" }>;
 
 export function isRunning(s: AgentState): boolean {
   return s.runState === "connecting" || s.runState === "streaming" || s.runState === "awaitingApproval" || s.runState === "awaitingInput";
+}
+
+/** Undecided or sent approvals whose tool call has no card in the transcript. */
+export function orphanApprovals(s: Pick<AgentState, "items" | "approvals">): PendingApproval[] {
+  const callIds = new Set(s.items.map((i) => (i.kind === "tool" ? i.callId : "")));
+  return Object.values(s.approvals).filter((a) => !callIds.has(a.callId));
+}
+
+/** The card the user has to act on next: the first undecided approval in display order, else the open question. */
+export function pendingCallId(s: Pick<AgentState, "items" | "approvals" | "question">): string | null {
+  const shown = s.items.map((i) => (i.kind === "tool" ? s.approvals[i.callId] : undefined)).concat(orphanApprovals(s));
+  return shown.find((a) => a && a.decided === null)?.callId ?? s.question?.callId ?? null;
 }
 
 const PHASE_RANK: Record<ToolPhase, number> = {
@@ -133,6 +149,48 @@ function dropResolvedApprovals(a: Record<string, PendingApproval>, keep: (id: st
   const out: Record<string, PendingApproval> = {};
   for (const k of Object.keys(a)) if (keep(k)) out[k] = a[k];
   return out;
+}
+
+/** State showing a saved session, with no run. */
+function fromView(view: SessionView): AgentState {
+  let id = 1;
+  const items: ChatItem[] = [];
+  for (const m of view.items) {
+    if (m.kind === "summary") {
+      items.push({ kind: "summary", id: id++, text: m.text });
+      continue;
+    }
+    if (m.role === "user") {
+      items.push({ kind: "user", id: id++, text: m.text });
+      continue;
+    }
+    if (m.text) items.push({ kind: "assistant", id: id++, text: m.text, streaming: false, parts: [] });
+    for (const tl of m.tools) {
+      items.push({
+        kind: "tool", id: id++, callId: tl.callId, name: tl.name, input: tl.input,
+        phase: tl.isError ? "error" : "done", output: tl.output, isError: tl.isError,
+      });
+    }
+  }
+  return { ...initialAgentState, items, nextId: id, sessionId: view.id, todos: view.todos ?? [] };
+}
+
+/**
+ * Removes buffered text and tool events that the saved items already cover, so nothing shows twice. Sessions are saved
+ * after each complete round: a buffered event of a saved tool call means everything before it is saved too.
+ */
+function unsaved(events: AgentEventAction[], items: ChatItem[]): AgentEventAction[] {
+  const savedCalls = new Set(items.map((i) => (i.kind === "tool" ? i.callId : "")));
+  let from = 0;
+  events.forEach((e, i) => {
+    if (e.type === "tool" && savedCalls.has(e.event.callId)) from = i + 1;
+  });
+  const rest = events.filter((e, i) => i >= from || (e.type !== "delta" && e.type !== "tool" && e.type !== "approval" && e.type !== "question"));
+  // The last reply has no tool call to match on: once the run is done, compare its text.
+  const last = items[items.length - 1];
+  if (last?.kind !== "assistant" || !rest.some((e) => e.type === "done")) return rest;
+  const text = rest.flatMap((e) => (e.type === "delta" ? [e.event] : [])).sort((a, b) => a.seq - b.seq).map((d) => d.text).join("");
+  return last.text.endsWith(text) ? rest.filter((e) => e.type !== "delta") : rest;
 }
 
 export function agentReducer(state: AgentState, action: AgentAction): AgentState {
@@ -315,26 +373,15 @@ function reduce(state: AgentState, action: AgentAction): AgentState {
       return { ...state, approvals: { ...state.approvals, [action.callId]: { ...cur, decided: null } } };
     }
     case "loadHistory": {
-      let id = 1;
-      const items: ChatItem[] = [];
-      for (const m of action.view.items) {
-        if (m.kind === "summary") {
-          items.push({ kind: "summary", id: id++, text: m.text });
-          continue;
-        }
-        if (m.role === "user") {
-          items.push({ kind: "user", id: id++, text: m.text });
-          continue;
-        }
-        if (m.text) items.push({ kind: "assistant", id: id++, text: m.text, streaming: false, parts: [] });
-        for (const tl of m.tools) {
-          items.push({
-            kind: "tool", id: id++, callId: tl.callId, name: tl.name, input: tl.input,
-            phase: tl.isError ? "error" : "done", output: tl.output, isError: tl.isError,
-          });
-        }
-      }
-      return { ...initialAgentState, items, nextId: id, sessionId: action.view.id, todos: action.view.todos ?? [] };
+      return fromView(action.view);
+    }
+    case "attach":
+      return { ...initialAgentState, sessionId: action.sessionId, starting: true, runState: "connecting", buffered: action.missed };
+    case "attached": {
+      if (!state.starting) return state;
+      const saved = action.view ? fromView(action.view) : initialAgentState;
+      const base: AgentState = { ...saved, sessionId: state.sessionId, runId: action.runId, runState: "streaming" };
+      return unsaved(state.buffered.filter((b) => b.event.runId === action.runId), saved.items).reduce(reduce, base);
     }
     case "newChat":
       return { ...initialAgentState };

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-task-notify-check"
+description = "Enables the task_notify_check command without any pre-configured scope."
+commands.allow = ["task_notify_check"]
+
+[[permission]]
+identifier = "deny-task-notify-check"
+description = "Denies the task_notify_check command without any pre-configured scope."
+commands.deny = ["task_notify_check"]
