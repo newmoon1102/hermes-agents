@@ -226,6 +226,10 @@ fn seed(rounds: usize) -> Vec<Value> {
     m
 }
 
+fn first_has_sig(h: &[Value]) -> bool {
+    h.iter().any(|m| m.to_string().contains(r#""signature":"s""#))
+}
+
 fn msg_text(m: &Value) -> String {
     match &m["content"] {
         Value::String(s) => s.clone(),
@@ -268,7 +272,10 @@ async fn a_clears_old_tool_results_first_and_keeps_pairing() {
     assert_eq!(second.matches(CLEARED).count(), 4, "10 answered results, newest 6 kept -> 4 cleared; the new unanswered one is untouched");
     assert!(!second.contains("OLD-OUTPUT-old0") && !second.contains("OLD-OUTPUT-old3"));
     assert!(second.contains("OLD-OUTPUT-old4") && second.contains("OLD-OUTPUT-old9"), "the newest 6 are kept");
-    assert!(second.contains(r#""signature":"s""#), "thinking blocks are untouched");
+    // Thinking blocks of finished turns are not replayed (their signature is bound to the tools list), but context
+    // clearing never edits them in the saved history.
+    assert!(!second.contains(r#""signature":"s""#), "finished turns are sent without thinking blocks");
+    assert!(first_has_sig(&saved(&f)), "thinking blocks stay untouched in the saved history");
     assert_rules(&b);
     assert!(check_pairing(&saved(&f)));
     let states: Vec<ContextState> = f.sink.contexts().iter().map(|c| c.0).collect();

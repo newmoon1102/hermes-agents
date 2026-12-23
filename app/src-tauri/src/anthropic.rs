@@ -66,13 +66,50 @@ fn cache_marker() -> Value {
 /// becomes one text block). Messages with empty string content are dropped (the API rejects them). No
 /// sampling parameters, thinking config, prefill or forced tool_choice are sent: current models reject or
 /// ignore them, and the model's defaults apply.
+/// True when a user message starts a turn (plain text or any block that is not a tool_result).
+fn starts_turn(m: &Value) -> bool {
+    if m.get("role").and_then(|r| r.as_str()) != Some("user") {
+        return false;
+    }
+    match m.get("content") {
+        Some(Value::String(_)) => true,
+        Some(Value::Array(a)) => a.iter().any(|b| b.get("type").and_then(|t| t.as_str()) != Some("tool_result")),
+        _ => false,
+    }
+}
+
+/// Drop `thinking` / `redacted_thinking` blocks of turns that are already finished. Their signature is bound to the
+/// tools list and prefix they were created with, so replaying them after the tools changed (a key added, sub agents
+/// on or off, a reopened session) is rejected with HTTP 400. The API ignores them for finished turns anyway; the
+/// blocks of the turn in progress (after the last turn start) stay byte-identical.
+fn strip_finished_thinking(messages: Vec<Value>) -> Vec<Value> {
+    let Some(cur) = messages.iter().rposition(starts_turn) else { return messages };
+    messages
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, mut m)| {
+            if i < cur && m.get("role").and_then(|r| r.as_str()) == Some("assistant") {
+                if let Some(a) = m.get_mut("content").and_then(|c| c.as_array_mut()) {
+                    let before = a.len();
+                    a.retain(|b| !matches!(b.get("type").and_then(|t| t.as_str()), Some("thinking" | "redacted_thinking")));
+                    if before != a.len() && a.is_empty() {
+                        return None;
+                    }
+                }
+            }
+            Some(m)
+        })
+        .collect()
+}
+
 pub fn build_turn_body(req: &TurnRequest) -> Value {
-    let mut arr: Vec<Value> = req
-        .messages
-        .iter()
-        .filter(|m| !m.get("content").and_then(|c| c.as_str()).map(|c| c.trim().is_empty()).unwrap_or(false))
-        .cloned()
-        .collect();
+    let mut arr: Vec<Value> = strip_finished_thinking(
+        req.messages
+            .iter()
+            .filter(|m| !m.get("content").and_then(|c| c.as_str()).map(|c| c.trim().is_empty()).unwrap_or(false))
+            .cloned()
+            .collect(),
+    );
     if let Some(last) = arr.last_mut() {
         if let Some(s) = last.get("content").and_then(|c| c.as_str()).map(|s| s.to_string()) {
             last["content"] = json!([{"type":"text","text":s}]);
@@ -488,6 +525,37 @@ mod tests {
         for k in ["temperature", "top_p", "top_k", "thinking", "tool_choice"] {
             assert!(b.get(k).is_none(), "{k} must not be sent");
         }
+    }
+
+    #[test]
+    fn thinking_of_finished_turns_is_dropped_but_the_current_turn_keeps_it() {
+        let th = json!({"type":"thinking","thinking":"x","signature":"s"});
+        let b = build_turn_body(&TurnRequest {
+            model: "m".into(),
+            system: String::new(),
+            messages: vec![
+                json!({"role":"user","content":"q1"}),
+                json!({"role":"assistant","content":[th.clone(),{"type":"redacted_thinking","data":"d"},{"type":"text","text":"a1"}]}),
+                json!({"role":"user","content":"q2"}),
+                json!({"role":"assistant","content":[th.clone(),{"type":"tool_use","id":"t","name":"n","input":{}}]}),
+                json!({"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":"r"}]}),
+            ],
+            tools: vec![],
+        });
+        assert_eq!(b["messages"][1]["content"], json!([{"type":"text","text":"a1"}]));
+        assert_eq!(b["messages"][3]["content"][0], th, "the turn in progress is replayed unchanged");
+    }
+
+    #[test]
+    fn an_assistant_message_that_held_only_thinking_is_removed_with_it() {
+        let th = json!({"type":"thinking","thinking":"x","signature":"s"});
+        let b = build_turn_body(&TurnRequest {
+            model: "m".into(),
+            system: String::new(),
+            messages: vec![json!({"role":"user","content":"q1"}), json!({"role":"assistant","content":[th]}), json!({"role":"user","content":"q2"})],
+            tools: vec![],
+        });
+        assert_eq!(b["messages"].as_array().unwrap().len(), 2);
     }
 
     #[test]
