@@ -41,7 +41,7 @@ describe("Task form with the Claude Code CLI", () => {
     const assign = screen.getByRole("button", { name: "Giao việc" });
     expect(assign).toBeEnabled();
     expect(screen.getByRole("button", { name: "Lưu nháp" })).toBeEnabled();
-    expect(assign).toHaveAccessibleDescription(/tự áp dụng mọi lần sửa file trong thư mục của việc, không có thẻ duyệt từng lần \(mỗi lần sửa được ghi vào Nhật ký\)/);
+    expect(assign).toHaveAccessibleDescription(/tự áp dụng mọi lần sửa file trong thư mục của việc, không có thẻ duyệt từng lần \(các lần sửa mà CLI báo lại được ghi vào Nhật ký; một dòng báo quá lớn có thể không được ghi\)/);
     expect(assign).toHaveAccessibleDescription(/Không có lệnh shell/);
     expect(assign).toHaveAccessibleDescription(/số vòng và token không áp dụng, chỉ giới hạn thời gian có hiệu lực/);
     expect(screen.getByRole("option", { name: "Mặc định của Claude Code CLI" })).toBeInTheDocument();

@@ -351,7 +351,7 @@ export const vi = {
   "tasks.notice.assigned": "Đã giao việc.",
   "tasks.notice.archived": "Đã lưu trữ “{title}”.",
   "tasks.cliNotice":
-    "Đang dùng Claude Code CLI: CLI tự áp dụng mọi lần sửa file trong thư mục của việc, không có thẻ duyệt từng lần (mỗi lần sửa được ghi vào Nhật ký). Không có lệnh shell và không dùng kỹ năng của ứng dụng. Giới hạn số vòng và token không áp dụng, chỉ giới hạn thời gian có hiệu lực.",
+    "Đang dùng Claude Code CLI: CLI tự áp dụng mọi lần sửa file trong thư mục của việc, không có thẻ duyệt từng lần (các lần sửa mà CLI báo lại được ghi vào Nhật ký; một dòng báo quá lớn có thể không được ghi). Không có lệnh shell và không dùng kỹ năng của ứng dụng. Giới hạn số vòng và token không áp dụng, chỉ giới hạn thời gian có hiệu lực.",
   "tasks.error.cliNoShell":
     "Claude Code CLI không có lệnh shell nên không chạy được việc ở mức “Sửa file và chạy lệnh”. Hãy giao việc ở mức quyền khác, hoặc đổi nguồn mô hình sang API trong Cài đặt.",
   "tasks.reason.cliAuth":
@@ -414,7 +414,7 @@ export const vi = {
   "tasks.permission.editAndRun": "Sửa file và chạy lệnh, hỏi từng lần",
   "tasks.permission.editAndRunNote": "Cả lệnh shell cũng chờ bạn duyệt.",
   "tasks.permission.editCli": "Sửa file, không hỏi từng lần",
-  "tasks.permission.editCliNote": "Claude Code CLI tự sửa trong thư mục làm việc, không chờ bạn duyệt; mỗi lần sửa được ghi vào Nhật ký.",
+  "tasks.permission.editCliNote": "Claude Code CLI tự sửa trong thư mục làm việc, không chờ bạn duyệt; các lần sửa mà CLI báo lại được ghi vào Nhật ký.",
   "tasks.permission.editShort": "Sửa file",
   "tasks.permission.runCliNote": "Không dùng được với Claude Code CLI: CLI không có lệnh shell.",
   "tasks.permission.runWarning": "Lệnh shell có thể tác động ra ngoài thư mục.",
