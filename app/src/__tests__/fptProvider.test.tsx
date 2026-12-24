@@ -70,7 +70,11 @@ describe("FPT provider: Settings", () => {
   it("shows the FPT fields and what is sent where once FPT is chosen, and saves them", async () => {
     const { ipc, select } = await open(defaultSettings());
     expect(select).toHaveValue("anthropic");
-    expect(screen.queryByLabelText(KEY)).toBeNull();
+    // The FPT key sits in "Khóa bí mật", right below the Anthropic key, whatever provider is chosen.
+    expect(screen.getAllByLabelText(/Khóa API .* \(chỉ ghi\)/)).toHaveLength(3);
+    expect(screen.getAllByLabelText(/Khóa API .* \(chỉ ghi\)/)[1]).toBe(screen.getByLabelText(KEY));
+    expect(screen.getByLabelText(KEY).closest("fieldset")).toBe(screen.getByLabelText("Khóa API Anthropic (chỉ ghi)").closest("fieldset"));
+    expect(screen.queryByText("Nhà cung cấp mô hình (API)")).toBeNull();
     expect(screen.getByText(/nhập khóa API Anthropic/)).toBeInTheDocument();
     fireEvent.change(select, { target: { value: "fpt" } });
     expect(screen.getByText(/nhập khóa API FPT Smart Cloud/)).toBeInTheDocument();
