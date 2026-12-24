@@ -356,8 +356,9 @@ export function ChatScreen(
         {roundLimit && <p className="notice notice-warn" role="status">{t("chat.roundLimit")}</p>}
         {skillsError && <p className="notice notice-error" role="alert">{t("chat.skillsLoadFailed")}</p>}
 
+        <div className="composer">
         <form
-          className="composer"
+          className="composer-form"
           onSubmit={(ev) => {
             ev.preventDefault();
             inputRef.current?.focus(); // the send button is about to be replaced by Stop
@@ -435,6 +436,7 @@ export function ChatScreen(
             onDone={() => inputRef.current?.focus()}
           />
         )}
+        </div>
         <p id={hintId} className="chat-hint">{slashEnabled ? t("chat.hint") : t("chat.hintNoSkill")}</p>
       </div>
     </section>
