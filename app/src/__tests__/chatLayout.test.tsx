@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { emit } from "@tauri-apps/api/event";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgentsPanel } from "../components/AgentsPanel";
 import { ApprovalCard } from "../components/ApprovalCard";
@@ -8,6 +8,7 @@ import { StatusIndicator } from "../components/StatusIndicator";
 import { TodoPanel } from "../components/TodoPanel";
 import { isNearEnd } from "../hooks/useStickToEnd";
 import { t } from "../i18n/vi";
+import { defaultSettings } from "../test/fixtures";
 import { ChatScreen } from "../screens/ChatScreen";
 import { autoGrow } from "../state/autoGrow";
 import { installIpc } from "../test/ipc";
@@ -311,10 +312,21 @@ describe("empty state", () => {
     expect(ipc.count("agent_send")).toBe(0);
   });
 
+  it("shows the 4th card only when the task screen can be opened, and it opens it", async () => {
+    await ready();
+    expect(screen.queryByRole("button", { name: /Giao việc chạy nền/ })).toBeNull();
+    cleanup();
+    const onOpenTasks = vi.fn();
+    render(<ChatScreen backend="api" settings={defaultSettings()} onOpenTasks={onOpenTasks} />);
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: /Giao việc chạy nền/ }));
+    expect(onOpenTasks).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps text the user already typed, and goes away once there are messages", async () => {
     await ready();
     type("ghi chú của tôi");
-    fireEvent.click(screen.getByRole("button", { name: t("chat.example.readme") }));
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(t("chat.example.readmeTitle")) }));
     expect(input().value).toBe(`ghi chú của tôi\n${t("chat.example.readme")}`);
     enter();
     await screen.findByRole("button", { name: "Dừng" });

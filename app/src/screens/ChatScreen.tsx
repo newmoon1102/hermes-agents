@@ -31,7 +31,7 @@ function errorText(e: CommandError, backend: Backend, provider: Provider): strin
 }
 
 export function ChatScreen(
-  { initialSessionId = null, backend = "api", settings = null, onSettings, onOpenSettings, visible = true }: {
+  { initialSessionId = null, backend = "api", settings = null, onSettings, onOpenSettings, onOpenTasks, visible = true }: {
     initialSessionId?: string | null;
     backend?: Backend;
     /** Folder and model choices appear once the settings are loaded. */
@@ -40,6 +40,8 @@ export function ChatScreen(
     onSettings?: (s: AppSettings) => void;
     /** Leads to the Settings screen (the key is entered there). */
     onOpenSettings?: () => void;
+    /** Leads to the "Giao việc" screen (the last welcome card). */
+    onOpenTasks?: () => void;
     /** False while another screen is shown; the key is looked up again when this one comes back. */
     visible?: boolean;
   } = {},
@@ -284,6 +286,7 @@ export function ChatScreen(
           </select>
         </div>
         {state.context && <ContextMeter context={state.context} />}
+        <button type="button" className="btn chat-new" disabled={running} onClick={() => void onSelect("")}>{t("chat.newChatButton")}</button>
       </header>
 
       <div className="chat-notices">
@@ -312,6 +315,7 @@ export function ChatScreen(
             emptyContent={
               <ChatWelcome
                 onPick={pickExample}
+                onOpenTasks={onOpenTasks}
                 setup={
                   <ChatSetup
                     needKey={needKey}

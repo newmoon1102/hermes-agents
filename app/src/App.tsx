@@ -93,6 +93,7 @@ export default function App() {
               settings={settings}
               onSettings={setSettings}
               onOpenSettings={() => navigate("settings")}
+              onOpenTasks={() => navigate("tasks")}
               visible={screen === "chat"}
             />
           </div>
