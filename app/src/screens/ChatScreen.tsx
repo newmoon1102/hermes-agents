@@ -4,6 +4,7 @@ import { ChatSetup } from "../components/ChatSetup";
 import { ChatWelcome, EXAMPLE_KEYS } from "../components/ChatWelcome";
 import { ComposerOptions } from "../components/ComposerOptions";
 import { ContextMeter } from "../components/ContextMeter";
+import { SessionBar } from "../components/SessionBar";
 import { RunStrips, RunTimeline } from "../components/RunTimeline";
 import { SkillSlashMenu, slashOptionId } from "../components/SkillSlashMenu";
 import { StatusIndicator } from "../components/StatusIndicator";
@@ -65,7 +66,8 @@ export function ChatScreen(
   const needFolder = settings !== null && settings.allowedRoots.length === 0;
   const [draft, setDraft] = useState("");
   const [loadError, setLoadError] = useState<CommandError | null>(null);
-  const sessions = useLoad(() => sessionsList(null), [state.runState === "done" ? state.sessionId : null]);
+  const [listVersion, setListVersion] = useState(0); // a chat was renamed or removed
+  const sessions = useLoad(() => sessionsList(null), [state.runState === "done" ? state.sessionId : null, listVersion]);
 
   /** The card the user has to act on next: the first undecided approval in display order, else the open question. */
   const pendingId = pendingCallId(state);
@@ -271,20 +273,14 @@ export function ChatScreen(
     <section className="chat" aria-labelledby="chat-title">
       <header className="chat-head">
         <h1 id="chat-title">{t("chat.title")}</h1>
-        <div className="chat-session">
-          <label className="visually-hidden" htmlFor="chat-session-select">{t("chat.sessionSelect")}</label>
-          <select
-            id="chat-session-select"
-            value={state.sessionId && list.some((s) => s.id === state.sessionId) ? state.sessionId : ""}
-            disabled={running}
-            onChange={(e) => void onSelect(e.target.value)}
-          >
-            <option value="">{t("chat.newChat")}</option>
-            {list.map((s) => (
-              <option key={s.id} value={s.id}>{s.title || t("sessions.untitled")}</option>
-            ))}
-          </select>
-        </div>
+        <SessionBar
+          sessions={list}
+          currentId={state.sessionId && list.some((x) => x.id === state.sessionId) ? state.sessionId : null}
+          disabled={running}
+          onSelect={(id) => void onSelect(id)}
+          onChanged={() => setListVersion((v) => v + 1)}
+          onGone={() => void onSelect("")}
+        />
         {state.context && <ContextMeter context={state.context} />}
         <button type="button" className="btn chat-new" disabled={running} onClick={() => void onSelect("")}>{t("chat.newChatButton")}</button>
       </header>

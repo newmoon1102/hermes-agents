@@ -35,6 +35,10 @@ export const sessionsList = (query: string | null): Promise<SessionSummary[]> =>
   invoke<SessionSummary[]>("sessions_list", { query });
 export const sessionGet = (sessionId: string): Promise<SessionView> =>
   invoke<SessionView>("session_get", { sessionId });
+export const sessionRename = (sessionId: string, title: string): Promise<SessionSummary> =>
+  invoke<SessionSummary>("session_rename", { sessionId, title });
+/** "Delete": the chat leaves the lists, its file stays on disk. */
+export const sessionArchive = (sessionId: string): Promise<void> => invoke<void>("session_archive", { sessionId });
 
 export const memoryGet = (): Promise<MemoryDoc[]> => invoke<MemoryDoc[]>("memory_get");
 export const memorySave = (name: string, content: string): Promise<MemoryDoc> =>

@@ -27,6 +27,8 @@
     "allow-agent-answer",
     "allow-sessions-list",
     "allow-session-get",
+    "allow-session-rename",
+    "allow-session-archive",
     "allow-memory-get",
     "allow-memory-save",
     "allow-skills-list",

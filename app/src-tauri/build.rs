@@ -22,6 +22,8 @@ fn main() {
             "agent_answer",
             "sessions_list",
             "session_get",
+            "session_rename",
+            "session_archive",
             "memory_get",
             "memory_save",
             "skills_list",

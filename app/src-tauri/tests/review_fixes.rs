@@ -348,7 +348,7 @@ async fn r2_f4_failed_search_result_is_an_error_event() {
 
 #[test]
 fn r2_f4_reload_attaches_a_later_message_result_to_its_card() {
-    let f = SessionFile {
+    let f = SessionFile { title_custom: false, archived: false,
         id: SESSION.into(),
         title: "t".into(),
         created_at: "c".into(),

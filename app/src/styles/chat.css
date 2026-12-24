@@ -5,8 +5,13 @@
 
 .chat-head { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem 1rem; padding: 0.6rem 1.25rem; border-bottom: 1px solid var(--border); }
 .chat-head h1 { font-size: 1.1rem; }
-.chat-session { flex: 1 1 9rem; min-width: 7rem; max-width: 18rem; }
-.chat-session select { width: 100%; }
+.chat-session { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; flex: 1 1 9rem; min-width: 7rem; max-width: 30rem; }
+.chat-session select { flex: 1 1 8rem; min-width: 0; width: 100%; }
+.chat-session .btn-icon { flex: none; }
+.chat-session:has(.chat-delete) { flex: 1 1 100%; max-width: none; }
+.chat-rename { flex: 1 1 10rem; min-width: 0; }
+.chat-delete { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; font-size: 0.9rem; }
+.chat-session .field-error { flex-basis: 100%; margin: 0; }
 /* The meter's chip sits in the header row; its notices take a row of their own. */
 .context-meter { display: contents; }
 .context-chip { display: flex; align-items: center; gap: 0.5rem; margin-left: auto; }
