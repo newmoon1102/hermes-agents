@@ -115,7 +115,7 @@ export const vi = {
     "Khóa được lưu trong Keychain của hệ điều hành và không bao giờ hiển thị lại. Có thể dùng biến môi trường FPT_API_KEY thay thế. Chi phí tính theo tài khoản FPT của bạn.",
   "settings.fptBaseUrl": "Địa chỉ API của FPT",
   "settings.fptBaseUrlHint": "Mặc định: https://mkp-api.fptcloud.com. Ứng dụng tự thêm /chat/completions vào sau địa chỉ này.",
-  "settings.fptModel": "Mô hình FPT",
+  "settings.model": "Mô hình",
   "settings.fptModelHint": "Chọn trong gợi ý hoặc nhập tên model khác. Khóa có thể chỉ dùng được với một số model.",
   "settings.invalidFptBaseUrl":
     "Nhập địa chỉ dạng https://máy-chủ[:cổng][/đường-dẫn], tối đa 200 ký tự, không có tên đăng nhập, ? hay #. Chỉ dùng http cho localhost hoặc 127.0.0.1.",
@@ -132,7 +132,7 @@ export const vi = {
   "settings.taskCache1h": "Giữ bộ nhớ đệm 1 giờ cho việc nền",
   "settings.taskCache1hHint":
     "Có ích khi một việc chờ bạn quá 5 phút. Đổi lại, lần ghi bộ nhớ đệm cho phần công cụ và phần cố định của lời nhắc hệ thống tốn 2 lần giá token đầu vào thay vì 1,25 lần. Không áp dụng cho Chat và backend Claude Code CLI.",
-  "settings.anthropicModel": "Mô hình Claude",
+  "settings.anthropicModelHint": "Chọn trong gợi ý hoặc nhập tên model khác. Danh sách gợi ý đổi theo nhà cung cấp đã chọn.",
   "settings.anthropicKey": "Khóa API Anthropic (chỉ ghi)",
   "settings.apiKeyHint":
     "Khóa được lưu trong Keychain của hệ điều hành và không bao giờ hiển thị lại. Có thể dùng biến môi trường ANTHROPIC_API_KEY thay thế. Khi dùng nhà cung cấp Anthropic, tin nhắn được gửi tới api.anthropic.com và tính phí theo tài khoản Anthropic của bạn.",

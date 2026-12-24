@@ -5,7 +5,7 @@ import { ErrorPanel } from "../components/ErrorPanel";
 import { Loading } from "../components/Loading";
 import { useNotifyDenied } from "../hooks/useTasks";
 import { t, toCommandError, type ViKey } from "../i18n/vi";
-import { FPT_MODELS } from "../state/composerOptions";
+import { FPT_MODELS, MODEL_PRESETS } from "../state/composerOptions";
 import { addRoot, LIMITS, removeRoot, validateSettings, type FieldErrors } from "../state/settings";
 
 interface Props {
@@ -149,6 +149,9 @@ export function SettingsScreen({ onSaved }: Props) {
   const cli = draft.backend === "claudeCode";
   const cliPathDirty = draft.cliPath !== savedCliPath;
   const fpt = draft.provider === "fpt";
+  // One model field for every provider. A bad FPT model saved while Anthropic is selected still has to be shown.
+  const fptField = fpt || (fieldErrors.fptModel !== undefined && fieldErrors.anthropicModel === undefined);
+  const modelField = fptField ? "fptModel" : "anthropicModel";
   // A refused value must be visible, also after switching back to Anthropic.
   const showFpt = fpt || fieldErrors.fptBaseUrl !== undefined || fieldErrors.fptModel !== undefined;
   const noKey = !cli && secrets !== null && !(fpt ? secrets.fptKey : secrets.anthropicKey)?.present;
@@ -238,19 +241,15 @@ export function SettingsScreen({ onSaved }: Props) {
                   aria-invalid={fieldErrors.fptBaseUrl ? true : undefined} />
                 <p className="muted" id={`${ids.fptUrl}-hint`}>{t("settings.fptBaseUrlHint")}</p>
               </Field>
-              <Field id={ids.fptModel} label={t("settings.fptModel")} error={fieldErrors.fptModel}>
-                <input id={ids.fptModel} type="text" list={ids.fptModels} autoComplete="off" spellCheck={false} value={draft.fptModel}
-                  onChange={(e) => set("fptModel", e.target.value)}
-                  aria-describedby={fieldErrors.fptModel ? `${ids.fptModel}-hint ${ids.fptModel}-err` : `${ids.fptModel}-hint`}
-                  aria-invalid={fieldErrors.fptModel ? true : undefined} />
-                <datalist id={ids.fptModels}>{FPT_MODELS.map((m) => <option key={m} value={m} />)}</datalist>
-                <p className="muted" id={`${ids.fptModel}-hint`}>{t("settings.fptModelHint")}</p>
-              </Field>
             </>
           )}
-          <Field id={ids.model} label={t("settings.anthropicModel")} error={fieldErrors.anthropicModel}>
-            <input id={ids.model} type="text" value={draft.anthropicModel} onChange={(e) => set("anthropicModel", e.target.value)}
-              aria-invalid={fieldErrors.anthropicModel ? true : undefined} />
+          <Field id={ids.model} label={t("settings.model")} error={fieldErrors[modelField]}>
+            <input id={ids.model} type="text" list={ids.fptModels} autoComplete="off" spellCheck={false} value={draft[modelField]}
+              onChange={(e) => set(modelField, e.target.value)}
+              aria-describedby={fieldErrors[modelField] ? `${ids.model}-hint ${ids.model}-err` : `${ids.model}-hint`}
+              aria-invalid={fieldErrors[modelField] ? true : undefined} />
+            <datalist id={ids.fptModels}>{(fptField ? FPT_MODELS : MODEL_PRESETS).map((m) => <option key={m} value={m} />)}</datalist>
+            <p className="muted" id={`${ids.model}-hint`}>{t(fptField ? "settings.fptModelHint" : "settings.anthropicModelHint")}</p>
           </Field>
         </fieldset>
 

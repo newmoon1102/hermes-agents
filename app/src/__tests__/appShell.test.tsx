@@ -45,7 +45,7 @@ describe("App shell", () => {
     fireEvent.click(within(nav).getByRole("button", { name: "Nhật ký" }));
     expect(await screen.findByText(/Chưa có thao tác nào/)).toBeInTheDocument();
     fireEvent.click(within(nav).getByRole("button", { name: "Cài đặt" }));
-    expect(await screen.findByLabelText("Mô hình Claude")).toHaveValue("claude-opus-5-5");
+    expect(await screen.findByLabelText("Mô hình")).toHaveValue("claude-opus-5-5");
     expect(screen.getByText("C:\\w")).toBeInTheDocument();
     expect(within(nav).getByRole("button", { name: "Cài đặt" })).toHaveAttribute("aria-current", "page");
   });
