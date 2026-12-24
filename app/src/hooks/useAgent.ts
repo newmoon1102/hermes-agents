@@ -3,7 +3,7 @@ import { agentAnswer, agentApprove, agentSend, agentStop, sessionGet } from "../
 import {
   onAgentApproval, onAgentContext, onAgentDelta, onAgentDone, onAgentError, onAgentQuestion, onAgentStatus, onAgentSub, onAgentTodos, onAgentTool,
 } from "../api/events";
-import type { ApprovalDecision, CommandError, SessionView } from "../api/types";
+import type { ApprovalDecision, AttachmentInput, CommandError, SessionView, ViewAttachment } from "../api/types";
 import { toCommandError } from "../i18n/vi";
 import { agentReducer, initialAgentState, isRunning, type AgentEventAction, type AgentState } from "../state/agent";
 
@@ -12,6 +12,9 @@ export interface SendOptions {
   model?: string | null;
   /** null / absent = every configured folder. */
   workspace?: string | null;
+  /** Files sent with this message; `shown` is what the chat displays for them. */
+  attachments?: AttachmentInput[];
+  shown?: ViewAttachment[];
 }
 
 export interface UseAgent {
@@ -106,12 +109,13 @@ export function useAgent(initialSessionId?: string | null): UseAgent {
     const trimmed = text.trim();
     if (!trimmed || isRunning(stateRef.current)) return;
     const sessionId = targetSession === undefined ? stateRef.current.sessionId : targetSession;
-    dispatch({ type: "sending", text: trimmed });
+    dispatch({ type: "sending", text: trimmed, attachments: options.shown });
     try {
       const started = await agentSend({
         sessionId, text: trimmed, model: options.model ?? null,
         ...(skill ? { skill } : {}),
         ...(options.workspace ? { workspace: options.workspace } : {}),
+        ...(options.attachments?.length ? { attachments: options.attachments } : {}),
       });
       dispatch({ type: "runStarted", runId: started.runId, sessionId: started.sessionId });
     } catch (e) {

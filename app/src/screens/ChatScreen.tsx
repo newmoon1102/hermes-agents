@@ -17,6 +17,8 @@ import type { AppSettings, Backend, CommandError, Provider, SkillInfo } from "..
 import { pendingCallId } from "../state/agent";
 import { autoGrow } from "../state/autoGrow";
 import { defaultModelOf, modelPresets, modelProvider } from "../state/composerOptions";
+import { PendingChips } from "../components/AttachmentChips";
+import { firstProblem, MAX_FILES, readPending, release, sizeText, toInputs, toShown, type AttachProblem, type PendingFile } from "../state/attachments";
 import { complete, filterSkills, parseInvocation, slashQuery } from "../state/slash";
 import { cacheStats, cacheText } from "../state/usage";
 
@@ -81,6 +83,11 @@ export function ChatScreen(
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [skillsError, setSkillsError] = useState(false);
   const slashEnabled = backend !== "claudeCode";
+  const [files, setFiles] = useState<PendingFile[]>([]);
+  const filesRef = useRef<PendingFile[]>([]);
+  filesRef.current = files;
+  const [attachError, setAttachError] = useState<AttachProblem | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
   const mounted = useRef(true);
   const sending = useRef(false);
   const skillsReq = useRef(0);
@@ -218,14 +225,54 @@ export function ChatScreen(
     inputRef.current?.focus();
   };
 
+  const clearFiles = () => {
+    filesRef.current.forEach(release);
+    setFiles([]);
+    setAttachError(null);
+  };
+  useEffect(() => () => filesRef.current.forEach(release), []);
+
+  const addFiles = async (list: File[]) => {
+    if (list.length === 0 || running) return;
+    const problem = firstProblem(filesRef.current, list, modelProvider(settings));
+    if (problem) {
+      setAttachError(problem);
+      return;
+    }
+    const read = await readPending(list);
+    if (!mounted.current) {
+      if (Array.isArray(read)) read.forEach(release);
+      return;
+    }
+    if (!Array.isArray(read)) {
+      setAttachError(read);
+      return;
+    }
+    setAttachError(null);
+    setFiles((cur) => [...cur, ...read]);
+  };
+  const removeFile = (id: number) => {
+    setFiles((cur) => {
+      cur.filter((f) => f.id === id).forEach(release);
+      return cur.filter((f) => f.id !== id);
+    });
+    setAttachError(null);
+    inputRef.current?.focus();
+  };
+
   const submit = async () => {
     // Capture everything the send depends on before any await.
-    const text = draft.trim();
+    const typed = draft.trim();
+    const sentFiles = slashEnabled ? filesRef.current : [];
+    const text = typed || (sentFiles.length > 0 ? t("attach.only") : "");
     if (!text || running || sending.current) return;
     const sessionId = state.sessionId;
-    const options = showOptions ? { model: choice.model, workspace: choice.workspace } : {};
+    const options = {
+      ...(showOptions ? { model: choice.model, workspace: choice.workspace } : {}),
+      ...(sentFiles.length > 0 ? { attachments: toInputs(sentFiles), shown: toShown(sentFiles) } : {}),
+    };
     let known = skills;
-    const looksSlash = slashEnabled ? /^\/([A-Za-z0-9_-]+)(\s|$)/.exec(text) : null;
+    const looksSlash = slashEnabled && typed ? /^\/([A-Za-z0-9_-]+)(\s|$)/.exec(text) : null;
     const retry = looksSlash !== null && failedText.current === text;
     let plainRetry = false;
     if (looksSlash && (retry || !skills.some((s) => s.name === looksSlash[1]))) {
@@ -246,9 +293,13 @@ export function ChatScreen(
     }
     failedText.current = null;
     setSkillsError(false);
-    if (draftRef.current.trim() === text) {
+    if (draftRef.current.trim() === typed) {
       setDraft("");
       setCursor(0);
+    }
+    if (sentFiles.length > 0) {
+      setFiles([]);
+      setAttachError(null);
     }
     const inv = slashEnabled && !plainRetry ? parseInvocation(text, known) : null;
     void agent.send(text, inv ? inv.name : undefined, sessionId, options);
@@ -256,6 +307,7 @@ export function ChatScreen(
 
   const onSelect = async (id: string) => {
     setLoadError(null);
+    clearFiles();
     toEnd(); // a freshly opened session starts at its latest message
     if (id === "") {
       agent.newChat();
@@ -357,6 +409,7 @@ export function ChatScreen(
         <RunStrips run={state} running={running} />
         {roundLimit && <p className="notice notice-warn" role="status">{t("chat.roundLimit")}</p>}
         {skillsError && <p className="notice notice-error" role="alert">{t("chat.skillsLoadFailed")}</p>}
+        {attachError && <p className="notice notice-error" role="alert">{attachErrorText(attachError)}</p>}
 
         <div className="composer">
         <form
@@ -367,6 +420,35 @@ export function ChatScreen(
             void submit();
           }}
         >
+          {slashEnabled && <PendingChips files={files} onRemove={removeFile} disabled={running} />}
+          {slashEnabled && (
+            <>
+              <button
+                type="button"
+                className="attach-btn"
+                aria-label={t("attach.button")}
+                title={`${t("attach.button")} · ${t("attach.tip")}`}
+                disabled={running || files.length >= MAX_FILES}
+                onClick={() => fileInput.current?.click()}
+              >
+                <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M8 3v10M3 8h10" /></svg>
+              </button>
+              <input
+                ref={fileInput}
+                type="file"
+                multiple
+                hidden
+                tabIndex={-1}
+                data-testid="attach-input"
+                onChange={(e) => {
+                  const picked = Array.from(e.target.files ?? []);
+                  e.target.value = ""; // the same file can be picked again after it was removed
+                  void addFiles(picked);
+                  inputRef.current?.focus();
+                }}
+              />
+            </>
+          )}
           <label className="visually-hidden" htmlFor="chat-input">{t("chat.input")}</label>
           <textarea
             id="chat-input"
@@ -393,6 +475,12 @@ export function ChatScreen(
             }}
             onSelect={(e) => setCursor(e.currentTarget.selectionStart ?? 0)}
             onKeyDown={onKeyDown}
+            onPaste={(e) => {
+              const pasted = slashEnabled ? Array.from(e.clipboardData?.files ?? []) : [];
+              if (pasted.length === 0) return; // plain text pastes as usual
+              e.preventDefault();
+              void addFiles(pasted);
+            }}
           />
           {menuOpen && <SkillSlashMenu listId={listId} items={matches} activeIndex={activeIdx} onPick={pick} />}
           <div className="composer-bar">
@@ -420,7 +508,7 @@ export function ChatScreen(
                 className="icon-btn icon-send"
                 aria-label={t("chat.send")}
                 title={t("chat.send")}
-                disabled={draft.trim() === ""}
+                disabled={draft.trim() === "" && !(slashEnabled && files.length > 0)}
               >
                 <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" /></svg>
               </button>
@@ -444,4 +532,14 @@ export function ChatScreen(
       </div>
     </section>
   );
+}
+
+function attachErrorText(p: AttachProblem): string {
+  switch (p.code) {
+    case "tooMany": return t("attach.tooMany");
+    case "tooBig": return t("attach.tooBig", { name: p.name, limit: sizeText(p.limit) });
+    case "total": return t("attach.total");
+    case "noMedia": return t("attach.noMedia", { name: p.name });
+    case "unreadable": return t("attach.unreadable", { name: p.name });
+  }
 }

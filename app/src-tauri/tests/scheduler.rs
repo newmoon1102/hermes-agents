@@ -354,7 +354,7 @@ async fn scheduled_run_can_never_write_or_run_commands() {
     let reports = tick(&f.store, &f.clock, &f.gate, true, LONG, move |sch| {
         let (env, sink) = (env2.clone(), sink2.clone());
         async move {
-            let p = RunParams { run_id: "r".into(), session_id: "11111111-2222-4333-8444-555555555555".into(), kind: RunKind::Scheduled, text: sch.prompt, model: "claude-opus-5-5".into(), invoked_skill: None };
+            let p = RunParams { attachments: Vec::new(), run_id: "r".into(), session_id: "11111111-2222-4333-8444-555555555555".into(), kind: RunKind::Scheduled, text: sch.prompt, model: "claude-opus-5-5".into(), invoked_skill: None };
             run_agent(&env, &p, sink.as_ref(), &Approvals::new()).await.map(|s| s.final_text)
         }
     })

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { ApprovalDecision, CommandError } from "../api/types";
+import { SentChips } from "./AttachmentChips";
 import { t } from "../i18n/vi";
 import { orphanApprovals, type AgentState, type ChatItem, type ToolItem } from "../state/agent";
 import { AgentsPanel } from "./AgentsPanel";
@@ -86,6 +87,7 @@ export function RunTimeline({ run, onApprove, onAnswer, emptyContent, endContent
               {!user && labelled.has(it.id) && <span className="msg-avatar" aria-hidden="true">H</span>}
               {user ? t("chat.role.user") : t("chat.role.assistant")}
             </p>
+            {user && it.kind === "user" && it.attachments && <SentChips files={it.attachments} />}
             <MessageText text={it.text} markdown={!user} />
           </article>
         );

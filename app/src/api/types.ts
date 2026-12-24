@@ -57,7 +57,12 @@ export interface AgentSendRequest {
   sessionId: string | null; text: string; model: string | null; skill?: string | null;
   /** One of `allowedRoots`, exactly as stored: the run then sees only that folder (API backend). */
   workspace?: string | null;
+  /** Files for this message (API backend): images, PDFs and plain-text files, as base64. */
+  attachments?: AttachmentInput[];
 }
+export interface AttachmentInput { name: string; dataBase64: string; }
+/** A file of a message as the chat shows it; `kind` is decided by the backend from the file's bytes. */
+export interface ViewAttachment { name: string; kind: "image" | "pdf" | "text"; }
 export interface AgentStarted { runId: string; sessionId: string; }
 
 export interface AgentStatusEvent { runId: string; state: RunState; at: string; }
@@ -93,7 +98,7 @@ export interface AgentErrorEvent { runId: string; error: CommandError; }
 // ---- Sessions ----
 export interface SessionSummary { id: string; title: string; createdAt: string; updatedAt: string; model: string; messageCount: number; }
 export interface ViewTool { callId: string; name: string; input: unknown; output: string | null; isError: boolean; }
-export interface ViewMessage { role: "user" | "assistant"; text: string; tools: ViewTool[]; kind?: "summary"; }
+export interface ViewMessage { role: "user" | "assistant"; text: string; tools: ViewTool[]; kind?: "summary"; attachments?: ViewAttachment[]; }
 export interface SessionView { id: string; title: string; createdAt: string; updatedAt: string; model: string; items: ViewMessage[]; todos: TodoItem[]; }
 
 // ---- Memory / skills ----

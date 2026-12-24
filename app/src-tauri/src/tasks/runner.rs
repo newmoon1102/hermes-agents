@@ -254,7 +254,7 @@ impl Inner {
         } else {
             first_message(t)
         };
-        let params = RunParams { run_id: run_id.to_string(), session_id: t.session_id.clone(), kind: RunKind::Task(t.permission), text, model, invoked_skill: t.skill.clone() };
+        let params = RunParams { attachments: Vec::new(), run_id: run_id.to_string(), session_id: t.session_id.clone(), kind: RunKind::Task(t.permission), text, model, invoked_skill: t.skill.clone() };
         Ok(Job::Api(Box::new(env), params))
     }
 

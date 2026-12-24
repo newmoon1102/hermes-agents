@@ -309,7 +309,22 @@ pub fn append_archive(path: &Path, removed: &[Value], redact: &dyn Fn(&str) -> S
 /// Rough size of the history in tokens (4 characters per token), used only for the meter right after a
 /// compaction, before the next real usage report.
 pub fn estimate_tokens(messages: &[Value]) -> u64 {
-    messages.iter().map(|m| m.to_string().chars().count() as u64).sum::<u64>() / 4
+    messages.iter().map(message_tokens).sum()
+}
+
+/// One message: 4 characters per token, except that an image or PDF costs a fixed amount (its base64 text is not what the model reads).
+fn message_tokens(m: &Value) -> u64 {
+    let mut chars = m.to_string().chars().count() as u64;
+    let mut media = 0u64;
+    if let Some(blocks) = m.get("content").and_then(|c| c.as_array()) {
+        for b in blocks {
+            if let Some(t) = super::attachments::media_tokens(b) {
+                chars = chars.saturating_sub(b.pointer("/source/data").and_then(|d| d.as_str()).map_or(0, |d| d.chars().count() as u64));
+                media += t;
+            }
+        }
+    }
+    chars / 4 + media
 }
 
 #[cfg(test)]
