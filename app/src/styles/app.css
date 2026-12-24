@@ -195,3 +195,6 @@ main > .screen > .sticky-foot { bottom: -1rem; margin: 0 -6px -1rem; padding: 0.
 .badge-completed { border-color: var(--ok); color: var(--ok); }
 .badge-failed, .badge-interrupted { border-color: var(--danger); color: var(--danger); }
 .badge-waiting_for_approval { border-style: dashed; font-weight: 600; }
+
+/* Icon-only secondary button (the accessible name comes from aria-label) */
+.btn-icon { display: inline-flex; align-items: center; justify-content: center; padding: 0.35rem 0.5rem; min-width: 2.2rem; min-height: 2.2rem; }

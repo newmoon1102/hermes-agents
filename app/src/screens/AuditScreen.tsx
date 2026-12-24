@@ -111,7 +111,9 @@ export function AuditScreen() {
                         <div className="row-foot">
                           <span className="path">{a.targetPath ? t("audit.target", { v: a.targetPath }) : ""}</span>
                           <div className="lib-row-actions">
-                            <button type="button" className="btn" onClick={() => { setSel(a); setOpen(true); }}>{t("audit.view")}</button>
+                            <button type="button" className="btn btn-icon" title={t("audit.view")} aria-label={t("audit.view")} onClick={() => { setSel(a); setOpen(true); }}>
+                              <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"><path d="M1.2 8s2.4-4.6 6.8-4.6S14.8 8 14.8 8s-2.4 4.6-6.8 4.6S1.2 8 1.2 8Z" /><circle cx="8" cy="8" r="2.1" /></svg>
+                            </button>
                             {canUndoEntry(items, i) && (
                               <button type="button" className="btn" onClick={() => void undo(a)}>{t("audit.undo")}</button>
                             )}
