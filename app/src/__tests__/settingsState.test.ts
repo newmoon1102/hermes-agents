@@ -12,6 +12,7 @@ const base: AppSettings = {
   schedulesEnabled: true, theme: "system", backend: "api", cliMode: "readOnly", cliPath: "",
   contextBudgetTokens: 150000, webFetchEnabled: true, webSearchEnabled: true, notifyTasks: true, taskCache1h: true,
   shellSandbox: false, sandboxEngine: "docker", sandboxImage: "", sandboxNetwork: false, sandboxMemoryMb: 1024,
+  provider: "anthropic", fptBaseUrl: "https://mkp-api.fptcloud.com", fptModel: "Llama-3.3-70B-Instruct",
 };
 
 describe("settings validation", () => {

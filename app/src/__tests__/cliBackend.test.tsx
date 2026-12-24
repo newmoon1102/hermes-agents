@@ -22,7 +22,7 @@ describe("Settings backend section", () => {
   it("renders_backend_section_with_api_default", async () => {
     settingsIpc(null);
     render(<SettingsScreen onSaved={() => undefined} />);
-    expect(await screen.findByRole("radio", { name: /API Anthropic/ })).toBeChecked();
+    expect(await screen.findByRole("radio", { name: /^API \(Anthropic hoặc FPT/ })).toBeChecked();
     expect(screen.getByRole("radio", { name: "Claude Code CLI" })).not.toBeChecked();
     expect(screen.queryByRole("button", { name: "Kiểm tra Claude Code" })).toBeNull();
   });

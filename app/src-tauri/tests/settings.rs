@@ -264,3 +264,51 @@ fn sandbox_validation_table() {
         assert!(check(false, "docker", "", mb).unwrap_err().1.starts_with("sandboxMemoryMb"), "{mb}");
     }
 }
+
+#[test]
+fn fpt_defaults_fill_old_files_and_round_trip() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("settings.json");
+    std::fs::write(&p, OLD_FILE).unwrap();
+    let mut s = load(&p);
+    assert_eq!(s.anthropic_model, "claude-sonnet-5-5", "the file was read, not replaced by defaults");
+    for x in [&s, &default_settings()] {
+        assert_eq!((x.provider, x.fpt_base_url.as_str(), x.fpt_model.as_str()), (Provider::Anthropic, "https://mkp-api.fptcloud.com", "Llama-3.3-70B-Instruct"));
+    }
+    (s.provider, s.fpt_base_url, s.fpt_model) = (Provider::Fpt, "https://mkp-api.fptcloud.jp/v1".into(), "QwQ-32B".into());
+    save(&p, &s).unwrap();
+    let j: serde_json::Value = serde_json::from_slice(&std::fs::read(&p).unwrap()).unwrap();
+    assert_eq!((&j["provider"], &j["fptBaseUrl"], &j["fptModel"]), (&"fpt".into(), &"https://mkp-api.fptcloud.jp/v1".into(), &"QwQ-32B".into()));
+    assert_eq!(serde_json::to_value(load(&p)).unwrap(), j);
+}
+
+#[test]
+fn fpt_base_url_and_model_are_validated_with_either_provider() {
+    let check = |provider, url: &str, model: &str| {
+        let mut s = default_settings();
+        (s.provider, s.fpt_base_url, s.fpt_model) = (provider, url.into(), model.into());
+        validate(&s).map_err(|e| (e.code, e.message))
+    };
+    let at_limit = format!("https://h.vn/{}", "a".repeat(200 - 13));
+    let too_long = format!("{at_limit}a");
+    let m = "Llama-3.3-70B-Instruct";
+    for p in [Provider::Anthropic, Provider::Fpt] {
+        for ok in ["https://mkp-api.fptcloud.com", "https://mkp-api.fptcloud.jp/v1", "https://h.vn:8443/a/b/", "http://127.0.0.1:4000", "http://localhost/v1", at_limit.as_str()] {
+            assert_eq!(check(p, ok, m), Ok(()), "{ok}");
+        }
+        for bad in [
+            "", " ", "mkp-api.fptcloud.com", "ftp://h.vn", "https://", "https:///v1", "http://h.vn", "http://127.0.0.1.evil.vn", "http://localhost.evil.vn", "http://127.0.0.1@evil.vn",
+            "https://u:p@h.vn", "https://u@h.vn", "https://h.vn?x=1", "https://h.vn/v1?x=1", "https://h.vn/#f", "https://h.vn#f", "https://h.vn:0", "https://h.vn:", "https://h.vn:65536",
+            "https://h.vn:+80", "https://h.vn:80:80", "https://h.vn/a b", "https://h.vn/a\nb", "https://h.vn\\@evil.vn", "https://h.vn/../x", "https://h.vn/%2e", "https://-h.vn", "https://h..vn", "https://[::1]",
+            " https://h.vn", "https://h.vn ", too_long.as_str(),
+        ] {
+            let (code, msg) = check(p, bad, m).expect_err(bad);
+            assert!(code == ErrorCode::EConfig && msg.starts_with("fptBaseUrl"), "{bad:?}: {msg}");
+        }
+        for bad in ["", " ", "a b", "a;b", "a\nb", "mô-hình", "a".repeat(101).as_str()] {
+            let (code, msg) = check(p, "https://h.vn", bad).unwrap_err();
+            assert!(code == ErrorCode::EConfig && msg.starts_with("fptModel"), "{bad:?}: {msg}");
+        }
+        assert_eq!(check(p, "https://h.vn", &"a".repeat(100)), Ok(()));
+    }
+}

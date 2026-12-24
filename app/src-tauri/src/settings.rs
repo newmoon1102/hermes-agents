@@ -42,6 +42,11 @@ pub fn validate(s: &AppSettings) -> CmdResult<()> {
     if am.is_empty() || am.len() > 100 || !am.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':' | '@')) {
         return Err(err(ErrorCode::EConfig, "anthropicModel is empty or has invalid characters"));
     }
+    // Checked whichever provider is selected, so a bad value is never saved.
+    validate_fpt_base(&s.fpt_base_url)?;
+    if !crate::commands::agent::model_ok(&s.fpt_model) {
+        return Err(err(ErrorCode::EConfig, "fptModel is empty or has invalid characters"));
+    }
     for r in &s.allowed_roots {
         validate_root(Path::new(r))?;
     }
@@ -63,6 +68,40 @@ pub fn validate(s: &AppSettings) -> CmdResult<()> {
     }
     if s.cli_path.chars().count() > 500 || s.cli_path.contains(['\0', '\n', '\r']) {
         return Err(err(ErrorCode::EConfig, "cliPath must be at most 500 characters with no NUL or newline"));
+    }
+    Ok(())
+}
+
+/// FPT base URL: `https://host[:port][/path]`, plain http only for this machine. The API key is sent there, so user
+/// info, query, fragment, escapes and `.`/`..` segments are refused.
+pub fn validate_fpt_base(url: &str) -> CmdResult<()> {
+    let bad = |why: &str| Err(err(ErrorCode::EConfig, format!("fptBaseUrl {why}")));
+    if url.len() > 200 {
+        return bad("must be at most 200 characters");
+    }
+    let (https, rest) = match (url.strip_prefix("https://"), url.strip_prefix("http://")) {
+        (Some(r), _) => (true, r),
+        (_, Some(r)) => (false, r),
+        _ => return bad("must start with https://"),
+    };
+    let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let (host, port) = match authority.split_once(':') {
+        Some((h, p)) => (h, Some(p)),
+        None => (authority, None),
+    };
+    let label_ok = |l: &str| !l.is_empty() && !l.starts_with('-') && !l.ends_with('-') && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    if !host.split('.').all(label_ok) {
+        return bad("has no valid host name");
+    }
+    if port.is_some_and(|p| !p.bytes().all(|b| b.is_ascii_digit()) || p.parse::<u16>().map_or(true, |n| n == 0)) {
+        return bad("has an invalid port");
+    }
+    if !https && !matches!(host, "127.0.0.1" | "localhost") {
+        return bad("must use https (http is only allowed for 127.0.0.1 and localhost)");
+    }
+    let path_ok = path.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '-' | '_' | '~')) && !path.split('/').any(|seg| matches!(seg, "." | ".."));
+    if !path_ok {
+        return bad("has an invalid path (no query, fragment or special characters)");
     }
     Ok(())
 }

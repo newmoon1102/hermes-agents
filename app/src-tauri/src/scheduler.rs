@@ -6,10 +6,9 @@
 use crate::agent::approval::Approvals;
 use crate::agent::{run_agent, AgentEnv, AgentEvent, AgentSink, RunHandle, RunKind, RunParams, RunSummary};
 use crate::anthropic::AnthropicConfig;
-use crate::commands::agent::{model_ok, TauriSink};
+use crate::commands::agent::{api_key_for, run_model, TauriSink};
 use crate::error::{err, CmdResult};
 use crate::model::*;
-use crate::secrets;
 use crate::state::AppState;
 use crate::store::schedules::{next_run, ScheduleStore};
 use crate::util::Clock;
@@ -222,11 +221,8 @@ pub fn launch_scheduled(app: &AppHandle, s: &Schedule) -> CmdResult<ScheduledRun
     if settings.backend == Backend::ClaudeCode {
         return launch_scheduled_cli(app, s, settings);
     }
-    let key = secrets::get(SecretSlotName::AnthropicKey).ok_or_else(|| err(ErrorCode::EConfig, "no API key"))?;
-    let model = settings.anthropic_model.clone();
-    if !model_ok(&model) {
-        return Err(err(ErrorCode::EConfig, "model name is empty or has invalid characters"));
-    }
+    let key = api_key_for(&settings)?;
+    let model = run_model(&settings, None)?;
     let run_id = uuid::Uuid::new_v4().to_string();
     let session_id = uuid::Uuid::new_v4().to_string();
     let env = AgentEnv {

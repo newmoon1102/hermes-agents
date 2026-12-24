@@ -9,6 +9,7 @@ import { TaskCard, type TaskActions } from "../components/TaskCard";
 import { TaskError, TaskForm } from "../components/TaskForm";
 import { useNotifyDenied, type TasksStore } from "../hooks/useTasks";
 import { t, toCommandError, type ViKey } from "../i18n/vi";
+import { defaultModelOf } from "../state/composerOptions";
 import { columns, FILTERS, folderOptions, isActive, matches, type TaskColumn, type TaskFilter } from "../state/tasks";
 import { TaskDetail } from "./TaskDetail";
 import "../styles/tasks.css";
@@ -159,7 +160,7 @@ export function TasksScreen({ store, settings, onSettings, onOpenTask, openTaskI
   const chosen = folders.some((f) => f.path === folder) ? folder : ""; // its last task may be archived by now
   const inFolder = all.filter((x) => chosen === "" || x.workspace === chosen);
   const cli = settings?.backend === "claudeCode";
-  const defaultModel = cli ? null : settings?.anthropicModel ?? null; // the CLI picks its own default
+  const defaultModel = cli ? null : settings ? defaultModelOf(settings) : null; // the CLI picks its own default
   const actions: TaskActions = {
     onOpen: onOpenTask && ((task) => { clear(); setConfirming(false); onOpenTask(task); }),
     onContinue: onContinueInChat,

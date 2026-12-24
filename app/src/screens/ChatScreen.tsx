@@ -11,20 +11,21 @@ import { useComposerOptions } from "../hooks/useComposerOptions";
 import { useLoad } from "../hooks/useLoad";
 import { useStickToEnd } from "../hooks/useStickToEnd";
 import { t } from "../i18n/vi";
-import type { AppSettings, Backend, CommandError, SkillInfo } from "../api/types";
+import type { AppSettings, Backend, CommandError, Provider, SkillInfo } from "../api/types";
 import { pendingCallId } from "../state/agent";
 import { autoGrow } from "../state/autoGrow";
+import { defaultModelOf, modelPresets, modelProvider } from "../state/composerOptions";
 import { complete, filterSkills, parseInvocation, slashQuery } from "../state/slash";
 import { cacheStats, cacheText } from "../state/usage";
 
 /** `detail` marker of the backend (WORKSPACE_NOT_ALLOWED in commands/agent.rs); not text for the user. */
 const WORKSPACE_NOT_ALLOWED = "workspace_not_allowed";
 
-function errorText(e: CommandError, backend: Backend): string {
+function errorText(e: CommandError, backend: Backend, provider: Provider): string {
   if (e.code === "E_AUTH" && backend === "claudeCode") return t("chat.cliLogin");
   if (e.code === "E_CONFIG" && backend === "claudeCode") return t("chat.cliConfigError", { message: e.message });
   if (e.code === "E_CONFIG" && e.detail === WORKSPACE_NOT_ALLOWED) return t("chat.folderNotAllowed");
-  if (e.code === "E_CONFIG" || e.code === "E_AUTH") return t("chat.noKey");
+  if (e.code === "E_CONFIG" || e.code === "E_AUTH") return t(provider === "fpt" ? "chat.noKeyFpt" : "chat.noKey");
   return t("chat.errorBubble", { message: e.message });
 }
 
@@ -293,7 +294,7 @@ export function ChatScreen(
             emptyContent={<ChatWelcome onPick={pickExample} />}
             endContent={cache && <p className="muted" data-testid="cache-line">{cacheText(cache)}</p>}
             describeError={(e) => ({
-              text: errorText(e, backend),
+              text: errorText(e, backend, modelProvider(settings)),
               detail: e.detail && e.detail !== WORKSPACE_NOT_ALLOWED ? e.detail : null,
             })}
           />
@@ -389,7 +390,9 @@ export function ChatScreen(
           <ComposerOptions
             choice={choice}
             roots={settings.allowedRoots}
-            defaultModel={settings.anthropicModel}
+            provider={modelProvider(settings)}
+            models={modelPresets(settings)}
+            defaultModel={defaultModelOf(settings)}
             disabled={running}
             onOpen={() => setDismissed(draft)} // the skill list would lie under the menu
             onDone={() => inputRef.current?.focus()}

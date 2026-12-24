@@ -4,7 +4,7 @@ use chrono::{DateTime, Local, TimeZone};
 use hermes_companion_lib::commands::settings::add_workspace;
 use hermes_companion_lib::commands::tasks::{stop_all_tasks, stop_task, submit_task};
 use hermes_companion_lib::error::CmdResult;
-use hermes_companion_lib::model::{Backend, ErrorCode};
+use hermes_companion_lib::model::{Backend, ErrorCode, Provider};
 use hermes_companion_lib::state::AppState;
 use hermes_companion_lib::tasks::{can_transition, TaskControl, TaskInput, TaskLimits, TaskPermission, TaskRecord, TaskStatus, TaskStore, TaskWaiting, TaskWaitingKind, TASK_CLI_NO_SHELL};
 use serde_json::json;
@@ -157,6 +157,22 @@ fn model_and_skill_names_are_checked() {
     i.skill = Some("demo".into());
     let t = e.save(&i).unwrap();
     assert_eq!((t.model.as_deref(), t.skill.as_deref()), (Some("claude-opus-5-5"), Some("demo")));
+}
+
+/// `vendor/model` names exist on the FPT gateway only; the other backends keep refusing them.
+#[test]
+fn a_model_name_with_a_slash_is_accepted_for_the_fpt_provider_only() {
+    let e = env();
+    let mut i = e.input();
+    i.model = Some("vendor/Model-1".into());
+    let with = |provider, backend| {
+        let mut s = e.st.settings();
+        (s.provider, s.backend) = (provider, backend);
+        e.st.tasks.save_draft(&i, "user", &s, e.st.skills.as_ref()).map(|t| t.model).map_err(|x| x.code)
+    };
+    assert_eq!(with(Provider::Fpt, Backend::Api), Ok(Some("vendor/Model-1".into())));
+    assert_eq!(with(Provider::Anthropic, Backend::Api), Err(ErrorCode::EConfig));
+    assert_eq!(with(Provider::Fpt, Backend::ClaudeCode), Err(ErrorCode::EConfig));
 }
 
 // ---------------------------------------------------------------- store

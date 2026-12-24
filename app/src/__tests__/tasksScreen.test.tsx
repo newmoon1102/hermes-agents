@@ -382,7 +382,7 @@ describe("Task form", () => {
 describe("reasonText", () => {
   it("is null for a normal end and readable otherwise", () => {
     expect(reasonText("end_turn")).toBeNull();
-    expect(reasonText("error:E_AUTH")).toBe("Khóa API Anthropic bị từ chối.");
+    expect(reasonText("error:E_AUTH")).toBe("Khóa API bị từ chối.");
     expect(reasonText("error:refusal")).toBe("Lý do dừng: error:refusal");
     expect(reasonText("constructor")).toBe("Lý do dừng: constructor");
   });

@@ -12,7 +12,7 @@ use crate::agent::{check_invoked_skill, input_tokens, run_agent, to_wire, AgentE
 use crate::cli::spawn::is_valid_cli_session_id;
 use crate::cli::stream::mask_secrets;
 use crate::cli::{run_cli_recorded, CliEnv, RecordedRun};
-use crate::commands::agent::{model_ok, session_busy, settings_for_workspace, stop_run};
+use crate::commands::agent::{model_ok, run_model, session_busy, settings_for_workspace, stop_run};
 use crate::error::{err, redact, CmdResult};
 use crate::fs_guard::is_within;
 use crate::model::{AppSettings, Backend, CommandError, ErrorCode, RunState};
@@ -241,10 +241,7 @@ impl Inner {
             return self.prepare_cli(t, settings, previous_stop);
         }
         settings.max_tool_rounds = t.limits.max_rounds;
-        let model = t.model.clone().unwrap_or_else(|| settings.anthropic_model.clone());
-        if !model_ok(&model) {
-            return Err(err(ErrorCode::EConfig, "model name is empty or has invalid characters"));
-        }
+        let model = run_model(&settings, t.model.as_deref())?;
         let mut env = self.host.env(settings)?;
         // "Allow for this session" lasts for this run only: neither a chat on the same session nor a re-run inherits it.
         env.session_allow = Arc::new(SessionAllow::new());

@@ -1,8 +1,8 @@
 // Pure logic of the background tasks screen: list updates, columns, filters and the form's checks.
-import type { AgentApprovalEvent, AgentQuestionEvent, CommandError, TaskInput, TaskPermission, TaskRecord, TaskStatus, TaskUpdateEvent, TaskWaiting } from "../api/types";
+import type { AgentApprovalEvent, AgentQuestionEvent, CommandError, Provider, TaskInput, TaskPermission, TaskRecord, TaskStatus, TaskUpdateEvent, TaskWaiting } from "../api/types";
 import { errorText, t, type ViKey } from "../i18n/vi";
 import type { AgentEventAction, ChatItem } from "./agent";
-import { baseName, isModelId, MODEL_PRESETS } from "./composerOptions";
+import { baseName, isModelIdFor, MODEL_PRESETS } from "./composerOptions";
 
 // ---- List ----
 
@@ -213,9 +213,9 @@ export interface TaskDraft {
 export type TaskField = "title" | "request" | "doneWhen" | "workspace" | "customModel" | "permission" | "rounds" | "minutes" | "tokens";
 export type TaskFormErrors = Partial<Record<TaskField, string>>;
 
-export function toDraft(task: TaskRecord | null, roots: string[]): TaskDraft {
+export function toDraft(task: TaskRecord | null, roots: string[], presets: readonly string[] = MODEL_PRESETS): TaskDraft {
   const model = task?.model ?? "";
-  const listed = model === "" || (MODEL_PRESETS as readonly string[]).includes(model);
+  const listed = model === "" || presets.includes(model);
   return {
     title: task?.title ?? "", request: task?.request ?? "", doneWhen: task?.doneWhen ?? "",
     workspace: task?.workspace ?? (roots.length === 1 ? roots[0] : ""),
@@ -231,7 +231,7 @@ export function toDraft(task: TaskRecord | null, roots: string[]): TaskDraft {
 const length = (s: string) => [...s.trim()].length;
 
 /** With the CLI: no shell, and only the time limit counts (it has no round limit and reports usage at the end). */
-export function validateTask(d: TaskDraft, roots: string[], cli = false): TaskFormErrors {
+export function validateTask(d: TaskDraft, roots: string[], cli = false, provider: Provider = "anthropic"): TaskFormErrors {
   const errors: TaskFormErrors = {};
   if (length(d.title) === 0) errors.title = t("tasks.invalid.title");
   if (length(d.request) === 0) errors.request = t("tasks.invalid.request");
@@ -241,7 +241,9 @@ export function validateTask(d: TaskDraft, roots: string[], cli = false): TaskFo
   }
   if (d.workspace === "") errors.workspace = t("tasks.invalid.workspace");
   else if (!roots.includes(d.workspace)) errors.workspace = t("tasks.error.workspace");
-  if (d.model === OTHER_MODEL && !isModelId(d.customModel.trim())) errors.customModel = t("composer.badModel");
+  if (d.model === OTHER_MODEL && !isModelIdFor(provider, d.customModel.trim())) {
+    errors.customModel = t(provider === "fpt" ? "composer.badModelFpt" : "composer.badModel");
+  }
   if (cli && d.permission === "edit_and_run") errors.permission = t("tasks.invalid.cliNoShell");
   for (const k of cli ? (["minutes"] as const) : (["rounds", "minutes", "tokens"] as const)) {
     const { min, max } = RANGES[k];

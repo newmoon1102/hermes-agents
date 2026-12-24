@@ -1,6 +1,6 @@
 //! Background task commands. The `*_task` functions hold the logic over `AppState`, so tests need no Tauri.
 
-use super::agent::{anthropic_key, api_env, session_busy, InboxSink, TauriSink};
+use super::agent::{api_env, api_key_for, session_busy, InboxSink, TauriSink};
 use crate::agent::{AgentEnv, AgentSink};
 use crate::cli::CliEnv;
 use crate::error::{err, CmdResult};
@@ -26,7 +26,8 @@ impl TaskHost for AppTaskHost {
     }
 
     fn env(&self, settings: AppSettings) -> CmdResult<AgentEnv> {
-        Ok(api_env(&self.0, settings, anthropic_key()?, None))
+        let key = api_key_for(&settings)?;
+        Ok(api_env(&self.0, settings, key, None))
     }
 
     fn cli_env(&self) -> CmdResult<CliEnv> {

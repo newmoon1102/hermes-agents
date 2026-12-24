@@ -1,5 +1,5 @@
-//! Secrets in the OS keychain (keyring 4.x), with read-only env-var fallback (ANTHROPIC_API_KEY).
-//! No function returns a secret to the UI; `get` is for the Rust Anthropic client only.
+//! Secrets in the OS keychain (keyring 4.x), with read-only env-var fallback (see `env_var`).
+//! No function returns a secret to the UI; `get` is for the Rust HTTP clients only.
 
 use crate::error::{err, CmdResult};
 use crate::model::*;

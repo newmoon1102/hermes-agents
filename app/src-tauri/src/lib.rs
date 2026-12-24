@@ -4,6 +4,7 @@ pub mod audit;
 pub mod cli;
 pub mod commands;
 pub mod error;
+pub mod fpt;
 pub mod fs_guard;
 pub mod library;
 pub mod model;
