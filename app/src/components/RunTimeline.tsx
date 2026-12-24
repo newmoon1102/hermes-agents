@@ -78,7 +78,7 @@ export function RunTimeline({ run, onApprove, onAnswer, emptyContent, endContent
             <p className={labelled.has(it.id) ? "msg-role" : "msg-role visually-hidden"}>
               {user ? t("chat.role.user") : t("chat.role.assistant")}
             </p>
-            <MessageText text={it.text} />
+            <MessageText text={it.text} markdown={!user} />
           </article>
         );
       })}
