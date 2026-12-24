@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { installIpc } from "../test/ipc";
 import { AuditScreen, canUndoEntry } from "../screens/AuditScreen";
@@ -39,5 +39,18 @@ describe("AuditScreen agent actions", () => {
       expect(await screen.findByText(label)).toBeInTheDocument();
     }
     expect(screen.queryByRole("button", { name: "Hoàn tác" })).toBeNull();
+  });
+});
+
+describe("AuditScreen detail button", () => {
+  it("is an icon button: the name comes from aria-label and title, it shows an icon and no visible text, and it opens the detail", async () => {
+    installIpc((cmd) => (cmd === "audit_list" ? { items: [e("id0", "agent_write", { blockRef: null })], total: 1, path: "p" } : null));
+    render(<AuditScreen />);
+    const btn = await screen.findByRole("button", { name: "Xem chi tiết" });
+    expect(btn).toHaveAttribute("title", "Xem chi tiết");
+    expect(btn.querySelector("svg")).not.toBeNull();
+    expect(btn.textContent?.trim()).toBe("");
+    fireEvent.click(btn);
+    expect(await screen.findByText("Chi tiết")).toBeInTheDocument();
   });
 });
