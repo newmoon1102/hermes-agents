@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 export interface ChipOption {
   key: string;
@@ -36,6 +36,7 @@ export function ChipMenu(
   const chipRef = useRef<HTMLButtonElement | null>(null);
   const listRef = useRef<HTMLUListElement | null>(null);
   const [active, setActive] = useState(0);
+  const [hang, setHang] = useState<number | null>(null);
   const activeIdx = Math.min(active, options.length - 1);
   const hasFooter = Boolean(footer);
   const closeRef = useRef(onClose);
@@ -52,6 +53,15 @@ export function ChipMenu(
     return () => document.removeEventListener("mousedown", outside);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+
+  // The right-hand menu opens above the whole card, but hangs from its own button: its right edge lines up with the button's.
+  useLayoutEffect(() => {
+    if (!open || align !== "right") return setHang(null);
+    const card = rootRef.current?.closest(".composer");
+    const chip = chipRef.current;
+    if (!card || !chip) return setHang(null);
+    setHang(Math.max(0, card.getBoundingClientRect().right - chip.getBoundingClientRect().right));
+  }, [open, align]);
 
   useEffect(() => {
     if (open) listRef.current?.children[activeIdx]?.scrollIntoView?.({ block: "nearest" });
@@ -115,6 +125,7 @@ export function ChipMenu(
       {open && (
         <div
           className="option-popup"
+          style={hang === null ? undefined : { right: hang }}
           tabIndex={-1} // a click on plain text focuses the popup, not an ancestor outside it, which would close the menu
         >
           {header}

@@ -141,6 +141,7 @@
 .composer-options { grid-column: 1; grid-row: 2; display: flex; align-items: center; gap: 0.25rem; min-width: 0; padding: 0.2rem 0 0.5rem 0.6rem; }
 .chip-menu { min-width: 0; }
 /* A long folder name gives way before the model name does. */
+/* The model menu hangs from its own button (right edges aligned, see ChipMenu); the folder menu hangs from the card. */
 .chip-menu-right { flex: 0 1 auto; max-width: 55%; }
 .option-chip { display: flex; align-items: center; gap: 0.4rem; max-width: 100%; padding: 0.2rem 0.5rem; font: inherit; font-size: 0.9rem; color: var(--muted); border: 0; border-radius: 8px; background: transparent; cursor: pointer; }
 .option-chip svg { flex: none; }
@@ -151,7 +152,7 @@
 .option-popup { position: absolute; bottom: calc(100% + 0.3rem); z-index: 6; display: flex; flex-direction: column; width: min(24rem, 100%); max-height: min(24rem, 60vh); border: 1px solid var(--border); border-radius: 12px; background: var(--surface); box-shadow: 0 4px 18px rgb(0 0 0 / 0.2); overflow: hidden; }
 .option-popup:focus-visible { outline: none; }
 .chip-menu-left .option-popup { left: 0.4rem; }
-.chip-menu-right .option-popup { right: auto; left: 0.4rem; width: min(20rem, 100%); }
+.chip-menu-right .option-popup { right: 0; left: auto; width: 20rem; max-width: calc(100% - 0.8rem); }
 .option-header { flex: none; display: flex; flex-direction: column; margin: 0; padding: 0.5rem 0.9rem; max-height: 6rem; overflow-y: auto; border-bottom: 1px solid var(--border); font-size: 0.8rem; color: var(--muted); }
 .option-header .path { color: var(--text); }
 .option-list { flex: 0 1 auto; min-height: 3.5rem; list-style: none; margin: 0; padding: 0.3rem; overflow-y: auto; }
