@@ -78,6 +78,15 @@ describe("composer options: helpers", () => {
 });
 
 describe("composer options: folder", () => {
+  it("sends a message with no working folder at all: nothing blocks it and the request carries no folder", async () => {
+    const ipc = await open({ allowedRoots: [] });
+    expect(folderChip()).toHaveTextContent("Chọn thư mục");
+    expect(screen.queryByRole("alert")).toBeNull();
+    const req = await send(ipc);
+    expect(req.text).toBe("xin chào");
+    expect(req.workspace).toBeUndefined();
+  });
+
   it("shows a single folder by name with its full path, and sends it with the default model", async () => {
     const ipc = await open({ allowedRoots: [A] });
     fireEvent.click(folderChip());
