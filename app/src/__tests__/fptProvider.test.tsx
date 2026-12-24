@@ -81,8 +81,16 @@ describe("FPT provider: Settings", () => {
     expect(select).toHaveAccessibleDescription(/Claude Code CLI bỏ qua/);
     const notes = screen.getByRole("list", { name: /Cần biết khi dùng FPT/ });
     expect(notes).toHaveTextContent(/nội dung file agent đọc và kết quả công cụ được gửi tới FPT.*chưa được kiểm chứng.*Không có bộ nhớ đệm/);
+    // One model field for every provider: its value and suggestions follow the provider.
+    expect(screen.getAllByLabelText("Mô hình")).toHaveLength(1);
+    expect(screen.queryByText("Mô hình Claude")).toBeNull();
+    fireEvent.change(select, { target: { value: "anthropic" } });
+    const claude = screen.getByLabelText<HTMLInputElement>("Mô hình");
+    expect(claude).toHaveValue("claude-opus-5-5");
+    expect([...claude.list!.options].map((o) => o.value)).toEqual([...MODEL_PRESETS]);
+    fireEvent.change(select, { target: { value: "fpt" } });
     expect(screen.getByLabelText("Địa chỉ API của FPT")).toHaveValue("https://mkp-api.fptcloud.com");
-    const model = screen.getByLabelText<HTMLInputElement>("Mô hình FPT");
+    const model = screen.getByLabelText<HTMLInputElement>("Mô hình");
     expect(model).toHaveValue("Llama-3.3-70B-Instruct");
     expect([...model.list!.options].map((o) => o.value)).toEqual(FPT_MODELS);
     fireEvent.change(model, { target: { value: "QwQ-32B" } });
@@ -121,7 +129,7 @@ describe("FPT provider: Settings", () => {
   it("refuses a bad URL and model, and keeps them visible after switching to Anthropic", async () => {
     const { ipc, select } = await open(fpt(), stored);
     fireEvent.change(screen.getByLabelText("Địa chỉ API của FPT"), { target: { value: "http://a.example" } });
-    fireEvent.change(screen.getByLabelText("Mô hình FPT"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("Mô hình"), { target: { value: "" } });
     fireEvent.change(select, { target: { value: "anthropic" } });
     expect(screen.queryByLabelText("Địa chỉ API của FPT")).toBeNull();
     save();
@@ -129,7 +137,7 @@ describe("FPT provider: Settings", () => {
     await waitFor(() => expect(url).toHaveFocus());
     expect(url).toBeInvalid();
     expect(url).toHaveAccessibleDescription(/Nhập địa chỉ dạng https/);
-    expect(screen.getByLabelText("Mô hình FPT")).toBeInvalid();
+    expect(screen.getByLabelText("Mô hình")).toBeInvalid();
     expect(ipc.count("settings_save")).toBe(0);
   });
 });

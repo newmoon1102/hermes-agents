@@ -33,7 +33,7 @@ describe("App scrolling", () => {
     render(<App />);
     const main = screen.getByRole("main");
     fireEvent.click(screen.getByRole("button", { name: "Cài đặt" }));
-    await screen.findByLabelText("Mô hình Claude");
+    await screen.findByLabelText("Mô hình");
     main.scrollTop = 500;
     fireEvent.click(screen.getByRole("button", { name: "Phiên" }));
     expect(main.scrollTop).toBe(0);
@@ -48,12 +48,12 @@ describe("App scrolling", () => {
     fireEvent.keyDown(nav, { key: "PageDown" });
     expect(main.scrollTop).toBe(0);
     fireEvent.click(nav);
-    await screen.findByLabelText("Mô hình Claude");
+    await screen.findByLabelText("Mô hình");
     fireEvent.keyDown(nav, { key: "PageDown" });
     expect(main.scrollTop).toBe(700);
     fireEvent.keyDown(nav, { key: "PageUp" });
     expect(main.scrollTop).toBe(0);
-    fireEvent.keyDown(screen.getByLabelText("Mô hình Claude"), { key: "PageDown" });
+    fireEvent.keyDown(screen.getByLabelText("Mô hình"), { key: "PageDown" });
     expect(main.scrollTop).toBe(0);
   });
 
