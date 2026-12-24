@@ -164,6 +164,8 @@ export function SettingsScreen({ onSaved }: Props) {
         <p className="muted">{t("settings.apiKeyHint")}</p>
         <p className="muted">{t("settings.apiKeyOnlyApi")}</p>
         <SecretField slot="anthropicKey" label={t("settings.anthropicKey")} status={secrets} onChanged={setSecrets} onError={setSaveError} />
+        <p className="muted">{t("settings.fptKeyHint")}</p>
+        <SecretField slot="fptKey" label={t("settings.fptKey")} status={secrets} onChanged={setSecrets} onError={setSaveError} />
         <p className="muted">{t("settings.braveKeyHint")}</p>
         <SecretField slot="braveKey" label={t("settings.braveKey")} status={secrets} onChanged={setSecrets} onError={setSaveError} />
       </fieldset>
@@ -212,7 +214,7 @@ export function SettingsScreen({ onSaved }: Props) {
         </fieldset>
 
         <fieldset>
-          <legend>{t("settings.section.provider")}</legend>
+          <legend>{t("settings.section.claude")}</legend>
           <Field id={ids.provider} label={t("settings.provider")}>
             <select id={ids.provider} value={fpt ? "fpt" : "anthropic"} aria-describedby={`${ids.provider}-hint`}
               onChange={(e) => set("provider", e.target.value as Provider)}>
@@ -229,8 +231,6 @@ export function SettingsScreen({ onSaved }: Props) {
                 <li>{t("settings.fptNoteMissing")}</li>
                 <li>{t("settings.fptNoteContext")}</li>
               </ul>
-              <p className="muted">{t("settings.fptKeyHint")}</p>
-              <SecretField slot="fptKey" label={t("settings.fptKey")} status={secrets} onChanged={setSecrets} onError={setSaveError} />
               <Field id={ids.fptUrl} label={t("settings.fptBaseUrl")} error={fieldErrors.fptBaseUrl}>
                 <input id={ids.fptUrl} type="url" autoComplete="off" spellCheck={false} value={draft.fptBaseUrl}
                   onChange={(e) => set("fptBaseUrl", e.target.value)}
@@ -248,10 +248,6 @@ export function SettingsScreen({ onSaved }: Props) {
               </Field>
             </>
           )}
-        </fieldset>
-
-        <fieldset>
-          <legend>{t("settings.section.claude")}</legend>
           <Field id={ids.model} label={t("settings.anthropicModel")} error={fieldErrors.anthropicModel}>
             <input id={ids.model} type="text" value={draft.anthropicModel} onChange={(e) => set("anthropicModel", e.target.value)}
               aria-invalid={fieldErrors.anthropicModel ? true : undefined} />

@@ -82,7 +82,7 @@ export const vi = {
   // Settings
   "settings.title": "Cài đặt",
   "settings.firstRun": "Lần đầu sử dụng: nhập khóa API {provider} và thêm ít nhất một thư mục làm việc.",
-  "settings.section.claude": "Claude",
+  "settings.section.claude": "Mô hình",
   "settings.section.backend": "Backend",
   "settings.backend.api": "API (Anthropic hoặc FPT Smart Cloud)",
   "settings.backend.claudeCode": "Claude Code CLI",
@@ -100,7 +100,6 @@ export const vi = {
   "settings.cliWarning":
     "Ở chế độ Claude Code, ứng dụng không duyệt từng lệnh gọi công cụ và không kiểm soát đường dẫn ngoài thư mục làm việc và danh sách công cụ. Chế độ cho phép sửa tệp sẽ để CLI sửa tệp trong các thư mục đó mà không hỏi. Hook và plugin trong cài đặt cá nhân (user) của bạn vẫn chạy, kể cả khi chạy theo lịch; chỉ cài đặt của dự án và MCP bị bỏ qua. Hãy đăng nhập bằng lệnh `claude` trong terminal; ứng dụng không bao giờ thấy token đăng nhập.",
   "settings.apiKeyOnlyApi": "Khóa này chỉ được dùng bởi backend API.",
-  "settings.section.provider": "Nhà cung cấp mô hình (API)",
   "settings.provider": "Nhà cung cấp",
   "settings.provider.anthropic": "Anthropic",
   "settings.provider.fpt": "FPT Smart Cloud",

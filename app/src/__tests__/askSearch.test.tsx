@@ -1,5 +1,5 @@
 import { emit } from "@tauri-apps/api/event";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { ApprovalCard } from "../components/ApprovalCard";
 import { QuestionCard } from "../components/QuestionCard";
@@ -201,8 +201,7 @@ describe("Settings: Brave key and web search", () => {
     const input = await screen.findByLabelText("Khóa API Brave Search (chỉ ghi)");
     expect(input).toHaveAttribute("type", "password");
     fireEvent.change(input, { target: { value: "BSA-secret" } });
-    const buttons = screen.getAllByRole("button", { name: "Lưu khóa" });
-    fireEvent.click(buttons[1]);
+    fireEvent.click(within(input.closest<HTMLElement>(".field")!).getByRole("button", { name: "Lưu khóa" }));
     await waitFor(() => expect(h.count("secret_set")).toBe(1));
     expect(h.last("secret_set")?.args).toEqual({ slot: "braveKey", value: "BSA-secret" });
     await waitFor(() => expect(input).toHaveValue(""));
