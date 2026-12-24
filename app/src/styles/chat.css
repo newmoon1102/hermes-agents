@@ -34,6 +34,13 @@
 .chat-latest { position: absolute; left: 50%; bottom: 0.75rem; transform: translateX(-50%); border-radius: 999px; font-size: 0.9rem; box-shadow: 0 2px 10px rgb(0 0 0 / 0.2); }
 
 .chat-welcome { text-align: center; }
+.chat-setup { display: flex; flex-direction: column; gap: 0.25rem; text-align: left; padding: 0.75rem 1rem; margin: 0 auto 1.25rem; max-width: 36rem; border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: 10px; background: var(--surface-2); }
+.chat-setup-title { font-size: 0.9rem; }
+.chat-setup-row { display: flex; align-items: center; gap: 0.75rem; padding: 0.4rem 0; }
+.chat-setup-icon { flex: none; width: 1.9rem; height: 1.9rem; border-radius: 50%; border: 2px solid var(--accent); display: inline-flex; align-items: center; justify-content: center; color: var(--accent); background: var(--surface); }
+.chat-setup-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.chat-setup-text .muted { font-size: 0.85rem; }
+.chat-setup-row .btn { flex: none; }
 .chat-welcome h2 { font-size: 1.4rem; margin: 0; }
 .chat-welcome p { margin: 0.25rem 0 1.25rem; }
 .chat-examples { list-style: none; margin: 0 auto; padding: 0; display: flex; flex-direction: column; gap: 0.5rem; max-width: 30rem; }
