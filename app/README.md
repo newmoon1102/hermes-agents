@@ -18,7 +18,7 @@ not connected to, any Hermes server or Nous Research software.
 | Tasks ("Giao việc") | Background tasks with limits, queue, approvals, OS notifications, `assign_task`; also on the CLI backend | #18, #19 |
 | Prompt caching | Stable and tail system blocks, 1-hour lifetime for tasks, cache hit rate display | #20 |
 | Shell sandbox | Optional Docker/Podman container for `run_command`, off by default | #21 |
-| FPT Smart Cloud | Settings "Nhà cung cấp mô hình (API)": pick FPT Smart Cloud (OpenAI-style Chat Completions) instead of Anthropic for the API backend | this change |
+| FPT Smart Cloud | Settings "Nhà cung cấp mô hình (API)": pick FPT Smart Cloud (OpenAI-style Chat Completions) instead of Anthropic for the API backend | #23 |
 
 Everything above was tested only against mock servers, fake CLIs and fake container engines on Linux; see "Not verified" at the end.
 
@@ -32,7 +32,7 @@ Everything above was tested only against mock servers, fake CLIs and fake contai
 - **Inbox / Audit**: import proposals (`learning-reviewer`, `skill-curator`), review diffs, apply with backup and undo.
 - **Background tasks**: the "Giao việc" tab runs tasks on their own (read-only, edit, or edit and run commands), with limits, a queue, OS notifications and a hit-rate badge; the chat agent can assign tasks (`assign_task`, always behind an approval card). See "Tasks".
 - **Sub agents**: `run_agents` runs up to 4 small agents in parallel. See "Sub agents".
-- **Two backends**: the Anthropic API loop (default) or the Claude Code CLI. See "Claude Code CLI backend".
+- **Backends and providers**: the API loop (default) talks to Anthropic or, if you choose it in Settings, to FPT Smart Cloud (see "FPT Smart Cloud provider"); or use the Claude Code CLI (see "Claude Code CLI backend").
 - **Optional shell sandbox**: run commands in a Docker/Podman container instead of on your machine. See "Security model".
 
 ## Run
@@ -41,7 +41,7 @@ cd app
 npm install
 npm run tauri dev
 ```
-Then open Settings, paste your Anthropic API key (stored in the OS keychain, or set `ANTHROPIC_API_KEY`), and **add at least one workspace folder**. Without a workspace folder the file and shell tools refuse to run. Folders can also be added from the chat (next section).
+Then open Settings, paste your Anthropic API key (stored in the OS keychain, or set `ANTHROPIC_API_KEY`); to use FPT Smart Cloud instead, pick it under "Nhà cung cấp mô hình (API)" and add its key (or set `FPT_API_KEY`), and **add at least one workspace folder**. Without a workspace folder the file and shell tools refuse to run. Folders can also be added from the chat (next section).
 
 ## Working folder and model under the chat box
 Two buttons under the message box apply to the next messages you send:
@@ -93,7 +93,7 @@ Every API request has three cache breakpoints (5-minute lifetime): the last clie
 Settings, section "Nhà cung cấp mô hình (API)", chooses which service the **API backend** talks to: Anthropic (default) or FPT Smart Cloud AI Marketplace. It applies to Chat, tasks, schedules, sub agents and the context summary. The Claude Code CLI backend ignores it. Provider, base URL and model are read once when a run starts.
 - **Key**: type it in Settings (stored in the OS keychain slot `fptKey`, never in settings, logs or events), or set `FPT_API_KEY`. Each provider's key is required only while that provider is selected.
 - **Endpoint**: `POST {base}/chat/completions` with `Authorization: Bearer <key>`; default base `https://mkp-api.fptcloud.com` (editable; `https` only, `http` for localhost). The default model is `Llama-3.3-70B-Instruct`; the model chips list FPT models while FPT is selected.
-- **Behaviour**: the app translates its Anthropic-shaped history to OpenAI messages and tool calls (`src/fpt.rs`). Not sent to FPT: prompt caching, thinking blocks, Anthropic server search (Brave `web_search` and `web_fetch` still work), images (replaced by a short note). Replies are capped at 8192 tokens.
+- **Behaviour**: the app translates its Anthropic-shaped history to OpenAI messages and tool calls (`src/fpt.rs`). Not sent to FPT: prompt caching, thinking blocks, Anthropic server search (Brave `web_search` and `web_fetch` still work), images (replaced by a short note). Replies are capped at 8192 tokens. Tool calling depends on the FPT model you pick: the public docs show it only for `/v1/responses`, so try a read-only task first and switch model if the agent never calls a tool.
 - **Privacy**: the conversation, file contents the agent reads and tool results go to FPT Smart Cloud instead of Anthropic.
 
 ## Security model
@@ -152,4 +152,4 @@ Last full runs (Linux container, before the Windows trial): `cargo test --no-fai
 ## Migration note
 Old versions chatted with a Hermes server and read `HERMES_HOME`. Those screens (Tasks, Cron, Sessions, Skills, Memory from Hermes) and settings were removed; an old `settings.json` still loads (unknown fields are ignored). Previous Hermes data is not imported.
 
-Environment variable for the API key: it is now `ANTHROPIC_API_KEY` (it was `HERMES_COMPANION_ANTHROPIC_KEY`). The old name is still read as a read-only fallback when `ANTHROPIC_API_KEY` is not set, but please rename it.
+Environment variables for keys: `FPT_API_KEY` (FPT Smart Cloud), `BRAVE_API_KEY` (Brave search). For the Anthropic key, the name is now `ANTHROPIC_API_KEY` (it was `HERMES_COMPANION_ANTHROPIC_KEY`). The old name is still read as a read-only fallback when `ANTHROPIC_API_KEY` is not set, but please rename it.
