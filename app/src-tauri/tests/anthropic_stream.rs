@@ -120,7 +120,7 @@ async fn start(mode: Mode) -> (AnthropicConfig, Mock) {
     tokio::spawn(async move {
         axum::serve(listener, app).await.unwrap();
     });
-    let cfg = AnthropicConfig { base: format!("http://127.0.0.1:{port}"), connect_timeout: Duration::from_secs(5), idle_timeout: Duration::from_secs(5) };
+    let cfg = AnthropicConfig { provider: hermes_companion_lib::model::Provider::Anthropic, fpt_base: String::new(), base: format!("http://127.0.0.1:{port}"), connect_timeout: Duration::from_secs(5), idle_timeout: Duration::from_secs(5) };
     (cfg, mock)
 }
 
@@ -244,7 +244,7 @@ async fn redirects_are_refused() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let cfg = AnthropicConfig { base: format!("http://127.0.0.1:{port}"), connect_timeout: Duration::from_secs(5), idle_timeout: Duration::from_secs(5) };
+    let cfg = AnthropicConfig { provider: hermes_companion_lib::model::Provider::Anthropic, fpt_base: String::new(), base: format!("http://127.0.0.1:{port}"), connect_timeout: Duration::from_secs(5), idle_timeout: Duration::from_secs(5) };
     let e = stream_turn(&cfg, "k", &req(msgs()), &CollectSink::default()).await.unwrap_err();
     assert_eq!(e.code, ErrorCode::EHttp);
 }
@@ -261,7 +261,7 @@ async fn idle_stream_times_out() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let cfg = AnthropicConfig { base: format!("http://127.0.0.1:{port}"), connect_timeout: Duration::from_secs(5), idle_timeout: Duration::from_millis(300) };
+    let cfg = AnthropicConfig { provider: hermes_companion_lib::model::Provider::Anthropic, fpt_base: String::new(), base: format!("http://127.0.0.1:{port}"), connect_timeout: Duration::from_secs(5), idle_timeout: Duration::from_millis(300) };
     let e = stream_turn(&cfg, "k", &req(msgs()), &CollectSink::default()).await.unwrap_err();
     assert_eq!(e.code, ErrorCode::ETimeout);
 }

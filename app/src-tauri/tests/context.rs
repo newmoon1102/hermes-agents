@@ -158,7 +158,7 @@ async fn fixture_s(replies: Vec<Reply>, seed: Vec<Value>, summary: Option<Reply>
         sessions.save(SESSION, "seed", "claude-opus-5-5", &seed).unwrap();
     }
     let env = AgentEnv {
-        cfg: AnthropicConfig { base: format!("http://127.0.0.1:{port}"), connect_timeout: Duration::from_secs(5), idle_timeout: Duration::from_secs(10) },
+        cfg: AnthropicConfig { provider: hermes_companion_lib::model::Provider::Anthropic, fpt_base: String::new(), base: format!("http://127.0.0.1:{port}"), connect_timeout: Duration::from_secs(5), idle_timeout: Duration::from_secs(10) },
         key: FAKE_KEY.to_string(),
         settings,
         agent_home: home.clone(),

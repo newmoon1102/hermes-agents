@@ -4,7 +4,7 @@ import type { AppSettings, CommandError, TaskPermission, TaskRecord } from "../a
 import { useLoad } from "../hooks/useLoad";
 import type { TasksStore } from "../hooks/useTasks";
 import { t, toCommandError, type ViKey } from "../i18n/vi";
-import { baseName, MODEL_PRESETS } from "../state/composerOptions";
+import { baseName, defaultModelOf, modelPresets, modelProvider } from "../state/composerOptions";
 import { addRoot } from "../state/settings";
 import { knownTaskError, OTHER_MODEL, RANGES, toDraft, toInput, validateTask, type TaskDraft, type TaskField } from "../state/tasks";
 import { ErrorPanel } from "./ErrorPanel";
@@ -49,7 +49,8 @@ export function TaskForm({ initial, settings, onSettings, run, onDone, onCancel 
   const uid = useId();
   const roots = settings.allowedRoots;
   const cli = settings.backend === "claudeCode";
-  const [d, setD] = useState<TaskDraft>(() => toDraft(initial, roots));
+  const provider = modelProvider(settings);
+  const [d, setD] = useState<TaskDraft>(() => toDraft(initial, roots, modelPresets(settings)));
   const [id, setId] = useState<string | null>(initial?.id ?? null);
   const [tried, setTried] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -58,7 +59,7 @@ export function TaskForm({ initial, settings, onSettings, run, onDone, onCancel 
   const [pickError, setPickError] = useState<CommandError | null>(null);
   const skills = useLoad(skillsList, []);
   const formRef = useRef<HTMLFormElement>(null);
-  const errors = tried > 0 ? validateTask(d, roots, cli) : {};
+  const errors = tried > 0 ? validateTask(d, roots, cli, provider) : {};
   const latest = useRef(settings);
   latest.current = settings;
 
@@ -72,7 +73,7 @@ export function TaskForm({ initial, settings, onSettings, run, onDone, onCancel 
   const save = async (assign: boolean) => {
     if (busyRef.current) return;
     setError(null);
-    if (Object.keys(validateTask(d, roots, cli)).length > 0) {
+    if (Object.keys(validateTask(d, roots, cli, provider)).length > 0) {
       setTried((n) => n + 1);
       return;
     }
@@ -165,8 +166,8 @@ export function TaskForm({ initial, settings, onSettings, run, onDone, onCancel 
             <div className="field">
               <label htmlFor={`${uid}-model`}>{t("composer.model")}</label>
               <select id={`${uid}-model`} value={d.model} onChange={(e) => set({ model: e.target.value })}>
-                <option value="">{cli ? t("tasks.form.cliModel") : t("composer.defaultModel", { model: settings.anthropicModel })}</option>
-                {MODEL_PRESETS.map((m) => <option key={m} value={m}>{m}</option>)}
+                <option value="">{cli ? t("tasks.form.cliModel") : t("composer.defaultModel", { model: defaultModelOf(settings) })}</option>
+                {modelPresets(settings).map((m) => <option key={m} value={m}>{m}</option>)}
                 <option value={OTHER_MODEL}>{t("composer.otherModel")}</option>
               </select>
             </div>

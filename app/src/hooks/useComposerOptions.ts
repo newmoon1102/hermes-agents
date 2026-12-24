@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { settingsGet, workspacePick } from "../api/commands";
 import type { AppSettings, CommandError } from "../api/types";
 import { toCommandError } from "../i18n/vi";
-import { effectiveWorkspace, isModelId, MODEL_KEY, readChoice, WORKSPACE_KEY, writeChoice } from "../state/composerOptions";
+import { effectiveWorkspace, isModelIdFor, MODEL_KEYS, modelProvider, readChoice, WORKSPACE_KEY, writeChoice } from "../state/composerOptions";
 import { addRoot } from "../state/settings";
 
 export interface ComposerChoice {
@@ -18,7 +18,11 @@ export interface ComposerChoice {
 
 export function useComposerOptions(settings: AppSettings | null, onSettings?: (s: AppSettings) => void): ComposerChoice {
   const [storedFolder, setStoredFolder] = useState(() => readChoice(WORKSPACE_KEY));
-  const [storedModel, setStoredModel] = useState(() => readChoice(MODEL_KEY));
+  const [storedModels, setStoredModels] = useState(() => ({
+    anthropic: readChoice(MODEL_KEYS.anthropic), fpt: readChoice(MODEL_KEYS.fpt),
+  }));
+  const provider = modelProvider(settings);
+  const storedModel = storedModels[provider];
   const latest = useRef(settings);
   latest.current = settings;
 
@@ -27,8 +31,8 @@ export function useComposerOptions(settings: AppSettings | null, onSettings?: (s
     writeChoice(WORKSPACE_KEY, path ?? "");
   };
   const setModel = (model: string | null) => {
-    setStoredModel(model ?? "");
-    writeChoice(MODEL_KEY, model ?? "");
+    setStoredModels((m) => ({ ...m, [provider]: model ?? "" }));
+    writeChoice(MODEL_KEYS[provider], model ?? "");
   };
   const addFolder = async () => {
     try {
@@ -47,7 +51,7 @@ export function useComposerOptions(settings: AppSettings | null, onSettings?: (s
 
   return {
     workspace: effectiveWorkspace(storedFolder, settings?.allowedRoots ?? []),
-    model: isModelId(storedModel) ? storedModel : null,
+    model: isModelIdFor(provider, storedModel) ? storedModel : null,
     setWorkspace, setModel, addFolder,
   };
 }

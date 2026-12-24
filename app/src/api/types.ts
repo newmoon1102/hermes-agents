@@ -13,6 +13,8 @@ export interface AppInfo {
 export type Theme = "system" | "light" | "dark";
 export type Backend = "api" | "claudeCode";
 export type CliMode = "readOnly" | "acceptEdits";
+/** API provider of the API backend; the Claude Code CLI backend ignores it. */
+export type Provider = "anthropic" | "fpt";
 export type SandboxEngine = "docker" | "podman";
 export interface CliCheck { found: boolean; path: string | null; version: string | null; message: string | null; }
 export interface AppSettings {
@@ -39,10 +41,13 @@ export interface AppSettings {
   sandboxImage: string;          // default "" (required when shellSandbox is on)
   sandboxNetwork: boolean;       // default false (no network in the container)
   sandboxMemoryMb: number;       // default 1024, 128..=16384
+  provider: Provider;            // default "anthropic"
+  fptBaseUrl: string;            // default "https://mkp-api.fptcloud.com"
+  fptModel: string;              // default "Llama-3.3-70B-Instruct"
 }
-export type SecretSlotName = "anthropicKey" | "braveKey";
+export type SecretSlotName = "anthropicKey" | "braveKey" | "fptKey";
 export interface SecretSlot { present: boolean; storage: "keychain" | "env" | "none"; }
-export interface SecretStatus { anthropicKey: SecretSlot; braveKey: SecretSlot; }
+export interface SecretStatus { anthropicKey: SecretSlot; braveKey: SecretSlot; fptKey: SecretSlot; }
 
 // ---- Agent run ----
 export type RunState = "connecting" | "streaming" | "awaitingApproval" | "awaitingInput" | "done" | "stopped" | "error";

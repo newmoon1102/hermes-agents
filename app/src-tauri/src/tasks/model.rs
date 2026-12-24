@@ -1,7 +1,7 @@
 //! Task types (JSON: camelCase fields, snake_case enum values), input validation and the transition table.
 
 use crate::agent::{check_invoked_skill, SkillStore};
-use crate::commands::agent::{model_ok, settings_for_workspace, WORKSPACE_NOT_ALLOWED};
+use crate::commands::agent::{model_ok_for, settings_for_workspace, WORKSPACE_NOT_ALLOWED};
 use crate::error::{err, CmdResult};
 use crate::model::{AppSettings, Backend, ErrorCode};
 use serde::{Deserialize, Serialize};
@@ -249,7 +249,7 @@ pub fn validate_input(input: &TaskInput, settings: &AppSettings, skills: &dyn Sk
     check_workspace(settings, &input.workspace)?;
     check_permission(settings, input.permission)?;
     let model = non_blank(&input.model);
-    if model.as_deref().is_some_and(|m| !model_ok(m)) {
+    if model.as_deref().is_some_and(|m| !model_ok_for(settings, m)) {
         return Err(err(ErrorCode::EConfig, "model name has invalid characters"));
     }
     let skill = non_blank(&input.skill);

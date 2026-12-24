@@ -32,6 +32,12 @@ pub enum CliMode { #[default] ReadOnly, AcceptEdits }
 pub struct CliCheck { pub found: bool, pub path: Option<String>, pub version: Option<String>, pub message: Option<String> }
 
 fn d_model() -> String { "claude-opus-5-5".to_string() }
+fn d_fpt_base() -> String { "https://mkp-api.fptcloud.com".to_string() }
+fn d_fpt_model() -> String { "Llama-3.3-70B-Instruct".to_string() }
+
+/// Which model service the API backend talks to (the Claude Code CLI backend ignores it).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)] #[serde(rename_all = "camelCase")]
+pub enum Provider { #[default] Anthropic, Fpt }
 fn d_true() -> bool { true }
 fn d_shell_timeout() -> u32 { 60 }
 fn d_max_rounds() -> u32 { 25 }
@@ -46,6 +52,12 @@ fn d_sandbox_memory() -> u32 { 1024 }
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
   #[serde(default = "d_model")] pub anthropic_model: String,
+  /// API provider of the API backend: Anthropic (default) or FPT Smart Cloud (OpenAI-style Chat Completions).
+  #[serde(default)] pub provider: Provider,
+  /// Base URL of FPT Smart Cloud AI Marketplace (the app appends `/chat/completions`).
+  #[serde(default = "d_fpt_base")] pub fpt_base_url: String,
+  /// Default model name used with the FPT provider.
+  #[serde(default = "d_fpt_model")] pub fpt_model: String,
   /// User workspace folders the agent may read and write.
   #[serde(default)] pub allowed_roots: Vec<String>,
   #[serde(default = "d_true")] pub shell_enabled: bool,
@@ -83,13 +95,13 @@ pub struct AppSettings {
   #[serde(default)] pub cli_path: String }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]
-pub enum SecretSlotName { AnthropicKey, BraveKey }
+pub enum SecretSlotName { AnthropicKey, BraveKey, FptKey }
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]
 pub enum SecretStorage { Keychain, Env, None }
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
 pub struct SecretSlot { pub present: bool, pub storage: SecretStorage }
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
-pub struct SecretStatus { pub anthropic_key: SecretSlot, pub brave_key: SecretSlot }
+pub struct SecretStatus { pub anthropic_key: SecretSlot, pub brave_key: SecretSlot, pub fpt_key: SecretSlot }
 
 // ---- Agent runs (contract sections 2 and 4) ----
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]

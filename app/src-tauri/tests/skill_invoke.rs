@@ -60,7 +60,7 @@ async fn fixture() -> Fix {
     let skills = Arc::new(MemSkillStore::default());
     let audit = Arc::new(hermes_companion_lib::audit::AuditLog::new(home.join("audit").join("audit.jsonl")));
     let env = AgentEnv {
-        cfg: AnthropicConfig { base: format!("http://127.0.0.1:{port}"), connect_timeout: Duration::from_secs(5), idle_timeout: Duration::from_secs(10) },
+        cfg: AnthropicConfig { provider: hermes_companion_lib::model::Provider::Anthropic, fpt_base: String::new(), base: format!("http://127.0.0.1:{port}"), connect_timeout: Duration::from_secs(5), idle_timeout: Duration::from_secs(10) },
         key: "sk-ant-FAKEKEY-0123456789".into(),
         settings: default_settings(),
         agent_home: home,

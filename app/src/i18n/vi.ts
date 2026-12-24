@@ -54,14 +54,14 @@ export const vi = {
 
   // Error messages by code
   "errors.E_CONFIG": "Cấu hình chưa hợp lệ. Kiểm tra khóa API và thư mục làm việc trong Cài đặt.",
-  "errors.E_UNREACHABLE": "Không kết nối được tới api.anthropic.com. Kiểm tra mạng.",
+  "errors.E_UNREACHABLE": "Không kết nối được tới máy chủ của nhà cung cấp mô hình. Kiểm tra mạng.",
   "errors.E_TIMEOUT": "Quá thời gian chờ phản hồi.",
-  "errors.E_AUTH": "Khóa API Anthropic bị từ chối.",
+  "errors.E_AUTH": "Khóa API bị từ chối.",
   "errors.E_BUSY": "Dịch vụ đang bận hoặc đã chạm giới hạn tốc độ. Thử lại sau giây lát.",
   "errors.E_HTTP": "Dịch vụ trả về lỗi HTTP.",
   "errors.E_PROTOCOL": "Phản hồi không đúng định dạng mong đợi.",
   "errors.E_KEYCHAIN":
-    "Không dùng được Keychain của hệ điều hành. Có thể đặt khóa bằng biến môi trường ANTHROPIC_API_KEY.",
+    "Không dùng được Keychain của hệ điều hành. Có thể đặt khóa bằng biến môi trường ANTHROPIC_API_KEY (Anthropic) hoặc FPT_API_KEY (FPT Smart Cloud).",
   "errors.E_NOT_FOUND": "Không tìm thấy.",
   "errors.E_PATH_DENIED":
     "Đường dẫn bị từ chối (ngoài thư mục làm việc được phép). Thêm thư mục trong Cài đặt nếu cần.",
@@ -81,10 +81,10 @@ export const vi = {
 
   // Settings
   "settings.title": "Cài đặt",
-  "settings.firstRun": "Lần đầu sử dụng: nhập khóa API Anthropic và thêm ít nhất một thư mục làm việc.",
+  "settings.firstRun": "Lần đầu sử dụng: nhập khóa API {provider} và thêm ít nhất một thư mục làm việc.",
   "settings.section.claude": "Claude",
   "settings.section.backend": "Backend",
-  "settings.backend.api": "API Anthropic (khóa API)",
+  "settings.backend.api": "API (Anthropic hoặc FPT Smart Cloud)",
   "settings.backend.claudeCode": "Claude Code CLI",
   "settings.backend.legend": "Nguồn mô hình",
   "settings.cliMode": "Chế độ Claude Code",
@@ -100,6 +100,26 @@ export const vi = {
   "settings.cliWarning":
     "Ở chế độ Claude Code, ứng dụng không duyệt từng lệnh gọi công cụ và không kiểm soát đường dẫn ngoài thư mục làm việc và danh sách công cụ. Chế độ cho phép sửa tệp sẽ để CLI sửa tệp trong các thư mục đó mà không hỏi. Hook và plugin trong cài đặt cá nhân (user) của bạn vẫn chạy, kể cả khi chạy theo lịch; chỉ cài đặt của dự án và MCP bị bỏ qua. Hãy đăng nhập bằng lệnh `claude` trong terminal; ứng dụng không bao giờ thấy token đăng nhập.",
   "settings.apiKeyOnlyApi": "Khóa này chỉ được dùng bởi backend API.",
+  "settings.section.provider": "Nhà cung cấp mô hình (API)",
+  "settings.provider": "Nhà cung cấp",
+  "settings.provider.anthropic": "Anthropic",
+  "settings.provider.fpt": "FPT Smart Cloud",
+  "settings.providerHint":
+    "Áp dụng cho Trò chuyện, việc được giao, lịch chạy, agent phụ và phần tóm tắt ngữ cảnh. Chỉ cần khóa của nhà cung cấp đang chọn. Backend Claude Code CLI bỏ qua mục này.",
+  "settings.fptNotes": "Cần biết khi dùng FPT Smart Cloud",
+  "settings.fptNoteData": "Nội dung trò chuyện, nội dung file agent đọc và kết quả công cụ được gửi tới FPT Smart Cloud, không gửi tới Anthropic.",
+  "settings.fptNoteTools": "Khả năng gọi công cụ (đọc, sửa file, chạy lệnh) tùy từng model và chưa được kiểm chứng.",
+  "settings.fptNoteMissing": "Không có bộ nhớ đệm lời nhắc, phần suy nghĩ và tìm kiếm web của Anthropic. Tìm web bằng khóa Brave và tải trang web vẫn dùng được.",
+  "settings.fptNoteContext": "Nếu model có cửa sổ ngữ cảnh nhỏ, hãy giảm Ngân sách ngữ cảnh trong mục Công cụ và giới hạn.",
+  "settings.fptKey": "Khóa API FPT Smart Cloud (chỉ ghi)",
+  "settings.fptKeyHint":
+    "Khóa được lưu trong Keychain của hệ điều hành và không bao giờ hiển thị lại. Có thể dùng biến môi trường FPT_API_KEY thay thế. Chi phí tính theo tài khoản FPT của bạn.",
+  "settings.fptBaseUrl": "Địa chỉ API của FPT",
+  "settings.fptBaseUrlHint": "Mặc định: https://mkp-api.fptcloud.com. Ứng dụng tự thêm /chat/completions vào sau địa chỉ này.",
+  "settings.fptModel": "Mô hình FPT",
+  "settings.fptModelHint": "Chọn trong gợi ý hoặc nhập tên model khác. Khóa có thể chỉ dùng được với một số model.",
+  "settings.invalidFptBaseUrl":
+    "Nhập địa chỉ dạng https://máy-chủ[:cổng][/đường-dẫn], tối đa 200 ký tự, không có tên đăng nhập, ? hay #. Chỉ dùng http cho localhost hoặc 127.0.0.1.",
   "settings.section.secrets": "Khóa bí mật",
   "settings.section.workspace": "Thư mục làm việc",
   "settings.section.tools": "Công cụ và giới hạn",
@@ -116,7 +136,7 @@ export const vi = {
   "settings.anthropicModel": "Mô hình Claude",
   "settings.anthropicKey": "Khóa API Anthropic (chỉ ghi)",
   "settings.apiKeyHint":
-    "Khóa được lưu trong Keychain của hệ điều hành và không bao giờ hiển thị lại. Có thể dùng biến môi trường ANTHROPIC_API_KEY thay thế. Tin nhắn được gửi tới api.anthropic.com và tính phí theo tài khoản Anthropic của bạn.",
+    "Khóa được lưu trong Keychain của hệ điều hành và không bao giờ hiển thị lại. Có thể dùng biến môi trường ANTHROPIC_API_KEY thay thế. Khi dùng nhà cung cấp Anthropic, tin nhắn được gửi tới api.anthropic.com và tính phí theo tài khoản Anthropic của bạn.",
   "settings.braveKey": "Khóa API Brave Search (chỉ ghi)",
   "settings.braveKeyHint":
     "Tùy chọn. Có khóa: agent tìm web bằng Brave Search, từ khóa gửi tới api.search.brave.com và mỗi lần tìm đều hỏi bạn duyệt. Có thể dùng biến môi trường BRAVE_API_KEY thay thế.",
@@ -156,7 +176,7 @@ export const vi = {
   "settings.webFetchEnabled": "Cho phép agent tải nội dung trang web (mỗi lần tải đều hỏi bạn duyệt)",
   "settings.webSearchEnabled": "Cho phép agent tìm kiếm web",
   "settings.webSearchNote":
-    "Không có khóa Brave: dùng tìm kiếm của Anthropic, không cần duyệt (từ khóa đi cùng cuộc trò chuyện tới Anthropic). Lịch chạy tự động không dùng tìm kiếm web.",
+    "Không có khóa Brave: dùng tìm kiếm của Anthropic, không cần duyệt (từ khóa đi cùng cuộc trò chuyện tới Anthropic). Với FPT Smart Cloud: chỉ tìm được khi có khóa Brave. Lịch chạy tự động không dùng tìm kiếm web.",
   "settings.schedulesEnabled": "Bật lịch chạy tự động (chỉ đọc, không cần duyệt)",
   "settings.connectTimeout": "Thời gian chờ kết nối (giây)",
   "settings.streamIdle": "Thời gian chờ luồng (giây)",
@@ -203,6 +223,7 @@ export const vi = {
     "Đang dùng Claude Code CLI: ứng dụng không hiện thẻ duyệt từng thao tác và không bảo vệ đường dẫn ngoài thư mục làm việc. Ở chế độ cho phép sửa tệp, CLI có thể sửa tệp mà không hỏi. Hook và plugin cá nhân của bạn vẫn chạy.",
   "chat.cliLogin": "Claude Code chưa đăng nhập. Hãy chạy lệnh `claude` trong terminal để đăng nhập, rồi thử lại.",
   "chat.cliConfigError": "Không chạy được Claude Code: {message}",
+  "chat.noKeyFpt": "Chưa có khóa API FPT Smart Cloud, hoặc khóa không dùng được với model này. Vào Cài đặt để kiểm tra khóa.",
   "chat.noKey": "Chưa có khóa API. Vào Cài đặt để nhập khóa Anthropic.",
   "chat.folderNotAllowed": "Thư mục làm việc đã chọn không còn trong danh sách được phép. Hãy chọn lại dưới khung nhập.",
   "composer.options": "Tùy chọn cho yêu cầu",
@@ -219,6 +240,7 @@ export const vi = {
   "composer.otherModel": "Khác…",
   "composer.customModel": "Tên model",
   "composer.apply": "Áp dụng",
+  "composer.badModelFpt": "Tên model gồm 1-100 ký tự: chữ không dấu, số và . - _ : @ /",
   "composer.badModel": "Tên model gồm 1-100 ký tự: chữ không dấu, số và . - _ : @",
   "chat.noRoots": "Chưa có thư mục làm việc. Thêm thư mục trong Cài đặt để agent đọc/ghi file.",
   "chat.sessionsFailed": "Không tải được danh sách phiên.",

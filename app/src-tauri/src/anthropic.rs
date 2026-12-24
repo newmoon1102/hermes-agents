@@ -1,5 +1,6 @@
 //! Anthropic Messages API client (raw HTTP + SSE; there is no official Rust SDK).
-//! Talks only to `https://api.anthropic.com`, refuses redirects, and sends the key as a sensitive
+//! With `Provider::Fpt` in the config, `stream_turn` and `summarize` hand over to `fpt.rs`; everything else here
+//! talks only to `https://api.anthropic.com`, refuses redirects, and sends the key as a sensitive
 //! header. `stream_turn` streams one assistant turn: `text_delta` chunks go to the sink, while
 //! `tool_use`, `thinking` and `redacted_thinking` blocks are accumulated and returned unchanged so the
 //! caller can replay them. Reference: POST /v1/messages with `stream: true`; events `message_start`,
@@ -24,6 +25,9 @@ pub const MAX_TOKENS: u32 = 64_000;
 #[derive(Debug, Clone)]
 pub struct AnthropicConfig {
     pub base: String,
+    /// Which service `stream_turn` and `summarize` talk to; `Fpt` goes through `fpt.rs` with `fpt_base`.
+    pub provider: Provider,
+    pub fpt_base: String,
     pub connect_timeout: Duration,
     pub idle_timeout: Duration,
 }
@@ -32,6 +36,8 @@ impl AnthropicConfig {
     pub fn from_settings(s: &AppSettings) -> Self {
         AnthropicConfig {
             base: API_BASE.to_string(),
+            provider: s.provider,
+            fpt_base: s.fpt_base_url.trim().trim_end_matches('/').to_string(),
             connect_timeout: Duration::from_secs(s.connect_timeout_secs.max(1) as u64),
             idle_timeout: Duration::from_secs(s.stream_idle_timeout_secs.max(1) as u64),
         }
@@ -189,6 +195,9 @@ pub struct Summary {
 
 /// One non-tool request whose reply text is collected and returned; nothing is shown to the user.
 pub async fn summarize(cfg: &AnthropicConfig, key: &str, model: &str, system: &str, user_text: &str, max_tokens: u32) -> CmdResult<Summary> {
+    if cfg.provider == Provider::Fpt {
+        return crate::fpt::summarize(cfg, key, model, system, user_text, max_tokens).await;
+    }
     let body = build_summary_body(model, system, user_text, max_tokens);
     let r = send_body(cfg, key, &body, &NullSink).await.map_err(|e| redact_error(e, Some(key)))?;
     let text = r
@@ -263,6 +272,9 @@ fn map_status(status: u16, body: &str) -> CommandError {
 /// (seq restarts at 1 per turn; the run loop renumbers). Errors are returned already redacted and are
 /// NOT emitted: the caller decides. Cancellation = dropping the future (the HTTP stream closes).
 pub async fn stream_turn(cfg: &AnthropicConfig, key: &str, req: &TurnRequest, sink: &dyn AgentSink) -> CmdResult<TurnResult> {
+    if cfg.provider == Provider::Fpt {
+        return crate::fpt::stream_turn(cfg, key, req, sink).await;
+    }
     stream_inner(cfg, key, req, sink).await.map_err(|e| redact_error(e, Some(key)))
 }
 

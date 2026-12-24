@@ -1,8 +1,8 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import type { CommandError } from "../api/types";
+import type { CommandError, Provider } from "../api/types";
 import type { ComposerChoice } from "../hooks/useComposerOptions";
 import { t } from "../i18n/vi";
-import { baseName, isModelId, MODEL_PRESETS } from "../state/composerOptions";
+import { baseName, isModelIdFor } from "../state/composerOptions";
 import { ChipMenu, type ChipOption } from "./ChipMenu";
 
 // Prefixes keep folder paths and model ids apart from the action rows.
@@ -14,9 +14,12 @@ const VALUE = "v:";
 
 /** Row under the input card: working folder on the left, model on the right. */
 export function ComposerOptions(
-  { choice, roots, defaultModel, disabled, onOpen, onDone }: {
+  { choice, roots, provider, models, defaultModel, disabled, onOpen, onDone }: {
     choice: ComposerChoice;
     roots: string[];
+    provider: Provider;
+    /** Models of that provider offered in the menu. */
+    models: readonly string[];
     defaultModel: string;
     disabled: boolean;
     /** A menu is about to open. */
@@ -42,7 +45,7 @@ export function ComposerOptions(
     if (disabled) setMenu(null);
   }, [disabled]);
 
-  const isPreset = model !== null && (MODEL_PRESETS as readonly string[]).includes(model);
+  const isPreset = model !== null && models.includes(model);
   const isCustom = model !== null && !isPreset;
 
   const close = () => {
@@ -110,7 +113,7 @@ export function ComposerOptions(
   const applyCustom = (ev: FormEvent) => {
     ev.preventDefault();
     const id = custom.trim();
-    if (!isModelId(id)) {
+    if (!isModelIdFor(provider, id)) {
       setCustomBad(true);
       customRef.current?.focus();
       return;
@@ -131,7 +134,7 @@ export function ComposerOptions(
   ];
   const modelOptions: ChipOption[] = [
     { key: DEFAULT, label: t("composer.defaultModel", { model: defaultModel }), selected: model === null },
-    ...MODEL_PRESETS.map((m) => ({ key: VALUE + m, label: m, selected: m === model })),
+    ...models.map((m) => ({ key: VALUE + m, label: m, selected: m === model })),
     { key: OTHER, label: t("composer.otherModel"), selected: isCustom, action: true },
   ];
   const shownModel = model ?? defaultModel;
@@ -193,7 +196,7 @@ export function ComposerOptions(
               />
               <button type="submit" className="btn">{t("composer.apply")}</button>
             </div>
-            {customBad && <p id={`${customId}-err`} className="field-error" role="alert">{t("composer.badModel")}</p>}
+            {customBad && <p id={`${customId}-err`} className="field-error" role="alert">{t(provider === "fpt" ? "composer.badModelFpt" : "composer.badModel")}</p>}
           </form>
         )}
         onToggle={toggleModel}

@@ -488,7 +488,7 @@ async fn agent_loop_on_file_stores_persists_reloads_and_injects() {
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
     let env = AgentEnv {
-        cfg: AnthropicConfig { base: format!("http://127.0.0.1:{port}"), connect_timeout: Duration::from_secs(5), idle_timeout: Duration::from_secs(10) },
+        cfg: AnthropicConfig { provider: hermes_companion_lib::model::Provider::Anthropic, fpt_base: String::new(), base: format!("http://127.0.0.1:{port}"), connect_timeout: Duration::from_secs(5), idle_timeout: Duration::from_secs(10) },
         key: "sk-ant-FAKEKEY-store-test".into(),
         settings: default_settings(),
         agent_home: home.clone(),

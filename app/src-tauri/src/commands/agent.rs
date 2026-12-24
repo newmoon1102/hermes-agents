@@ -45,6 +45,30 @@ pub fn model_ok(m: &str) -> bool {
     !m.is_empty() && m.len() <= 100 && m.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':' | '@'))
 }
 
+/// Model names accepted for a run with these settings. FPT's gateway also uses names with a `/` (`vendor/model`).
+pub fn model_ok_for(settings: &AppSettings, m: &str) -> bool {
+    if settings.backend == Backend::Api && settings.provider == Provider::Fpt {
+        model_ok(&m.replace('/', "_"))
+    } else {
+        model_ok(m)
+    }
+}
+
+/// The model of an API run: the explicit one when given, else the default of the selected provider.
+pub fn run_model(settings: &AppSettings, explicit: Option<&str>) -> CmdResult<String> {
+    let default = match settings.provider {
+        Provider::Anthropic => &settings.anthropic_model,
+        Provider::Fpt => &settings.fpt_model,
+    };
+    // A Claude id saved (in a task, say) before the provider was switched is not an FPT model: use the default.
+    let explicit = explicit.filter(|m| !m.trim().is_empty()).filter(|m| settings.provider == Provider::Anthropic || !m.trim().to_ascii_lowercase().starts_with("claude-"));
+    let model = explicit.unwrap_or(default);
+    if !model_ok_for(settings, model) {
+        return Err(err(ErrorCode::EConfig, "model name is empty or has invalid characters"));
+    }
+    Ok(model.to_string())
+}
+
 /// Brave key for a run. Only a keychain that exists but cannot be read fails the run; an absent key or a platform
 /// without a secret store means "no Brave key" (the run falls back to Anthropic's server search tool).
 pub fn brave_key_for_run(web_search: bool, lookup: impl FnOnce() -> CmdResult<Option<String>>) -> CmdResult<Option<String>> {
@@ -95,9 +119,23 @@ pub fn api_env(app: &AppHandle, settings: AppSettings, key: String, brave_key: O
     }
 }
 
-/// The Anthropic key of a run, or the error that tells the user to add one.
-pub fn anthropic_key() -> CmdResult<String> {
-    secrets::get(SecretSlotName::AnthropicKey).ok_or_else(|| err(ErrorCode::EConfig, "No Anthropic API key. Add one in Settings or set ANTHROPIC_API_KEY."))
+/// The API key of a run: the key of the selected provider (the other provider's key is never read), or the error
+/// that tells the user to add one.
+pub fn api_key_for(settings: &AppSettings) -> CmdResult<String> {
+    api_key_with(settings, secrets::get)
+}
+
+/// [`api_key_for`] over any key lookup (test seam).
+pub fn api_key_with(settings: &AppSettings, lookup: impl FnOnce(SecretSlotName) -> Option<String>) -> CmdResult<String> {
+    let (slot, missing) = match settings.provider {
+        Provider::Anthropic => (SecretSlotName::AnthropicKey, "No Anthropic API key. Add one in Settings or set ANTHROPIC_API_KEY."),
+        Provider::Fpt => {
+            // A settings file edited by hand skips the check on save; the key must not go to a plain http address.
+            crate::settings::validate_fpt_base(&settings.fpt_base_url)?;
+            (SecretSlotName::FptKey, "No FPT Smart Cloud API key. Add one in Settings or set FPT_API_KEY.")
+        }
+    };
+    lookup(slot).ok_or_else(|| err(ErrorCode::EConfig, missing))
 }
 
 /// Whether a live run (chat or task) uses `session_id`.
@@ -127,11 +165,8 @@ pub fn start_run(app: &AppHandle, kind: RunKind, req: AgentSendRequest) -> CmdRe
     if settings.backend == Backend::ClaudeCode {
         return start_cli_run(app, kind, req, settings);
     }
-    let key = anthropic_key()?;
-    let model = req.model.clone().filter(|m| !m.trim().is_empty()).unwrap_or_else(|| settings.anthropic_model.clone());
-    if !model_ok(&model) {
-        return Err(err(ErrorCode::EConfig, "model name is empty or has invalid characters"));
-    }
+    let key = api_key_for(&settings)?;
+    let model = run_model(&settings, req.model.as_deref())?;
     // Validate the invoked skill before any session or run exists; an empty field means "no skill".
     let invoked_skill = match req.skill.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         Some(name) if kind == RunKind::Interactive => {

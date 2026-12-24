@@ -7,7 +7,7 @@ use super::{sandbox, search, shell, valid_skill_name, web, MemoryStore, RunKind,
 use crate::audit::AuditLog;
 use crate::error::{err, redact, CmdResult};
 use crate::fs_guard::{self, atomic_write, backup_copy, canonical_roots, display_path, guard_read, is_within, precheck};
-use crate::model::{AppSettings, AuditAction, AuditEntry, AuditResult, Backend, CommandError, ErrorCode, TodoItem, TodoStatus};
+use crate::model::{AppSettings, AuditAction, AuditEntry, AuditResult, Backend, CommandError, ErrorCode, Provider, TodoItem, TodoStatus};
 use crate::tasks::{assign, TaskAssigner, TaskInput, TaskPermission};
 use crate::util::{rfc3339, sha256_hex, Clock};
 use serde_json::{json, Value};
@@ -191,9 +191,9 @@ pub fn tool_available_with(kind: RunKind, settings: &AppSettings, brave: bool, n
 }
 
 /// Anthropic server tool definitions added to the request: web search when it is enabled, there is no Brave
-/// key and the run is interactive. The model's calls come back as `server_tool_use` blocks and are never dispatched.
+/// key and the run is interactive (FPT Smart Cloud has no server tools). The model's calls come back as `server_tool_use` blocks and are never dispatched.
 pub fn server_tools(kind: RunKind, settings: &AppSettings, brave: bool) -> Vec<Value> {
-    if kind == RunKind::Interactive && settings.web_search_enabled && !brave {
+    if kind == RunKind::Interactive && settings.provider == Provider::Anthropic && settings.web_search_enabled && !brave {
         vec![json!({"type":"web_search_20250305","name":"web_search","max_uses":5})]
     } else {
         Vec::new()

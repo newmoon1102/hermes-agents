@@ -1,10 +1,11 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { cliCheck, secretClear, secretSet, secretStatus, settingsGet, settingsSave } from "../api/commands";
-import type { AppSettings, Backend, CliCheck, CliMode, CommandError, SandboxEngine, SecretSlotName, SecretStatus, Theme } from "../api/types";
+import type { AppSettings, Backend, CliCheck, CliMode, CommandError, Provider, SandboxEngine, SecretSlotName, SecretStatus, Theme } from "../api/types";
 import { ErrorPanel } from "../components/ErrorPanel";
 import { Loading } from "../components/Loading";
 import { useNotifyDenied } from "../hooks/useTasks";
 import { t, toCommandError, type ViKey } from "../i18n/vi";
+import { FPT_MODELS } from "../state/composerOptions";
 import { addRoot, LIMITS, removeRoot, validateSettings, type FieldErrors } from "../state/settings";
 
 interface Props {
@@ -33,21 +34,26 @@ function SecretField({
   const [value, setValue] = useState("");
   const info = status?.[slot];
   const state = info ? t(`settings.secret.${info.storage}`) : t("common.unknown");
+  const store = () =>
+    void secretSet(slot, value).then(
+      (s) => { setValue(""); onChanged(s); },
+      (e: unknown) => onError(toCommandError(e)),
+    );
   return (
     <div className="field">
       <label htmlFor={id}>{label}</label>
       <div className="field-row">
-        <input id={id} type="password" autoComplete="off" value={value} onChange={(e) => setValue(e.target.value)} aria-describedby={`${id}-state`} />
+        <input id={id} type="password" autoComplete="off" value={value} onChange={(e) => setValue(e.target.value)} aria-describedby={`${id}-state`}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter") return;
+            e.preventDefault(); // inside the settings form Enter would save the settings and leave the key behind
+            if (value !== "") store();
+          }} />
         <button
           type="button"
           className="btn"
           disabled={value === ""}
-          onClick={() =>
-            void secretSet(slot, value).then(
-              (s) => { setValue(""); onChanged(s); },
-              (e: unknown) => onError(toCommandError(e)),
-            )
-          }
+          onClick={store}
         >
           {t("settings.secret.set")}
         </button>
@@ -84,7 +90,7 @@ export function SettingsScreen({ onSaved }: Props) {
   const ids = {
     model: useId(), root: useId(), shellTimeout: useId(), rounds: useId(),
     ct: useId(), ctx: useId(), idle: useId(), theme: useId(), notify: useId(), cache: useId(), cliMode: useId(), cliPath: useId(), form: useId(),
-    sandbox: useId(), engine: useId(), image: useId(), sandboxNet: useId(), memory: useId(),
+    sandbox: useId(), engine: useId(), image: useId(), provider: useId(), fptUrl: useId(), fptModel: useId(), fptModels: useId(), sandboxNet: useId(), memory: useId(),
   };
 
   const notifyDenied = useNotifyDenied(draft?.notifyTasks ?? false);
@@ -142,13 +148,16 @@ export function SettingsScreen({ onSaved }: Props) {
 
   const cli = draft.backend === "claudeCode";
   const cliPathDirty = draft.cliPath !== savedCliPath;
-  const noKey = !cli && secrets !== null && !secrets.anthropicKey.present;
+  const fpt = draft.provider === "fpt";
+  // A refused value must be visible, also after switching back to Anthropic.
+  const showFpt = fpt || fieldErrors.fptBaseUrl !== undefined || fieldErrors.fptModel !== undefined;
+  const noKey = !cli && secrets !== null && !(fpt ? secrets.fptKey : secrets.anthropicKey)?.present;
   const firstRun = noKey || draft.allowedRoots.length === 0;
 
   return (
     <section className="screen" aria-labelledby="settings-title">
       <header className="screen-head"><h1 id="settings-title">{t("settings.title")}</h1></header>
-      {firstRun && <p className="notice" role="status">{t("settings.firstRun")}</p>}
+      {firstRun && <p className="notice" role="status">{t("settings.firstRun", { provider: t(`settings.provider.${fpt ? "fpt" : "anthropic"}`) })}</p>}
 
       <fieldset>
         <legend>{t("settings.section.secrets")}</legend>
@@ -198,6 +207,45 @@ export function SettingsScreen({ onSaved }: Props) {
                   </p>
                 )}
               </div>
+            </>
+          )}
+        </fieldset>
+
+        <fieldset>
+          <legend>{t("settings.section.provider")}</legend>
+          <Field id={ids.provider} label={t("settings.provider")}>
+            <select id={ids.provider} value={fpt ? "fpt" : "anthropic"} aria-describedby={`${ids.provider}-hint`}
+              onChange={(e) => set("provider", e.target.value as Provider)}>
+              {(["anthropic", "fpt"] as Provider[]).map((p) => <option key={p} value={p}>{t(`settings.provider.${p}`)}</option>)}
+            </select>
+            <p className="muted" id={`${ids.provider}-hint`}>{t("settings.providerHint")}</p>
+          </Field>
+          {showFpt && (
+            <>
+              <p className="muted" id={`${ids.provider}-notes`}>{t("settings.fptNotes")}:</p>
+              <ul className="muted" aria-labelledby={`${ids.provider}-notes`}>
+                <li>{t("settings.fptNoteData")}</li>
+                <li>{t("settings.fptNoteTools")}</li>
+                <li>{t("settings.fptNoteMissing")}</li>
+                <li>{t("settings.fptNoteContext")}</li>
+              </ul>
+              <p className="muted">{t("settings.fptKeyHint")}</p>
+              <SecretField slot="fptKey" label={t("settings.fptKey")} status={secrets} onChanged={setSecrets} onError={setSaveError} />
+              <Field id={ids.fptUrl} label={t("settings.fptBaseUrl")} error={fieldErrors.fptBaseUrl}>
+                <input id={ids.fptUrl} type="url" autoComplete="off" spellCheck={false} value={draft.fptBaseUrl}
+                  onChange={(e) => set("fptBaseUrl", e.target.value)}
+                  aria-describedby={fieldErrors.fptBaseUrl ? `${ids.fptUrl}-hint ${ids.fptUrl}-err` : `${ids.fptUrl}-hint`}
+                  aria-invalid={fieldErrors.fptBaseUrl ? true : undefined} />
+                <p className="muted" id={`${ids.fptUrl}-hint`}>{t("settings.fptBaseUrlHint")}</p>
+              </Field>
+              <Field id={ids.fptModel} label={t("settings.fptModel")} error={fieldErrors.fptModel}>
+                <input id={ids.fptModel} type="text" list={ids.fptModels} autoComplete="off" spellCheck={false} value={draft.fptModel}
+                  onChange={(e) => set("fptModel", e.target.value)}
+                  aria-describedby={fieldErrors.fptModel ? `${ids.fptModel}-hint ${ids.fptModel}-err` : `${ids.fptModel}-hint`}
+                  aria-invalid={fieldErrors.fptModel ? true : undefined} />
+                <datalist id={ids.fptModels}>{FPT_MODELS.map((m) => <option key={m} value={m} />)}</datalist>
+                <p className="muted" id={`${ids.fptModel}-hint`}>{t("settings.fptModelHint")}</p>
+              </Field>
             </>
           )}
         </fieldset>

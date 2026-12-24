@@ -27,8 +27,15 @@ fn save_settings_locked(state: &AppState, settings: AppSettings) -> Result<AppSe
     *state.settings.write().unwrap_or_else(|p| p.into_inner()) = settings.clone();
     let mut e = AuditLog::entry(AuditAction::SettingsChange, crate::util::rfc3339(&(state.clock)()));
     e.message = Some(format!(
-        "settings saved (model={}, allowedRoots={}, shellEnabled={})",
-        settings.anthropic_model,
+        "settings saved (provider={}, model={}, allowedRoots={}, shellEnabled={})",
+        match settings.provider {
+            Provider::Anthropic => "anthropic".to_string(),
+            Provider::Fpt => format!("fpt at {}", settings.fpt_base_url),
+        },
+        match settings.provider {
+            Provider::Anthropic => &settings.anthropic_model,
+            Provider::Fpt => &settings.fpt_model,
+        },
         settings.allowed_roots.len(),
         settings.shell_enabled
     ));
