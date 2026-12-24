@@ -214,3 +214,53 @@ fn notify_tasks_defaults_to_on_and_round_trips() {
     save(&p, &s).unwrap();
     assert!(!load(&p).notify_tasks);
 }
+
+/// The sandbox is off by default, also for a file written before it existed, and its fields round-trip.
+#[test]
+fn sandbox_defaults_and_round_trip() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("settings.json");
+    std::fs::write(&p, OLD_FILE).unwrap();
+    let mut s = load(&p);
+    assert_eq!(s.anthropic_model, "claude-sonnet-5-5");
+    let j = serde_json::to_value(&s).unwrap();
+    let d = serde_json::to_value(default_settings()).unwrap();
+    for (k, want) in [
+        ("shellSandbox", serde_json::json!(false)),
+        ("sandboxEngine", serde_json::json!("docker")),
+        ("sandboxImage", serde_json::json!("")),
+        ("sandboxNetwork", serde_json::json!(false)),
+        ("sandboxMemoryMb", serde_json::json!(1024)),
+    ] {
+        assert_eq!((&j[k], &d[k]), (&want, &want), "{k}");
+    }
+    (s.shell_sandbox, s.sandbox_engine, s.sandbox_image) = (true, "podman".into(), "ghcr.io/a/b:1".into());
+    (s.sandbox_network, s.sandbox_memory_mb) = (true, 2048);
+    save(&p, &s).unwrap();
+    assert_eq!(serde_json::to_value(load(&p)).unwrap(), serde_json::to_value(&s).unwrap());
+}
+
+#[test]
+fn sandbox_validation_table() {
+    let check = |on: bool, engine: &str, image: &str, mb: u32| {
+        let mut s = default_settings();
+        (s.shell_sandbox, s.sandbox_engine, s.sandbox_image, s.sandbox_memory_mb) = (on, engine.into(), image.into(), mb);
+        validate(&s).map_err(|e| (e.code, e.message))
+    };
+    let longest = "a".repeat(200);
+    for image in ["node:22-bookworm", "ghcr.io/org/img@sha256:abc", "localhost:5000/x_y.z", longest.as_str()] {
+        assert!(check(true, "docker", image, 128).is_ok() && check(true, "podman", image, 16_384).is_ok(), "{image}");
+    }
+    assert!(check(false, "docker", "", 1024).is_ok(), "no image is needed while the sandbox is off");
+    let too_long = "a".repeat(201);
+    for image in ["", " ", "-v", "--privileged", "a b", "a\nb", "a;b", "$(x)", "ảnh", ".x", too_long.as_str()] {
+        let (code, msg) = check(true, "docker", image, 1024).unwrap_err();
+        assert!(code == ErrorCode::EConfig && msg.starts_with("sandboxImage"), "{image:?}: {msg}");
+    }
+    for engine in ["", "Docker", "/usr/bin/docker", "wsl", "docker "] {
+        assert!(check(false, engine, "", 1024).unwrap_err().1.starts_with("sandboxEngine"), "{engine:?}");
+    }
+    for mb in [0, 127, 16_385, u32::MAX] {
+        assert!(check(false, "docker", "", mb).unwrap_err().1.starts_with("sandboxMemoryMb"), "{mb}");
+    }
+}

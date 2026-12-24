@@ -621,3 +621,21 @@ fn r2_f5_summary_and_ack_are_marked_or_hidden_in_the_session_view() {
     let old: ViewMessage = serde_json::from_value(json!({"role":"user","text":"hi","tools":[]})).unwrap();
     assert_eq!(old.kind, None);
 }
+
+#[test]
+fn the_system_prompt_tells_the_model_about_the_shell_sandbox_only_when_it_is_on() {
+    use hermes_companion_lib::agent::mem::{MemMemoryStore, MemSkillStore};
+    let off = default_settings();
+    let mut on = default_settings();
+    on.shell_sandbox = true;
+    on.sandbox_image = "python:3.12-slim".into();
+    let clock = ticking_clock();
+    let build = |s: &AppSettings| {
+        hermes_companion_lib::agent::prompt::build_system_prompt(RunKind::Interactive, s, &MemMemoryStore::default(), &MemSkillStore::default(), (clock)())
+    };
+    assert!(!build(&off).contains("Shell sandbox"));
+    let sys = build(&on);
+    assert!(sys.contains("Shell sandbox") && sys.contains("python:3.12-slim") && sys.contains("/work") && sys.contains("Network is off"));
+    on.sandbox_network = true;
+    assert!(build(&on).contains("Network is on"));
+}

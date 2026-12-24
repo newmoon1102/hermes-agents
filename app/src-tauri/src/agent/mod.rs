@@ -10,6 +10,7 @@ pub mod approval;
 pub mod context;
 pub mod mem;
 pub mod prompt;
+pub mod sandbox;
 pub mod search;
 pub mod shell;
 pub(crate) mod sub;

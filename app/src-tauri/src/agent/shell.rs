@@ -1,4 +1,4 @@
-//! Shell sandbox (contract section 7): `sh -c` (Unix) / `cmd /C` (Windows), cleared environment,
+//! Host shell (contract section 7; the container variant is sandbox.rs): `sh -c` (Unix) / `cmd /C` (Windows), cleared environment,
 //! no stdin, capped output, timeout with kill, `kill_on_drop` plus a process-group kill guard so a
 //! stopped run leaves no running shell. Nothing here deletes files.
 
@@ -8,7 +8,7 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt};
-use tokio::process::Command;
+use tokio::process::{Child, Command};
 
 pub const OUTPUT_CAP: usize = 20_000;
 pub const MAX_TIMEOUT_SECS: u64 = 300;
@@ -136,17 +136,44 @@ fn build_command(command: &str) -> Command {
     }
 }
 
-/// Run `command` in `cwd` (the caller already checked cwd against the allowed roots).
-pub async fn run(command: &str, cwd: &Path, timeout: Duration) -> CmdResult<ShellOutput> {
-    let mut cmd = build_command(command);
-    cmd.current_dir(cwd)
-        .env_clear()
-        .envs(child_env(std::env::vars()))
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    let mut child = cmd.spawn().map_err(|e| err(ErrorCode::EShell, format!("could not start the command: {e}")))?;
+/// How a child process ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum End {
+    Exit(i32),
+    Signal,
+    TimedOut,
+}
+
+pub(super) struct Finished {
+    pub end: End,
+    out: Capture,
+    er: Capture,
+}
+
+impl Finished {
+    pub fn stdout_is_empty(&self) -> bool {
+        self.out.buf.is_empty()
+    }
+
+    pub fn stderr_text(&self) -> String {
+        String::from_utf8_lossy(&self.er.buf).into_owned()
+    }
+
+    #[cfg(test)]
+    pub fn for_test(end: End, out: &str, er: &str) -> Self {
+        let cap = |s: &str| Capture { buf: s.as_bytes().to_vec(), dropped: false };
+        Finished { end, out: cap(out), er: cap(er) }
+    }
+}
+
+/// Start `cmd` (which must be its own process group on Unix) with no stdin and captured output.
+pub(super) fn spawn(cmd: &mut Command) -> std::io::Result<Child> {
+    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true).spawn()
+}
+
+/// Collect the output until the child ends or `timeout` passes; its process group is killed on
+/// timeout and when this future is dropped.
+pub(super) async fn drive(mut child: Child, timeout: Duration) -> CmdResult<Finished> {
     let mut guard = GroupKill { pid: child.id() };
     let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
         return Err(err(ErrorCode::EShell, "could not capture command output"));
@@ -157,37 +184,51 @@ pub async fn run(command: &str, cwd: &Path, timeout: Duration) -> CmdResult<Shel
         let work = async { tokio::join!(read_capped(stdout, &mut out), read_capped(stderr, &mut er), child.wait()) };
         tokio::time::timeout(timeout, work).await
     };
-    let (header, is_error) = match res {
+    let end = match res {
         Ok((_, _, status)) => {
             guard.disarm();
             match status {
-                Ok(s) if s.success() => ("exit code: 0".to_string(), false),
-                Ok(s) => (
-                    match s.code() {
-                        Some(c) => format!("exit code: {c}"),
-                        None => "terminated by a signal".to_string(),
-                    },
-                    true,
-                ),
+                Ok(s) => s.code().map_or(End::Signal, End::Exit),
                 Err(e) => return Err(err(ErrorCode::EShell, format!("waiting for the command failed: {e}"))),
             }
         }
         Err(_) => {
             guard.kill_now();
             let _ = child.kill().await;
-            (format!("timed out after {}s and was killed", timeout.as_secs()), true)
+            End::TimedOut
         }
     };
+    Ok(Finished { end, out, er })
+}
+
+/// The text for the model: how it ended, an optional extra header line, then the capped output.
+pub(super) fn render(done: Finished, timeout: Duration, extra: Option<&str>) -> ShellOutput {
+    let Finished { end, out, er } = done;
+    let mut header = match end {
+        End::Exit(c) => format!("exit code: {c}"),
+        End::Signal => "terminated by a signal".to_string(),
+        End::TimedOut => format!("timed out after {}s and was killed", timeout.as_secs()),
+    };
+    if let Some(line) = extra {
+        header.push('\n');
+        header.push_str(line);
+    }
     let (so, so_cut) = cap_chars(&String::from_utf8_lossy(&out.buf), OUTPUT_CAP);
     let (se, se_cut) = cap_chars(&String::from_utf8_lossy(&er.buf), OUTPUT_CAP);
-    let mut text = format!("{header}\n--- stdout ---\n{so}\n--- stderr ---\n{se}");
-    let (mut text2, cut) = cap_chars(&text, OUTPUT_CAP);
+    let (mut text, cut) = cap_chars(&format!("{header}\n--- stdout ---\n{so}\n--- stderr ---\n{se}"), OUTPUT_CAP);
     if cut || so_cut || se_cut || out.dropped || er.dropped {
-        text2.push('\n');
-        text2.push_str(TRUNC_MARK);
+        text.push('\n');
+        text.push_str(TRUNC_MARK);
     }
-    text = text2;
-    Ok(ShellOutput { text, is_error })
+    ShellOutput { text, is_error: end != End::Exit(0) }
+}
+
+/// Run `command` in `cwd` on the host (the caller already checked cwd against the allowed roots).
+pub async fn run(command: &str, cwd: &Path, timeout: Duration) -> CmdResult<ShellOutput> {
+    let mut cmd = build_command(command);
+    cmd.current_dir(cwd).env_clear().envs(child_env(std::env::vars()));
+    let child = spawn(&mut cmd).map_err(|e| err(ErrorCode::EShell, format!("could not start the command: {e}")))?;
+    Ok(render(drive(child, timeout).await?, timeout, None))
 }
 
 #[cfg(test)]

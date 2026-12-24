@@ -13,6 +13,7 @@ export interface AppInfo {
 export type Theme = "system" | "light" | "dark";
 export type Backend = "api" | "claudeCode";
 export type CliMode = "readOnly" | "acceptEdits";
+export type SandboxEngine = "docker" | "podman";
 export interface CliCheck { found: boolean; path: string | null; version: string | null; message: string | null; }
 export interface AppSettings {
   anthropicModel: string;        // default "claude-opus-5-5"
@@ -33,6 +34,11 @@ export interface AppSettings {
   webSearchEnabled: boolean;     // default true
   notifyTasks: boolean;          // default true (OS notification when a task needs the user or has ended)
   taskCache1h: boolean;          // default true (1-hour prompt cache for tools and stable system text of background tasks)
+  shellSandbox: boolean;         // default false (run_command runs in a throw-away container, never falls back to the host)
+  sandboxEngine: SandboxEngine;  // default "docker"
+  sandboxImage: string;          // default "" (required when shellSandbox is on)
+  sandboxNetwork: boolean;       // default false (no network in the container)
+  sandboxMemoryMb: number;       // default 1024, 128..=16384
 }
 export type SecretSlotName = "anthropicKey" | "braveKey";
 export interface SecretSlot { present: boolean; storage: "keychain" | "env" | "none"; }

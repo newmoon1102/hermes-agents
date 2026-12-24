@@ -244,6 +244,16 @@ fn workspace_section(settings: &AppSettings) -> String {
         }
         out.push_str("Relative paths resolve against the first folder.\n");
     }
+    if settings.shell_sandbox && settings.shell_enabled {
+        out.push_str(&format!(
+            "Shell sandbox: run_command runs in a throw-away Linux container ({} image {}), not on the user's machine. Use sh syntax and Linux tools only (no cmd, PowerShell or py -3). \
+Only the workspace folder that contains the cwd is mounted, at /work; the rest of the filesystem is read-only or temporary. Network is {}. Memory is limited to {} MB.\n",
+            settings.sandbox_engine,
+            settings.sandbox_image,
+            if settings.sandbox_network { "on" } else { "off" },
+            settings.sandbox_memory_mb
+        ));
+    }
     out
 }
 
