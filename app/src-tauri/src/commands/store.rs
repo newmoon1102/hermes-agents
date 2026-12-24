@@ -27,6 +27,33 @@ pub async fn session_get(state: State<'_, AppState>, session_id: String) -> Resu
     Ok(flatten(&f))
 }
 
+fn refuse_while_running(state: &AppState, session_id: &str) -> CmdResult<()> {
+    if super::agent::session_busy(&state.runs.lock().unwrap_or_else(|p| p.into_inner()), session_id) {
+        return Err(err(ErrorCode::EBusy, "the chat is running; stop it first"));
+    }
+    Ok(())
+}
+
+/// User-invoked rename: audit-logged like the other user edits.
+#[tauri::command]
+pub async fn session_rename(state: State<'_, AppState>, session_id: String, title: String) -> Result<SessionSummary, CommandError> {
+    refuse_while_running(&state, &session_id)?;
+    let s = state.sessions.rename(&session_id, &title)?;
+    let path = state.agent_home.join("sessions").join(format!("{}.json", s.id));
+    audit_user_edit(&state, &path, &s.title, format!("chat {} renamed", s.id))?;
+    Ok(s)
+}
+
+/// "Delete" of a chat: it leaves the lists but its file stays on disk (the app never deletes files).
+#[tauri::command]
+pub async fn session_archive(state: State<'_, AppState>, session_id: String) -> Result<(), CommandError> {
+    refuse_while_running(&state, &session_id)?;
+    state.sessions.archive(&session_id)?;
+    let path = state.agent_home.join("sessions").join(format!("{session_id}.json"));
+    audit_user_edit(&state, &path, "archived", format!("chat {session_id} removed from the lists (file kept)"))?;
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn memory_get(state: State<'_, AppState>) -> Result<Vec<MemoryDoc>, CommandError> {
     state.memory.docs()

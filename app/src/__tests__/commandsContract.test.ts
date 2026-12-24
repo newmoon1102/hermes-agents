@@ -24,6 +24,8 @@ const table: [string, () => Promise<unknown>, string, Record<string, unknown> | 
   ["agentAnswer", () => api.agentAnswer("r1", "c1", "ok"), "agent_answer", { runId: "r1", callId: "c1", answer: "ok" }],
   ["sessionsList", () => api.sessionsList("q"), "sessions_list", { query: "q" }],
   ["sessionGet", () => api.sessionGet("id1"), "session_get", { sessionId: "id1" }],
+  ["sessionRename", () => api.sessionRename("id1", "T"), "session_rename", { sessionId: "id1", title: "T" }],
+  ["sessionArchive", () => api.sessionArchive("id1"), "session_archive", { sessionId: "id1" }],
   ["memoryGet", () => api.memoryGet(), "memory_get", undefined],
   ["memorySave", () => api.memorySave("MEMORY", "x"), "memory_save", { name: "MEMORY", content: "x" }],
   ["skillsList", () => api.skillsList(), "skills_list", undefined],
@@ -55,11 +57,11 @@ const table: [string, () => Promise<unknown>, string, Record<string, unknown> | 
 ];
 
 describe("commands contract", () => {
-  it("covers_all_41_wrappers", () => {
+  it("covers_all_43_wrappers", () => {
     const wrappers = Object.keys(api).sort();
-    expect(table).toHaveLength(41);
+    expect(table).toHaveLength(43);
     expect(table.map((r) => r[0]).sort()).toEqual(wrappers);
-    expect(new Set(table.map((r) => r[2])).size).toBe(41);
+    expect(new Set(table.map((r) => r[2])).size).toBe(43);
   });
 
   it.each(table)("every_wrapper_invokes_expected_command: %s", async (_name, call, cmd, args) => {

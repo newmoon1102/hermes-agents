@@ -124,7 +124,7 @@ fn session_file_json_is_camel_case_and_keeps_blocks_verbatim() {
 }
 
 fn fixture_session() -> SessionFile {
-    SessionFile {
+    SessionFile { title_custom: false, archived: false,
         id: SID.into(),
         title: "t".into(),
         created_at: "c".into(),

@@ -28,6 +28,12 @@ pub struct SessionFile {
     /// Last todo list of the agent (`todo_write`); absent in older files.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub todos: Vec<TodoItem>,
+    /// The user renamed the chat: later saves keep this title instead of deriving it from the first message.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub title_custom: bool,
+    /// The user removed the chat from the lists. The file stays on disk (the app never deletes files).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub archived: bool,
 }
 
 pub struct FileSessionStore {
@@ -107,6 +113,9 @@ impl FileSessionStore {
                 continue;
             }
             if let Ok(Some(f)) = self.get(id) {
+                if f.archived {
+                    continue;
+                }
                 out.push(SessionSummary {
                     id: f.id,
                     title: f.title,
@@ -168,6 +177,41 @@ impl FileSessionStore {
         self.save_cli_inner(id, &f.title, &f.model, &f.messages, None, false)
     }
 
+    /// A title the user typed: trimmed, one line, 1..=TITLE_MAX characters, no control characters.
+    pub fn clean_title(raw: &str) -> CmdResult<String> {
+        let t = raw.trim();
+        if t.is_empty() || t.chars().count() > TITLE_MAX || t.chars().any(|c| c.is_control()) {
+            return Err(err(ErrorCode::EInvalidState, format!("the title must be 1 to {TITLE_MAX} characters on one line")));
+        }
+        Ok(t.to_string())
+    }
+
+    /// Rename a chat. The messages and `updated_at` stay as they are; later saves keep this title.
+    pub fn rename(&self, id: &str, title: &str) -> CmdResult<SessionSummary> {
+        let title = Self::clean_title(title)?;
+        self.edit_meta(id, |f| {
+            f.title = title.clone();
+            f.title_custom = true;
+        })
+    }
+
+    /// Take a chat out of the lists. The file is kept (the app never deletes files); `session_get` still opens it.
+    pub fn archive(&self, id: &str) -> CmdResult<()> {
+        self.edit_meta(id, |f| f.archived = true).map(|_| ())
+    }
+
+    fn edit_meta(&self, id: &str, change: impl FnOnce(&mut SessionFile)) -> CmdResult<SessionSummary> {
+        let path = self.path(id)?;
+        let _g = self.lock.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(mut f) = self.get(id)? else {
+            return Err(err(ErrorCode::ENotFound, "session not found"));
+        };
+        change(&mut f);
+        let bytes = serde_json::to_vec_pretty(&f).map_err(|e| err(ErrorCode::EIo, format!("serialize session: {e}")))?;
+        write_file(&path, &bytes, false, &self.clock)?;
+        Ok(SessionSummary { id: f.id, title: f.title, created_at: f.created_at, updated_at: f.updated_at, model: f.model, message_count: f.messages.len() as u32 })
+    }
+
     fn save_cli_inner(&self, id: &str, title: &str, model: &str, messages: &[Value], cli_session_id: Option<&str>, keep_existing: bool) -> CmdResult<()> {
         let path = self.path(id)?;
         let _g = self.lock.lock().unwrap_or_else(|p| p.into_inner());
@@ -176,9 +220,11 @@ impl FileSessionStore {
         let existing = self.get(id)?;
         let created_at = existing.as_ref().map(|f| f.created_at.clone()).unwrap_or_else(|| now.clone());
         let todos = existing.as_ref().map(|f| f.todos.clone()).unwrap_or_default();
+        let (title_custom, archived) = existing.as_ref().map(|f| (f.title_custom, f.archived)).unwrap_or((false, false));
         // After compaction the first message is the summary: the title keeps the one the chat already had.
         let compacted = messages.first().map(|m| m.get("role").and_then(|r| r.as_str()) == Some("user") && is_summary_text(&user_text(&m["content"]))).unwrap_or(false);
         let title_out = match (&existing, compacted) {
+            (Some(f), _) if f.title_custom && !f.title.trim().is_empty() => f.title.clone(),
             (Some(f), true) if !f.title.trim().is_empty() => f.title.clone(),
             _ => title_from(messages, title),
         };
@@ -192,6 +238,8 @@ impl FileSessionStore {
             messages: messages.to_vec(),
             cli_session_id: cli,
             todos,
+            title_custom,
+            archived,
         };
         let bytes = serde_json::to_vec_pretty(&file).map_err(|e| err(ErrorCode::EIo, format!("serialize session: {e}")))?;
         ensure_dir(&self.dir)?;
