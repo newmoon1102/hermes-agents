@@ -122,4 +122,33 @@ describe("attaching files to a message", () => {
     await settle();
     expect(screen.getByRole("list", { name: "Tệp đính kèm" })).toBeInTheDocument();
   });
+
+  it("dropping files on the chat attaches them, and a hint shows while dragging", async () => {
+    await open();
+    const chat = document.querySelector("section.chat") as HTMLElement;
+    const dt = (types: string[], files: File[] = []) => ({ dataTransfer: { types, files } });
+    fireEvent.dragEnter(chat, dt(["Files"]));
+    expect(screen.getByText("Thả tệp vào đây để đính kèm")).toBeInTheDocument();
+    fireEvent.dragLeave(chat, dt(["Files"]));
+    expect(screen.queryByText("Thả tệp vào đây để đính kèm")).toBeNull();
+    fireEvent.dragEnter(chat, dt(["Files"]));
+    await act(async () => { fireEvent.drop(chat, dt(["Files"], [file("d.txt", "dropped")])); });
+    await settle();
+    expect(screen.queryByText("Thả tệp vào đây để đính kèm")).toBeNull();
+    expect(within(screen.getByRole("list", { name: "Tệp đính kèm" })).getByText("d.txt")).toBeInTheDocument();
+  });
+
+  it("dragging text or a link does nothing, and a CLI-backend chat ignores drops", async () => {
+    await open();
+    const chat = document.querySelector("section.chat") as HTMLElement;
+    fireEvent.dragEnter(chat, { dataTransfer: { types: ["text/plain"], files: [] } });
+    expect(screen.queryByText("Thả tệp vào đây để đính kèm")).toBeNull();
+  });
+
+  it("a CLI-backend chat does not take drops", async () => {
+    await open(defaultSettings(), "claudeCode");
+    const chat = document.querySelector("section.chat") as HTMLElement;
+    fireEvent.dragEnter(chat, { dataTransfer: { types: ["Files"], files: [] } });
+    expect(screen.queryByText("Thả tệp vào đây để đính kèm")).toBeNull();
+  });
 });
