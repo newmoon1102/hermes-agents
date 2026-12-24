@@ -339,6 +339,16 @@ describe("strips above the composer", () => {
     .map((status, i) => ({ id: `${i}`, content: `việc ${i}`, status }));
   const agents = (["done", "started", "error"] as const).map((state, i) => ({ agentId: `${i}`, name: `phụ ${i}`, state, rounds: i }));
 
+  it("shows progress as a bar and names the step in progress, only while the run is going", () => {
+    const { container, rerender } = render(<TodoPanel items={todos} running />);
+    const fill = () => container.querySelector<HTMLElement>(".todo-bar-fill")!;
+    expect(fill().style.width).toBe("40%"); // 2 of 5 done
+    expect(screen.getByRole("region", { name: "Việc cần làm" })).toHaveTextContent("Đang làm: việc 2");
+    rerender(<TodoPanel items={todos} running={false} />);
+    expect(screen.getByRole("region", { name: "Việc cần làm" })).not.toHaveTextContent("Đang làm:");
+    expect(fill().style.width).toBe("40%");
+  });
+
   it("fold to a one-line summary when the run ends and can be reopened", () => {
     const view = (running: boolean) => <><TodoPanel items={todos} running={running} /><AgentsPanel agents={agents} running={running} /></>;
     const { rerender } = render(view(true));

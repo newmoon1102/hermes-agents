@@ -64,8 +64,9 @@
 .msg { min-width: 0; }
 .msg-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
 .msg-user { align-self: flex-end; max-width: 80%; padding: 0.5rem 0.9rem; border-radius: 16px; background: var(--bubble); }
-.msg-role { margin: 0 0 0.1rem; font-size: 0.8rem; font-weight: 600; color: var(--muted); }
+.msg-role { display: flex; align-items: center; gap: 0.45rem; margin: 0 0 0.25rem; font-size: 0.8rem; font-weight: 600; color: var(--muted); }
 .msg-role.visually-hidden { margin: -1px; }
+.msg-avatar { flex: none; width: 1.4rem; height: 1.4rem; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; font-size: 0.75rem; font-weight: 700; background: var(--accent); color: var(--accent-text); }
 .msg-summary { border: 1px solid var(--border); border-radius: 8px; padding: 0.4rem 0.75rem; color: var(--muted); }
 .msg-summary summary { cursor: pointer; }
 .bubble-error { padding: 0.6rem 0.9rem; border: 1px solid var(--danger); border-radius: 10px; background: var(--danger-bg); overflow-wrap: anywhere; }
@@ -126,6 +127,9 @@
 .todo-item { display: flex; gap: 0.4rem; align-items: baseline; }
 .todo-item .chip { flex: none; }
 .todo-mark { white-space: pre;  font-family: var(--mono); }
+.todo-bar { flex: none; width: 7.5rem; height: 6px; border-radius: 3px; background: var(--surface-2); border: 1px solid var(--border); overflow: hidden; }
+.todo-bar-fill { display: block; height: 100%; background: var(--ok); }
+.todo-now { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; color: var(--muted); }
 .todo-completed .todo-text { text-decoration: line-through; color: var(--muted); }
 .todo-active { font-weight: 700; }
 .agents-error .agents-name { font-weight: 700; }
@@ -141,7 +145,9 @@
 .composer-bar { grid-column: 2; grid-row: 2; display: flex; align-items: center; gap: 0.75rem; padding: 0.2rem 0.5rem 0.5rem 0.5rem; }
 .icon-btn { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 2.2rem; height: 2.2rem; margin-left: auto; padding: 0; border: 1px solid transparent; border-radius: 999px; cursor: pointer; }
 .icon-send { background: var(--accent); color: var(--accent-text); }
-.icon-stop { background: var(--text); color: var(--surface); }
+/* Stop: an outlined red pill with a label, not a second round icon next to Send */
+.stop-btn { flex: none; display: inline-flex; align-items: center; gap: 0.45rem; margin-left: auto; padding: 0.4rem 0.9rem; min-height: 2.2rem; font: inherit; font-weight: 600; color: var(--danger); background: var(--surface); border: 1px solid var(--danger); border-radius: 999px; cursor: pointer; }
+.stop-btn:hover { background: var(--danger-bg); }
 .icon-btn:hover:not(:disabled) { filter: brightness(1.12); }
 .icon-btn:disabled { background: var(--surface-2); color: var(--muted); border-color: var(--border); cursor: not-allowed; }
 /* Folder and model choices: quiet text buttons under the card */

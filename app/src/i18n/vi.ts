@@ -285,6 +285,7 @@ export const vi = {
   "chat.summary": "Tóm tắt cuộc trò chuyện trước đó",
   "context.state.compacted": "Đã tóm tắt hội thoại cũ để giải phóng ngữ cảnh.",
   "todo.title": "Việc cần làm",
+  "todo.now": "Đang làm: {text}",
   "todo.collapse": "Thu gọn danh sách việc",
   "todo.expand": "Mở danh sách việc",
   "todo.status.pending": "Chờ làm",

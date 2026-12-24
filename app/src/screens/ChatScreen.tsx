@@ -401,7 +401,7 @@ export function ChatScreen(
               <button
                 key="stop"
                 type="button"
-                className="icon-btn icon-stop"
+                className="stop-btn"
                 aria-label={t("chat.stop")}
                 title={t("chat.stop")}
                 onClick={(ev) => {
@@ -410,7 +410,8 @@ export function ChatScreen(
                   void agent.stop();
                 }}
               >
-                <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9" rx="1.5" fill="currentColor" /></svg>
+                <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="1.5" fill="currentColor" /></svg>
+                <span>{t("chat.stop")}</span>
               </button>
             ) : (
               <button

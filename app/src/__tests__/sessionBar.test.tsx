@@ -143,6 +143,9 @@ describe("working badge", () => {
     fireEvent.click(screen.getByRole("button", { name: "Gửi" }));
     await screen.findByRole("button", { name: "Dừng" });
     expect(screen.getByTestId("working-badge")).toHaveTextContent("Agent đang làm việc");
+    const stop = screen.getByRole("button", { name: "Dừng" });
+    expect(stop).toHaveTextContent("Dừng"); // a labelled button, not a bare icon
+    expect(stop).toHaveClass("stop-btn");
     await act(async () => { await emit("agent:done", { runId: "r1", sessionId: SID, stopReason: "end_turn", rounds: 1, usage: null }); });
     await waitFor(() => expect(screen.queryByTestId("working-badge")).toBeNull());
   });
