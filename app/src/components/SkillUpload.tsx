@@ -2,20 +2,11 @@ import { useId, useRef, useState } from "react";
 import { skillImport } from "../api/commands";
 import { bytesToBase64 } from "../api/base64";
 import type { CommandError, SkillImportReport } from "../api/types";
+import { readBytes } from "../api/readFile";
 import { ErrorPanel } from "./ErrorPanel";
 import { t, toCommandError } from "../i18n/vi";
 
 export const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
-
-async function readBytes(file: File): Promise<Uint8Array> {
-  if (typeof file.arrayBuffer === "function") return new Uint8Array(await file.arrayBuffer());
-  return new Promise((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () => resolve(new Uint8Array(r.result as ArrayBuffer));
-    r.onerror = () => reject(r.error);
-    r.readAsArrayBuffer(file);
-  });
-}
 
 interface Pending { fileName: string; data: string; report: SkillImportReport; }
 

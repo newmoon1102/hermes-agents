@@ -145,7 +145,7 @@ async fn fixture(scripts: Vec<(u16, String)>, tweak: impl FnOnce(&mut AppSetting
 }
 
 async fn run(f: &Fix, text: &str) -> CmdResult<RunSummary> {
-    let p = RunParams { run_id: "r".into(), session_id: SESSION.into(), kind: RunKind::Interactive, text: text.into(), model: "claude-opus-5-5".into(), invoked_skill: None };
+    let p = RunParams { attachments: Vec::new(), run_id: "r".into(), session_id: SESSION.into(), kind: RunKind::Interactive, text: text.into(), model: "claude-opus-5-5".into(), invoked_skill: None };
     run_agent(&f.env, &p, f.sink.as_ref(), &Approvals::new()).await
 }
 
@@ -388,7 +388,7 @@ async fn r2_f6_clipped_answer_is_marked_in_the_tool_result() {
         }
     }
     let sink = Answer(&approvals, Mutex::new(vec![]));
-    let p = RunParams { run_id: "r".into(), session_id: SESSION.into(), kind: RunKind::Interactive, text: "go".into(), model: "m".into(), invoked_skill: None };
+    let p = RunParams { attachments: Vec::new(), run_id: "r".into(), session_id: SESSION.into(), kind: RunKind::Interactive, text: "go".into(), model: "m".into(), invoked_skill: None };
     run_agent(&f.env, &p, &sink, &approvals).await.unwrap();
     let c = bodies(&f)[1]["messages"].as_array().unwrap().last().unwrap()["content"][0]["content"].as_str().unwrap().to_string();
     assert!(c.ends_with("\n[answer truncated]"), "{c}");

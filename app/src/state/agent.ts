@@ -1,10 +1,10 @@
 // Pure reducer over the agent:* events (T1 contract section 4) building the chat transcript.
 import type {
   AgentApprovalEvent, AgentDeltaEvent, AgentDoneEvent, AgentErrorEvent, AgentQuestionEvent, AgentStatusEvent, AgentToolEvent,
-  ApprovalDecision, CommandError, ContextEvent, SubAgentEvent, SubAgentState, TodoItem, TodosEvent, RunState, SessionView, ToolPhase,
+  ApprovalDecision, CommandError, ContextEvent, SubAgentEvent, SubAgentState, TodoItem, TodosEvent, RunState, SessionView, ToolPhase, ViewAttachment,
 } from "../api/types";
 
-export interface UserItem { kind: "user"; id: number; text: string }
+export interface UserItem { kind: "user"; id: number; text: string; attachments?: ViewAttachment[] }
 /** The agent's own compaction note, shown collapsed; never a user bubble. */
 export interface SummaryItem { kind: "summary"; id: number; text: string }
 export interface AssistantItem {
@@ -71,7 +71,7 @@ export const initialAgentState: AgentState = {
 };
 
 export type AgentAction =
-  | { type: "sending"; text: string }
+  | { type: "sending"; text: string; attachments?: ViewAttachment[] }
   | { type: "runStarted"; runId: string; sessionId: string }
   | { type: "sendFailed"; error: CommandError }
   | { type: "status"; event: AgentStatusEvent }
@@ -163,7 +163,7 @@ function fromView(view: SessionView): AgentState {
       continue;
     }
     if (m.role === "user") {
-      items.push({ kind: "user", id: id++, text: m.text });
+      items.push({ kind: "user", id: id++, text: m.text, ...(m.attachments?.length ? { attachments: m.attachments } : {}) });
       continue;
     }
     if (m.text) items.push({ kind: "assistant", id: id++, text: m.text, streaming: false, parts: [] });
@@ -211,7 +211,7 @@ function isEventAction(a: AgentAction): a is AgentEventAction {
 function reduce(state: AgentState, action: AgentAction): AgentState {
   switch (action.type) {
     case "sending": {
-      const items = [...finalize(state.items), { kind: "user" as const, id: state.nextId, text: action.text }];
+      const items = [...finalize(state.items), { kind: "user" as const, id: state.nextId, text: action.text, ...(action.attachments?.length ? { attachments: action.attachments } : {}) }];
       return {
         ...state, items, nextId: state.nextId + 1, runId: null, starting: true, runState: "connecting", buffered: [],
         seenSeq: {}, approvals: {}, question: null, error: null, stopReason: null, rounds: null, usage: null, context: null, subAgents: [],

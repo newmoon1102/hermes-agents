@@ -213,7 +213,7 @@ async fn fixture_status(scripts: Vec<String>, repeat_last: bool, status: Option<
 }
 
 fn params(kind: RunKind, text: &str) -> RunParams {
-    RunParams { run_id: "run-1".into(), session_id: SESSION.into(), kind, text: text.into(), model: "claude-opus-5-5".into(), invoked_skill: None }
+    RunParams { attachments: Vec::new(), run_id: "run-1".into(), session_id: SESSION.into(), kind, text: text.into(), model: "claude-opus-5-5".into(), invoked_skill: None }
 }
 
 async fn run(f: &Fix, text: &str) -> CmdResult<RunSummary> {
@@ -1483,4 +1483,59 @@ async fn prompt_carries_planning_and_verification_guidance() {
     ] {
         assert!(sys.contains(k), "prompt must contain: {k}");
     }
+}
+
+// ------------------------------------------------------------------ attached files
+
+fn b64(bytes: &[u8]) -> String {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for c in bytes.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        out.push(A[(n >> 18) as usize & 63] as char);
+        out.push(A[(n >> 12) as usize & 63] as char);
+        out.push(if c.len() > 1 { A[(n >> 6) as usize & 63] as char } else { '=' });
+        out.push(if c.len() > 2 { A[n as usize & 63] as char } else { '=' });
+    }
+    out
+}
+
+fn file(name: &str, bytes: &[u8]) -> hermes_companion_lib::model::Attachment {
+    hermes_companion_lib::model::Attachment { name: name.into(), data_base64: b64(bytes) }
+}
+
+const PNG: &[u8] = &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0];
+
+#[tokio::test]
+async fn attached_files_reach_the_model_as_blocks_and_the_title_stays_what_the_user_typed() {
+    let f = fixture(vec![text_turn("I see it.")], false, |_| {}).await;
+    let mut p = params(RunKind::Interactive, "What is in these?\nsecond line");
+    p.attachments = vec![file("shot.png", PNG), file("notes.txt", "ghi chú: <b>xin chào</b>".as_bytes()), file("a.pdf", b"%PDF-1.4 x")];
+    run_agent(&f.env, &p, f.sink.as_ref(), f.approvals.as_ref()).await.unwrap();
+
+    let sent = bodies(&f);
+    let blocks = sent[0]["messages"][0]["content"].as_array().unwrap().clone();
+    let kinds: Vec<&str> = blocks.iter().map(|b| b["type"].as_str().unwrap()).collect();
+    // marker + image, marker + document, the user's text, then the text file
+    assert_eq!(kinds, ["text", "image", "text", "document", "text", "text"]);
+    assert_eq!(blocks[1]["source"]["media_type"], "image/png");
+    assert_eq!(blocks[3]["source"]["media_type"], "application/pdf");
+    assert_eq!(blocks[4]["text"], "What is in these?\nsecond line");
+    assert!(blocks[5]["text"].as_str().unwrap().contains("ghi chú: <b>xin chào</b>"));
+
+    let saved = f.sessions.load(SESSION).unwrap().unwrap();
+    assert_eq!(saved[0]["content"].as_array().unwrap().len(), 6, "the blocks are stored with the message");
+    assert_eq!(f.sessions.sessions.lock().unwrap().get(SESSION).unwrap().0, "What is in these?", "the title is the user's first line, not a file name");
+}
+
+#[tokio::test]
+async fn a_bad_file_stops_the_run_before_anything_is_stored_or_sent() {
+    let f = fixture(vec![text_turn("never")], false, |_| {}).await;
+    for bad in [file("x.exe", &[0x4d, 0x5a, 0, 1, 2, 0xff]), file("e.txt", b""), file("img.png", &[0x89, b'P'])] {
+        let mut p = params(RunKind::Interactive, "look");
+        p.attachments = vec![bad];
+        assert!(run_agent(&f.env, &p, f.sink.as_ref(), f.approvals.as_ref()).await.is_err());
+    }
+    assert!(bodies(&f).is_empty());
+    assert!(f.sessions.load(SESSION).unwrap().is_none());
 }

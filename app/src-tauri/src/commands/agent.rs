@@ -163,8 +163,16 @@ pub fn start_run(app: &AppHandle, kind: RunKind, req: AgentSendRequest) -> CmdRe
     let settings = state.settings();
     let settings = if kind == RunKind::Interactive { settings_for_workspace(settings, req.workspace.as_deref())? } else { settings };
     if settings.backend == Backend::ClaudeCode {
+        if !req.attachments.is_empty() {
+            return Err(err(ErrorCode::EInvalidState, "attachments are not supported with the Claude Code CLI backend"));
+        }
         return start_cli_run(app, kind, req, settings);
     }
+    // A bad file is refused here, before any session or run exists. FPT has no image or PDF input.
+    if settings.provider == Provider::Fpt && crate::agent::attachments::has_media(&req.attachments)? {
+        return Err(err(ErrorCode::EInvalidState, "FPT Smart Cloud does not take images or PDFs; attach text files instead"));
+    }
+    crate::agent::attachments::validate(&req.attachments)?;
     let key = api_key_for(&settings)?;
     let model = run_model(&settings, req.model.as_deref())?;
     // Validate the invoked skill before any session or run exists; an empty field means "no skill".
@@ -194,7 +202,7 @@ pub fn start_run(app: &AppHandle, kind: RunKind, req: AgentSendRequest) -> CmdRe
     // the run does not start and the message says what to fix.
     let brave_key = brave_key_for_run(settings_web_search, || secrets::get_checked(SecretSlotName::BraveKey))?;
     let env = api_env(app, settings, key, brave_key);
-    let params = RunParams { run_id: run_id.clone(), session_id: session_id.clone(), kind, text: req.text, model, invoked_skill };
+    let params = RunParams { attachments: req.attachments, run_id: run_id.clone(), session_id: session_id.clone(), kind, text: req.text, model, invoked_skill };
     let sink: Arc<dyn AgentSink> = Arc::new(TauriSink { app: app.clone(), run_id: run_id.clone() });
     let approvals = Arc::new(Approvals::new());
 

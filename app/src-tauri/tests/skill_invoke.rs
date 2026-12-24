@@ -79,7 +79,7 @@ async fn fixture() -> Fix {
 }
 
 async fn run(f: &Fix, kind: RunKind, text: &str, skill: Option<&str>) {
-    let p = RunParams { run_id: "r".into(), session_id: SESSION.into(), kind, text: text.into(), model: "claude-opus-5-5".into(), invoked_skill: skill.map(|s| s.to_string()) };
+    let p = RunParams { attachments: Vec::new(), run_id: "r".into(), session_id: SESSION.into(), kind, text: text.into(), model: "claude-opus-5-5".into(), invoked_skill: skill.map(|s| s.to_string()) };
     run_agent(&f.env, &p, &Null, &Approvals::new()).await.unwrap();
 }
 

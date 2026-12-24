@@ -195,7 +195,7 @@ impl Fix {
         };
         let approvals = Arc::new(Approvals::new());
         let sink = Sink { approvals: approvals.clone(), decision, st: st.clone(), at_card: Mutex::default(), events: Mutex::default() };
-        let params = RunParams { run_id: "r".into(), session_id: CHAT.into(), kind, text: "go".into(), model: "claude-opus-5-5".into(), invoked_skill: None };
+        let params = RunParams { attachments: Vec::new(), run_id: "r".into(), session_id: CHAT.into(), kind, text: "go".into(), model: "claude-opus-5-5".into(), invoked_skill: None };
         run_agent(&env, &params, &sink, &approvals).await.unwrap();
         let bodies = mock.1.lock().unwrap().clone();
         Ran { events: sink.events.into_inner().unwrap(), at_card: sink.at_card.into_inner().unwrap(), bodies }

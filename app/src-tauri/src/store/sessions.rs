@@ -49,6 +49,7 @@ fn user_text(content: &Value) -> String {
             .iter()
             .filter(|b| b.get("type").and_then(|t| t.as_str()) == Some("text"))
             .filter_map(|b| b.get("text").and_then(|t| t.as_str()))
+            .filter(|t| crate::agent::attachments::marker(t).is_none()) // the title is what the user typed
             .collect::<Vec<_>>()
             .join(""),
         _ => String::new(),
@@ -277,16 +278,23 @@ pub fn flatten(f: &SessionFile) -> SessionView {
             ("user", Value::String(s)) if s.starts_with(crate::agent::context::SUMMARY_PREFIX.trim_end()) => {
                 // The agent's own compaction note, not something the user typed.
                 let body = s.trim_start_matches(crate::agent::context::SUMMARY_PREFIX.trim_end()).trim().to_string();
-                items.push(ViewMessage { role: "user".into(), text: body, tools: vec![], kind: Some("summary".into()) });
+                items.push(ViewMessage { role: "user".into(), text: body, tools: vec![], kind: Some("summary".into()), attachments: vec![] });
                 after_summary = true;
                 continue;
             }
-            ("user", Value::String(s)) => items.push(ViewMessage { role: "user".into(), text: s.clone(), tools: vec![], kind: None }),
+            ("user", Value::String(s)) => items.push(ViewMessage { role: "user".into(), text: s.clone(), tools: vec![], kind: None, attachments: vec![] }),
             ("user", Value::Array(blocks)) => {
                 let mut text = String::new();
+                let mut files: Vec<ViewAttachment> = Vec::new();
                 for b in blocks {
                     match block_type(b) {
-                        "text" => text.push_str(b.get("text").and_then(|t| t.as_str()).unwrap_or("")),
+                        "text" => {
+                            let t = b.get("text").and_then(|t| t.as_str()).unwrap_or("");
+                            match crate::agent::attachments::marker(t) {
+                                Some((name, kind)) => files.push(ViewAttachment { name, kind }), // shown as a chip, not as text
+                                None => text.push_str(t),
+                            }
+                        }
                         "tool_result" => {
                             let id = b.get("tool_use_id").and_then(|t| t.as_str()).unwrap_or("");
                             if let Some((i, j)) = by_id.get(id).copied() {
@@ -298,12 +306,12 @@ pub fn flatten(f: &SessionFile) -> SessionView {
                         _ => {}
                     }
                 }
-                if !text.trim().is_empty() {
-                    items.push(ViewMessage { role: "user".into(), text, tools: vec![], kind: None });
+                if !text.trim().is_empty() || !files.is_empty() {
+                    items.push(ViewMessage { role: "user".into(), text, tools: vec![], kind: None, attachments: files });
                 }
             }
             ("assistant", Value::String(s)) if after_summary_prev && s == crate::agent::context::ACK => {} // synthetic reply, hidden
-            ("assistant", Value::String(s)) => items.push(ViewMessage { role: "assistant".into(), text: s.clone(), tools: vec![], kind: None }),
+            ("assistant", Value::String(s)) => items.push(ViewMessage { role: "assistant".into(), text: s.clone(), tools: vec![], kind: None, attachments: vec![] }),
             ("assistant", Value::Array(blocks)) => {
                 let mut text = String::new();
                 let mut tools = Vec::new();
@@ -345,7 +353,7 @@ pub fn flatten(f: &SessionFile) -> SessionView {
                 for (j, t) in tools.iter().enumerate() {
                     by_id.insert(t.call_id.clone(), (idx, j));
                 }
-                items.push(ViewMessage { role: "assistant".into(), text, tools, kind: None });
+                items.push(ViewMessage { role: "assistant".into(), text, tools, kind: None, attachments: vec![] });
             }
             _ => {}
         }

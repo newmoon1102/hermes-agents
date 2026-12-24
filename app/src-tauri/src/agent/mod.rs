@@ -7,6 +7,7 @@
 //! round), so a stop or crash never leaves a `tool_use` without its `tool_result` on disk.
 
 pub mod approval;
+pub mod attachments;
 pub mod context;
 pub mod mem;
 pub mod prompt;
@@ -237,6 +238,8 @@ pub struct RunParams {
     pub model: String,
     /// Validated name of the skill the user invoked for this message (interactive runs and tasks only).
     pub invoked_skill: Option<String>,
+    /// Files attached to the message (API backend, interactive runs; empty for tasks and schedules).
+    pub attachments: Vec<crate::model::Attachment>,
 }
 
 #[derive(Debug, Clone)]
@@ -281,6 +284,7 @@ fn text_of(content: &Value) -> String {
             .iter()
             .filter(|b| b.get("type").and_then(|t| t.as_str()) == Some("text"))
             .filter_map(|b| b.get("text").and_then(|t| t.as_str()))
+            .filter(|t| attachments::marker(t).is_none()) // a title is what the user typed, not a file's name or content
             .collect::<Vec<_>>()
             .join(""),
         _ => String::new(),
@@ -860,7 +864,7 @@ async fn run_inner(env: &AgentEnv, p: &RunParams, sink: &dyn AgentSink, approval
     let mut messages = env.sessions.load(&p.session_id)?.unwrap_or_default();
     repair_server_blocks(&mut messages);
     repair_dangling(&mut messages);
-    messages.push(json!({"role":"user","content":p.text}));
+    messages.push(json!({"role":"user","content":attachments::build_content(&p.text, &p.attachments)?}));
     let title = session_title(&messages);
     env.sessions.save(&p.session_id, &title, &p.model, &messages)?;
 

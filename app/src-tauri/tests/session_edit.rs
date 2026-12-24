@@ -86,3 +86,21 @@ fn archiving_hides_the_chat_but_keeps_its_file_and_messages() {
     assert_eq!(s.list().unwrap().len(), 1);
     assert_eq!(s.archive("33333333-2222-4333-8444-555555555555").unwrap_err().code, ErrorCode::ENotFound);
 }
+
+#[test]
+fn a_message_with_files_reopens_as_text_plus_chips_and_never_shows_file_contents() {
+    use hermes_companion_lib::model::ViewAttachment;
+    let (_t, s) = store();
+    let content = json!([
+        {"type":"text","text":"<attachment name=\"shot.png\" kind=\"image\"/>"},
+        {"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAAA"}},
+        {"type":"text","text":"what is this?"},
+        {"type":"text","text":"<attachment name=\"n.txt\" kind=\"text\">\nsecret body\n</attachment>"}
+    ]);
+    s.save(A, "t", "m", &[json!({"role":"user","content":content}), json!({"role":"assistant","content":[{"type":"text","text":"a cat"}]})]).unwrap();
+    let view = hermes_companion_lib::store::sessions::flatten(&s.get(A).unwrap().unwrap());
+    assert_eq!(view.items[0].text, "what is this?");
+    assert_eq!(view.items[0].attachments, vec![ViewAttachment { name: "shot.png".into(), kind: "image".into() }, ViewAttachment { name: "n.txt".into(), kind: "text".into() }]);
+    assert!(!serde_json::to_string(&view).unwrap().contains("secret body"));
+    assert!(!serde_json::to_string(&view).unwrap().contains("AAAA"));
+}

@@ -66,8 +66,13 @@ fn b64_val(c: u8) -> Option<u8> {
 /// Standard alphabet with `=` padding. ASCII whitespace is ignored; anything else is an error.
 /// The decoded size is capped at `MAX_UPLOAD_BYTES`.
 pub fn decode_base64(text: &str) -> CmdResult<Vec<u8>> {
-    if text.len() > MAX_UPLOAD_BYTES / 3 * 4 + 8192 {
-        return Err(err(ErrorCode::ELimit, format!("upload is larger than {} MiB", MAX_UPLOAD_BYTES / 1024 / 1024)));
+    decode_base64_max(text, MAX_UPLOAD_BYTES)
+}
+
+/// [`decode_base64`] with the decoded size capped at `max` bytes.
+pub fn decode_base64_max(text: &str, max: usize) -> CmdResult<Vec<u8>> {
+    if text.len() > max / 3 * 4 + 8192 {
+        return Err(err(ErrorCode::ELimit, format!("file is larger than {} MiB", max / 1024 / 1024)));
     }
     let mut out = Vec::with_capacity(text.len() / 4 * 3);
     let (mut acc, mut bits) = (0u32, 0u32);
@@ -96,8 +101,8 @@ pub fn decode_base64(text: &str) -> CmdResult<Vec<u8>> {
             bits -= 8;
             out.push((acc >> bits) as u8);
             acc &= (1 << bits) - 1;
-            if out.len() > MAX_UPLOAD_BYTES {
-                return Err(err(ErrorCode::ELimit, format!("upload is larger than {} MiB", MAX_UPLOAD_BYTES / 1024 / 1024)));
+            if out.len() > max {
+                return Err(err(ErrorCode::ELimit, format!("file is larger than {} MiB", max / 1024 / 1024)));
             }
         }
     }

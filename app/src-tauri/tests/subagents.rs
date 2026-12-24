@@ -218,7 +218,7 @@ async fn fixture(route: impl Fn(&Value) -> Reply + Send + Sync + 'static) -> Fix
 }
 
 async fn run_kind(f: &Fix, kind: RunKind, text: &str) -> CmdResult<RunSummary> {
-    let p = RunParams { run_id: "run-1".into(), session_id: SESSION.into(), kind, text: text.into(), model: "claude-opus-5-5".into(), invoked_skill: None };
+    let p = RunParams { attachments: Vec::new(), run_id: "run-1".into(), session_id: SESSION.into(), kind, text: text.into(), model: "claude-opus-5-5".into(), invoked_skill: None };
     run_agent(&f.env, &p, f.sink.as_ref(), f.approvals.as_ref()).await
 }
 

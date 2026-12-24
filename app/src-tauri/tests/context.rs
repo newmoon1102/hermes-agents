@@ -177,7 +177,7 @@ async fn fixture_s(replies: Vec<Reply>, seed: Vec<Value>, summary: Option<Reply>
 }
 
 async fn run(f: &Fix, text: &str) -> CmdResult<RunSummary> {
-    let p = RunParams { run_id: "run-1".into(), session_id: SESSION.into(), kind: RunKind::Interactive, text: text.into(), model: "claude-opus-5-5".into(), invoked_skill: None };
+    let p = RunParams { attachments: Vec::new(), run_id: "run-1".into(), session_id: SESSION.into(), kind: RunKind::Interactive, text: text.into(), model: "claude-opus-5-5".into(), invoked_skill: None };
     run_agent(&f.env, &p, f.sink.as_ref(), f.approvals.as_ref()).await
 }
 

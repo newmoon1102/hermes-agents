@@ -122,7 +122,16 @@ pub struct AgentSendRequest {
     /// the run then sees only that folder (API backend only). Empty / absent keeps all configured folders.
     #[serde(default)]
     pub workspace: Option<String>,
+    /// Files attached to this message (API backend only): images, PDFs and plain-text files.
+    #[serde(default)]
+    pub attachments: Vec<Attachment>,
 }
+/// One attached file: the name is for display; the kind is decided from the bytes.
+#[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
+pub struct Attachment { pub name: String, pub data_base64: String }
+/// An attachment as the chat shows it (name and kind only; the bytes stay in the session file).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]
+pub struct ViewAttachment { pub name: String, pub kind: String }
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
 pub struct AgentStarted { pub run_id: String, pub session_id: String }
 
@@ -132,7 +141,7 @@ pub struct SessionSummary { pub id: String, pub title: String, pub created_at: S
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
 pub struct ViewTool { pub call_id: String, pub name: String, pub input: Value, pub output: Option<String>, pub is_error: bool }
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
-pub struct ViewMessage { pub role: String, pub text: String, pub tools: Vec<ViewTool>, #[serde(default, skip_serializing_if = "Option::is_none")] pub kind: Option<String> }
+pub struct ViewMessage { pub role: String, pub text: String, pub tools: Vec<ViewTool>, #[serde(default, skip_serializing_if = "Option::is_none")] pub kind: Option<String>, #[serde(default, skip_serializing_if = "Vec::is_empty")] pub attachments: Vec<ViewAttachment> }
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
 pub struct SessionView { pub id: String, pub title: String, pub created_at: String, pub updated_at: String, pub model: String, pub items: Vec<ViewMessage>, #[serde(default)] pub todos: Vec<TodoItem> }
 /// Status of one todo item. The tool input uses `in_progress`; events and stored data use camelCase (`inProgress`).

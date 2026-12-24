@@ -258,7 +258,7 @@ impl Fix {
         edit(&mut settings);
         let model = run_model(&settings, None).unwrap();
         let env = env_of(&self.st, self.port, settings, only_fpt).unwrap();
-        let p = RunParams { run_id: "r".into(), session_id: SESSION.into(), kind: RunKind::Interactive, text: text.into(), model, invoked_skill: None };
+        let p = RunParams { attachments: Vec::new(), run_id: "r".into(), session_id: SESSION.into(), kind: RunKind::Interactive, text: text.into(), model, invoked_skill: None };
         let sink = CollectSink::default();
         (run_agent(&env, &p, &sink, &Approvals::new()).await.unwrap(), sink)
     }
