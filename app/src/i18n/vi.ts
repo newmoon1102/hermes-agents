@@ -207,6 +207,7 @@ export const vi = {
   "chat.send": "Gửi",
   "chat.stop": "Dừng",
   "chat.retry": "Thử lại",
+  "chat.working": "Agent đang làm việc",
   "chat.connecting": "Đang kết nối…",
   "chat.streaming": "Agent đang trả lời…",
   "chat.awaitingApproval": "Đang chờ bạn duyệt",

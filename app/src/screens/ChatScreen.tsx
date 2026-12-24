@@ -281,6 +281,12 @@ export function ChatScreen(
           onChanged={() => setListVersion((v) => v + 1)}
           onGone={() => void onSelect("")}
         />
+        {running && (
+          <span className="chat-badge" data-testid="working-badge" data-state={state.runState}>
+            <span className={state.runState === "connecting" || state.runState === "streaming" ? "status-mark status-spinner" : "status-mark status-dot"} aria-hidden="true" />
+            {t("chat.working")}
+          </span>
+        )}
         {state.context && <ContextMeter context={state.context} />}
         <button type="button" className="btn chat-new" disabled={running} onClick={() => void onSelect("")}>{t("chat.newChatButton")}</button>
       </header>
