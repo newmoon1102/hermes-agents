@@ -92,6 +92,8 @@ export default function App() {
               backend={settings?.backend ?? "api"}
               settings={settings}
               onSettings={setSettings}
+              onOpenSettings={() => navigate("settings")}
+              visible={screen === "chat"}
             />
           </div>
           {screen === "tasks" && (

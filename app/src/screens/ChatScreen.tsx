@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { sessionsList, skillsList } from "../api/commands";
+import { secretStatus, sessionsList, skillsList } from "../api/commands";
+import { ChatSetup } from "../components/ChatSetup";
 import { ChatWelcome, EXAMPLE_KEYS } from "../components/ChatWelcome";
 import { ComposerOptions } from "../components/ComposerOptions";
 import { ContextMeter } from "../components/ContextMeter";
@@ -30,19 +31,36 @@ function errorText(e: CommandError, backend: Backend, provider: Provider): strin
 }
 
 export function ChatScreen(
-  { initialSessionId = null, backend = "api", settings = null, onSettings }: {
+  { initialSessionId = null, backend = "api", settings = null, onSettings, onOpenSettings, visible = true }: {
     initialSessionId?: string | null;
     backend?: Backend;
     /** Folder and model choices appear once the settings are loaded. */
     settings?: AppSettings | null;
     /** The settings changed on the backend (a folder was added). */
     onSettings?: (s: AppSettings) => void;
+    /** Leads to the Settings screen (the key is entered there). */
+    onOpenSettings?: () => void;
+    /** False while another screen is shown; the key is looked up again when this one comes back. */
+    visible?: boolean;
   } = {},
 ) {
   const agent = useAgent(initialSessionId);
   const { state, running } = agent;
   const choice = useComposerOptions(settings, onSettings);
   const showOptions = settings !== null && backend === "api"; // the CLI ignores both choices
+  const [keyPresent, setKeyPresent] = useState<boolean | null>(null);
+  const keyProvider = modelProvider(settings);
+  useEffect(() => {
+    if (!visible || backend !== "api") return;
+    let live = true;
+    secretStatus().then(
+      (st) => live && setKeyPresent((keyProvider === "fpt" ? st?.fptKey : st?.anthropicKey)?.present ?? null),
+      () => live && setKeyPresent(null), // unknown: show no hint rather than a wrong one
+    );
+    return () => { live = false; };
+  }, [visible, backend, keyProvider]);
+  const needKey = backend === "api" && keyPresent === false;
+  const needFolder = settings !== null && settings.allowedRoots.length === 0;
   const [draft, setDraft] = useState("");
   const [loadError, setLoadError] = useState<CommandError | null>(null);
   const sessions = useLoad(() => sessionsList(null), [state.runState === "done" ? state.sessionId : null]);
@@ -291,7 +309,22 @@ export function ChatScreen(
             run={state}
             onApprove={(callId, d) => void agent.approve(callId, d)}
             onAnswer={agent.answer}
-            emptyContent={<ChatWelcome onPick={pickExample} />}
+            emptyContent={
+              <ChatWelcome
+                onPick={pickExample}
+                setup={
+                  <ChatSetup
+                    needKey={needKey}
+                    needFolder={needFolder}
+                    onOpenSettings={() => onOpenSettings?.()}
+                    onPickFolder={async () => {
+                      const r = await choice.addFolder();
+                      return typeof r === "string" ? null : r;
+                    }}
+                  />
+                }
+              />
+            }
             endContent={cache && <p className="muted" data-testid="cache-line">{cacheText(cache)}</p>}
             describeError={(e) => ({
               text: errorText(e, backend, modelProvider(settings)),

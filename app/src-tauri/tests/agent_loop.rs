@@ -750,6 +750,14 @@ async fn empty_allowed_roots_denies_file_and_shell_tools_with_a_hint() {
     }
 }
 
+#[tokio::test]
+async fn plain_chat_works_without_any_workspace_folder() {
+    let f = fixture(vec![text_turn("Xin chào! Mình giúp được gì?")], false, |s| s.allowed_roots.clear()).await;
+    let s = run(&f, "chào bạn").await.unwrap();
+    assert_eq!(s.stop_reason, "end_turn");
+    assert_eq!(s.final_text, "Xin chào! Mình giúp được gì?");
+}
+
 // ------------------------------------------------------------------ (j) secret-named files (S2)
 
 #[tokio::test]
