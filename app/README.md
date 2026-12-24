@@ -30,7 +30,7 @@ Everything above was tested only against mock servers, fake CLIs and fake contai
 - **Memory**: `MEMORY.md` and `USER.md`, injected into the system prompt (capped); editable in the Memory screen.
 - **Skills**: your own `SKILL.md` files, listed to the model, loaded on demand.
 - **Schedules**: interval or daily prompts; they run only while the app is open and are read-only.
-- **Inbox / Audit**: import proposals (`learning-reviewer`, `skill-curator`), review diffs, apply with backup and undo.
+- **Inbox / Audit**: import proposals (`learning-reviewer`, `skill-curator`), review diffs, apply with backup and undo. The "Nhật ký" tab shows the audit log as a feed grouped by day, with filters by result and kind (applied to the entries already loaded) and a labelled detail panel.
 - **Background tasks**: the "Giao việc" tab runs tasks on their own (read-only, edit, or edit and run commands), with limits, a queue, OS notifications and a hit-rate badge; the chat agent can assign tasks (`assign_task`, always behind an approval card). See "Tasks".
 - **Sub agents**: `run_agents` runs up to 4 small agents in parallel. See "Sub agents".
 - **Backends and providers**: the API loop (default) talks to Anthropic or, if you choose it in Settings, to FPT Smart Cloud (see "FPT Smart Cloud provider"); or use the Claude Code CLI (see "Claude Code CLI backend").
