@@ -1,13 +1,13 @@
 import type { ReactNode } from "react";
 import type { ApprovalDecision, CommandError } from "../api/types";
 import { t } from "../i18n/vi";
-import { orphanApprovals, type AgentState, type ChatItem } from "../state/agent";
+import { orphanApprovals, type AgentState, type ChatItem, type ToolItem } from "../state/agent";
 import { AgentsPanel } from "./AgentsPanel";
 import { ApprovalCard } from "./ApprovalCard";
+import { StepGroup } from "./StepGroup";
 import { MessageText } from "./MessageText";
 import { QuestionCard } from "./QuestionCard";
 import { TodoPanel } from "./TodoPanel";
-import { ToolCard } from "./ToolCard";
 
 export interface ErrorView { text: string; detail: string | null }
 
@@ -41,11 +41,24 @@ function labelledItems(items: ChatItem[]): Set<number> {
   return labelled;
 }
 
+/** Tool calls that follow each other (no message between them) form one group, keyed by the id of the first. */
+function toolGroups(items: ChatItem[]): Map<number, ToolItem[]> {
+  const groups = new Map<number, ToolItem[]>();
+  let cur: ToolItem[] | null = null;
+  for (const it of items) {
+    if (it.kind !== "tool") { cur = null; continue; }
+    if (cur === null) { cur = []; groups.set(it.id, cur); }
+    cur.push(it);
+  }
+  return groups;
+}
+
 /** Transcript of one agent run: messages, tool cards, approval and question cards, error. The caller owns the scroll area. */
 export function RunTimeline({ run, onApprove, onAnswer, emptyContent, endContent, describeError = defaultError }: RunTimelineProps) {
   const { items, approvals, question } = run;
   const orphans = orphanApprovals(run);
   const labelled = labelledItems(items);
+  const groups = toolGroups(items);
   const error = run.error ? describeError(run.error) : null;
   const empty = items.length === 0 && orphans.length === 0 && !question && !error;
 
@@ -54,15 +67,9 @@ export function RunTimeline({ run, onApprove, onAnswer, emptyContent, endContent
       {empty && emptyContent}
       {items.map((it) => {
         if (it.kind === "tool") {
-          const ap = approvals[it.callId];
-          return (
-            <div key={it.id} className="tool-entry">
-              <ul className="tool-list" aria-label={t("tool.timeline")}>
-                <ToolCard tool={it} />
-              </ul>
-              {ap && <ApprovalCard approval={ap} onDecide={(d) => onApprove(ap.callId, d)} />}
-            </div>
-          );
+          const group = groups.get(it.id);
+          // Only the first tool of a stretch draws; the rest are inside its group.
+          return group ? <StepGroup key={it.id} tools={group} approvals={approvals} onApprove={onApprove} /> : null;
         }
         if (it.kind === "summary") {
           return (

@@ -38,10 +38,12 @@ describe("RunTimeline", () => {
       ],
     });
     expect(Array.from(container.querySelectorAll(".chat-col > *")).map((e) => e.className)).toEqual([
-      "msg msg-summary", "msg msg-user", "msg msg-assistant", "tool-entry", "msg msg-assistant",
+      "msg msg-summary", "msg msg-user", "msg msg-assistant", "tool-entry step-group", "msg msg-assistant",
     ]);
     expect(screen.getByText(evil)).toBeInTheDocument();
     expect(container.querySelector("b")).toBeNull();
+    expect(screen.queryByRole("button", { name: /write_file/ })).toBeNull(); // folded
+    fireEvent.click(screen.getByRole("button", { name: /Xem các bước xử lý/ }));
     expect(screen.getByRole("button", { name: /write_file/ })).toHaveAttribute("aria-expanded", "false");
     // the visible "Agent" label appears once per turn
     expect(container.querySelectorAll(".msg-assistant .msg-role:not(.visually-hidden)")).toHaveLength(1);
