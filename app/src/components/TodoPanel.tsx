@@ -11,7 +11,9 @@ export function TodoPanel({ items, running = true }: { items: TodoItem[]; runnin
   const bodyId = useId();
   const sumId = useId();
   const listRef = useRef<HTMLUListElement | null>(null);
-  const current = items.find((i) => i.status === "inProgress")?.id;
+  const currentItem = items.find((i) => i.status === "inProgress");
+  const current = currentItem?.id;
+  const done = items.filter((i) => i.status === "completed").length;
 
   // The list is short and scrolls: keep the step in progress visible.
   useEffect(() => {
@@ -31,7 +33,9 @@ export function TodoPanel({ items, running = true }: { items: TodoItem[]; runnin
         aria-describedby={sumId}
         onClick={toggle}
       >
-        <span id={sumId}>{t("todo.title")} {items.filter((i) => i.status === "completed").length}/{items.length}</span>
+        <span id={sumId}>{t("todo.title")} {done}/{items.length}</span>
+        <span className="todo-bar" aria-hidden="true"><span className="todo-bar-fill" style={{ width: `${Math.round((done / items.length) * 100)}%` }} /></span>
+        {running && currentItem && <span className="todo-now" aria-hidden="true">{t("todo.now", { text: currentItem.content })}</span>}
       </button>
       {open && (
         <ul ref={listRef} id={bodyId} className="strip-list todo-list" aria-label={t("todo.title")} tabIndex={0}>

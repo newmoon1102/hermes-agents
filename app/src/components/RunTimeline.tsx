@@ -83,6 +83,7 @@ export function RunTimeline({ run, onApprove, onAnswer, emptyContent, endContent
         return (
           <article key={it.id} className={`msg ${user ? "msg-user" : "msg-assistant"}`} aria-busy={!user && it.streaming}>
             <p className={labelled.has(it.id) ? "msg-role" : "msg-role visually-hidden"}>
+              {!user && labelled.has(it.id) && <span className="msg-avatar" aria-hidden="true">H</span>}
               {user ? t("chat.role.user") : t("chat.role.assistant")}
             </p>
             <MessageText text={it.text} markdown={!user} />

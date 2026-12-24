@@ -1,3 +1,4 @@
+import { emit } from "@tauri-apps/api/event";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { ChatScreen } from "../screens/ChatScreen";
@@ -131,5 +132,21 @@ describe("session bar: rename and delete", () => {
     await screen.findByRole("button", { name: "Dừng" });
     expect(renameBtn()).toBeDisabled();
     expect(deleteBtn()).toBeDisabled();
+  });
+});
+
+describe("working badge", () => {
+  it("shows 'Agent đang làm việc' while the agent runs and not before or after", async () => {
+    await open();
+    expect(screen.queryByTestId("working-badge")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Tin nhắn"), { target: { value: "hi" } });
+    fireEvent.click(screen.getByRole("button", { name: "Gửi" }));
+    await screen.findByRole("button", { name: "Dừng" });
+    expect(screen.getByTestId("working-badge")).toHaveTextContent("Agent đang làm việc");
+    const stop = screen.getByRole("button", { name: "Dừng" });
+    expect(stop).toHaveTextContent("Dừng"); // a labelled button, not a bare icon
+    expect(stop).toHaveClass("stop-btn");
+    await act(async () => { await emit("agent:done", { runId: "r1", sessionId: SID, stopReason: "end_turn", rounds: 1, usage: null }); });
+    await waitFor(() => expect(screen.queryByTestId("working-badge")).toBeNull());
   });
 });
