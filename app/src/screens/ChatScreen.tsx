@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import { secretStatus, sessionsList, skillsList } from "../api/commands";
 import { ChatSetup } from "../components/ChatSetup";
 import { ChatWelcome, EXAMPLE_KEYS } from "../components/ChatWelcome";
@@ -88,6 +88,8 @@ export function ChatScreen(
   filesRef.current = files;
   const [attachError, setAttachError] = useState<AttachProblem | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const [dropping, setDropping] = useState(false);
+  const dragDepth = useRef(0);
   const mounted = useRef(true);
   const sending = useRef(false);
   const skillsReq = useRef(0);
@@ -322,7 +324,25 @@ export function ChatScreen(
   const roundLimit = state.runState === "done" && state.stopReason === "round_limit";
 
   return (
-    <section className="chat" aria-labelledby="chat-title">
+    <section
+      className={dropping ? "chat chat-dropping" : "chat"}
+      aria-labelledby="chat-title"
+      {...(slashEnabled
+        ? {
+          onDragEnter: (e: DragEvent<HTMLElement>) => { if (hasFiles(e)) { e.preventDefault(); dragDepth.current++; setDropping(!running); } },
+          onDragOver: (e: DragEvent<HTMLElement>) => { if (hasFiles(e)) e.preventDefault(); }, // without this the browser refuses the drop
+          onDragLeave: (e: DragEvent<HTMLElement>) => { if (hasFiles(e) && --dragDepth.current <= 0) { dragDepth.current = 0; setDropping(false); } },
+          onDrop: (e: DragEvent<HTMLElement>) => {
+            if (!hasFiles(e)) return;
+            e.preventDefault();
+            dragDepth.current = 0;
+            setDropping(false);
+            void addFiles(Array.from(e.dataTransfer.files));
+          },
+        }
+        : {})}
+    >
+      {dropping && <div className="drop-hint" aria-hidden="true">{t("attach.drop")}</div>}
       <header className="chat-head">
         <h1 id="chat-title">{t("chat.title")}</h1>
         <SessionBar
@@ -533,6 +553,9 @@ export function ChatScreen(
     </section>
   );
 }
+
+/** A drag that carries files (not selected text or a link). */
+const hasFiles = (e: DragEvent<HTMLElement>) => Array.from(e.dataTransfer?.types ?? []).includes("Files");
 
 function attachErrorText(p: AttachProblem): string {
   switch (p.code) {

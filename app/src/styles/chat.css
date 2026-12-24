@@ -271,3 +271,8 @@
 .attach-x { flex: none; width: 1.4rem; height: 1.4rem; padding: 0; font-size: 1.1rem; line-height: 1; color: var(--muted); background: transparent; border: 0; border-radius: 999px; cursor: pointer; }
 .attach-x:hover:not(:disabled) { color: var(--danger); background: var(--danger-bg); }
 .attach-sent { padding: 0 0 0.4rem; }
+
+/* Drag files over the chat: a dashed frame and a hint */
+.chat { position: relative; }
+.chat-dropping { outline: 2px dashed var(--accent); outline-offset: -8px; }
+.drop-hint { position: absolute; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; font-size: 1.1rem; font-weight: 600; color: var(--accent); background: color-mix(in srgb, var(--bg) 82%, transparent); pointer-events: none; }
