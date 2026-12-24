@@ -24,6 +24,9 @@ pub const MAX_TOKENS: u32 = 64_000;
 #[derive(Debug, Clone)]
 pub struct AnthropicConfig {
     pub base: String,
+    /// Which service `stream_turn` and `summarize` talk to; `Fpt` goes through `fpt.rs` with `fpt_base`.
+    pub provider: Provider,
+    pub fpt_base: String,
     pub connect_timeout: Duration,
     pub idle_timeout: Duration,
 }
@@ -32,6 +35,8 @@ impl AnthropicConfig {
     pub fn from_settings(s: &AppSettings) -> Self {
         AnthropicConfig {
             base: API_BASE.to_string(),
+            provider: s.provider,
+            fpt_base: s.fpt_base_url.trim().trim_end_matches('/').to_string(),
             connect_timeout: Duration::from_secs(s.connect_timeout_secs.max(1) as u64),
             idle_timeout: Duration::from_secs(s.stream_idle_timeout_secs.max(1) as u64),
         }

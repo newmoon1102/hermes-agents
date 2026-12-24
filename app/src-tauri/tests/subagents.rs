@@ -199,7 +199,7 @@ async fn fixture(route: impl Fn(&Value) -> Reply + Send + Sync + 'static) -> Fix
     let sink = Arc::new(RecSink { events: Mutex::new(vec![]), approvals: approvals.clone(), decider: Mutex::new(decider) });
     let audit = Arc::new(hermes_companion_lib::audit::AuditLog::new(tmp.path().join("audit").join("audit.jsonl")));
     let env = AgentEnv {
-        cfg: AnthropicConfig { base: format!("http://127.0.0.1:{port}"), connect_timeout: Duration::from_secs(5), idle_timeout: Duration::from_secs(10) },
+        cfg: AnthropicConfig { provider: hermes_companion_lib::model::Provider::Anthropic, fpt_base: String::new(), base: format!("http://127.0.0.1:{port}"), connect_timeout: Duration::from_secs(5), idle_timeout: Duration::from_secs(10) },
         key: FAKE_KEY.to_string(),
         settings,
         agent_home: home,

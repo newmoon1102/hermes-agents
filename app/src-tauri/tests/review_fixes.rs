@@ -126,7 +126,7 @@ async fn fixture(scripts: Vec<(u16, String)>, tweak: impl FnOnce(&mut AppSetting
     tweak(&mut settings);
     let sessions = Arc::new(MemSessionStore::default());
     let env = AgentEnv {
-        cfg: AnthropicConfig { base: format!("http://127.0.0.1:{port}"), connect_timeout: Duration::from_secs(5), idle_timeout: Duration::from_secs(10) },
+        cfg: AnthropicConfig { provider: hermes_companion_lib::model::Provider::Anthropic, fpt_base: String::new(), base: format!("http://127.0.0.1:{port}"), connect_timeout: Duration::from_secs(5), idle_timeout: Duration::from_secs(10) },
         key: "sk-ant-FAKEKEY-0123456789".into(),
         settings,
         agent_home: home,

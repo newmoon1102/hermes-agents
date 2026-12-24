@@ -8,6 +8,9 @@ use std::path::Path;
 pub fn default_settings() -> AppSettings {
     AppSettings {
         anthropic_model: crate::anthropic::DEFAULT_MODEL.into(),
+        provider: Provider::Anthropic,
+        fpt_base_url: "https://mkp-api.fptcloud.com".into(),
+        fpt_model: "Llama-3.3-70B-Instruct".into(),
         allowed_roots: Vec::new(),
         shell_enabled: true,
         shell_timeout_secs: 60,

@@ -242,7 +242,7 @@ impl TaskHost for Host {
     fn env(&self, settings: AppSettings) -> CmdResult<AgentEnv> {
         let port = self.port.ok_or_else(|| err(ErrorCode::EAuth, "no key"))?;
         Ok(AgentEnv {
-            cfg: AnthropicConfig { base: format!("http://127.0.0.1:{port}"), connect_timeout: Duration::from_secs(5), idle_timeout: Duration::from_secs(20) },
+            cfg: AnthropicConfig { provider: hermes_companion_lib::model::Provider::Anthropic, fpt_base: String::new(), base: format!("http://127.0.0.1:{port}"), connect_timeout: Duration::from_secs(5), idle_timeout: Duration::from_secs(20) },
             key: "sk-ant-FAKE".into(),
             settings,
             agent_home: self.home.clone(),

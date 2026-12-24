@@ -122,7 +122,7 @@ impl TaskHost for Host {
     fn env(&self, settings: AppSettings) -> CmdResult<AgentEnv> {
         let st = &self.st;
         Ok(AgentEnv {
-            cfg: AnthropicConfig { base: format!("http://127.0.0.1:{}", self.port), connect_timeout: Duration::from_secs(5), idle_timeout: Duration::from_secs(20) },
+            cfg: AnthropicConfig { provider: hermes_companion_lib::model::Provider::Anthropic, fpt_base: String::new(), base: format!("http://127.0.0.1:{}", self.port), connect_timeout: Duration::from_secs(5), idle_timeout: Duration::from_secs(20) },
             key: FAKE_KEY.into(),
             settings,
             agent_home: st.agent_home.clone(),
