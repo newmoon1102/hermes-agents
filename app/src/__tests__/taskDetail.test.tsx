@@ -56,7 +56,7 @@ const card = () => screen.findByRole("group", { name: /Agent xin phép thực hi
 async function open(first: TaskRecord, opts?: Parameters<typeof backend>[1]) {
   const ipc = backend(first, opts);
   render(<App />);
-  fireEvent.click(await screen.findByRole("button", { name: /^\S*\s*Giao việc/ }));
+  fireEvent.click(within(await screen.findByRole("navigation")).getByRole("button", { name: /^\S*\s*Giao việc/ }));
   fireEvent.click(await screen.findByRole("button", { name: /^(Mở|Xem và duyệt|Trả lời): Việc w$/ }));
   await waitFor(() => expect(ipc.count("session_get")).toBeGreaterThan(0));
   return ipc;

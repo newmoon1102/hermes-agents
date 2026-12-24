@@ -190,7 +190,7 @@ export const vi = {
 
   // Chat
   "chat.title": "Trò chuyện",
-  "chat.empty": "Bắt đầu cuộc trò chuyện với agent",
+  "chat.empty": "Agent chạy ngay trên máy bạn. Ghi tệp hay chạy lệnh đều hỏi bạn trước, và không bao giờ xoá tệp.",
   "chat.newChat": "Cuộc trò chuyện mới",
   "chat.session": "Phiên",
   "chat.sessionSelect": "Chọn phiên",
@@ -209,7 +209,13 @@ export const vi = {
   "chat.hint": "Enter để gửi · Shift+Enter xuống dòng · / để chọn skill",
   "chat.hintNoSkill": "Enter để gửi · Shift+Enter xuống dòng",
   "chat.latest": "↓ Mới nhất",
-  "chat.welcome": "Bạn muốn agent làm gì?",
+  "chat.welcome": "Xin chào! Hôm nay bạn muốn agent giúp gì?",
+  "chat.newChatButton": "Trò chuyện mới",
+  "chat.example.summaryTitle": "Đọc và tóm tắt",
+  "chat.example.todoTitle": "Tìm và liệt kê",
+  "chat.example.readmeTitle": "Viết và sửa",
+  "chat.example.tasksTitle": "Giao việc chạy nền",
+  "chat.example.tasksNote": "Việc lâu: agent làm riêng, xong sẽ báo ở tab Giao việc",
   "chat.examples": "Yêu cầu mẫu",
   "chat.setup.label": "Việc cần làm trước khi bắt đầu",
   "chat.setup.one": "Còn 1 bước để bắt đầu",
