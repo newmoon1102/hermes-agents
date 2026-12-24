@@ -208,6 +208,7 @@ describe("A finished task", () => {
     await open(done(), { over: (cmd) => (cmd === "session_get" ? session(tools) : undefined) });
     expect(screen.getByRole("region", { name: "Báo cáo cuối" })).toHaveTextContent("Đã sửa <b>2</b> lỗi.");
     expect(await timeline().findByText("Bước đã lưu")).toBeInTheDocument();
+    fireEvent.click(timeline().getByRole("button", { name: /Xem các bước xử lý/ }));
     expect(timeline().getByRole("button", { name: /^read_file/ })).toBeInTheDocument();
     const files = within(screen.getByRole("region", { name: "Tệp đã đổi (2)" }));
     expect(files.getAllByRole("listitem").map((x) => x.textContent)).toEqual(["docs/a.md", "b.md"]);

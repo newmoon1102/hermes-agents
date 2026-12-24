@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { t } from "../i18n/vi";
+import { t, toolLabel } from "../i18n/vi";
 import type { ToolItem } from "../state/agent";
 import { PlainText } from "./PlainText";
 
@@ -46,11 +46,26 @@ export function toolSummary(name: string, input: unknown): string {
   return summarizeInput(input);
 }
 
-/** Collapsible card for one tool call; collapsed by default. All content is rendered as text. */
+export const isFailed = (tool: ToolItem): boolean => tool.phase === "error" || tool.phase === "denied" || tool.isError;
+export const isActive = (tool: ToolItem): boolean => tool.phase === "requested" || tool.phase === "running" || tool.phase === "awaitingApproval";
+
+/** Status word of a step row ("Đã chạy", "Đang chạy", ...). A failed step keeps "Đã chạy" and gets the red "thất bại" tag. */
+function stepStatus(tool: ToolItem): string {
+  switch (tool.phase) {
+    case "awaitingApproval": return t("tool.step.waiting");
+    case "denied": return t("tool.step.denied");
+    case "requested":
+    case "running": return t("tool.step.running");
+    default: return t("tool.step.done");
+  }
+}
+
+/** One step of a run as a row: status word, what it is, a short summary, a red tag when it failed. Opens to the input and output. */
 export function ToolCard({ tool }: { tool: ToolItem }) {
   const [open, setOpen] = useState(false);
   const bodyId = `tool-body-${tool.callId}`;
-  const failed = tool.phase === "error" || tool.phase === "denied" || tool.isError;
+  const failed = isFailed(tool);
+  const summary = toolSummary(tool.name, tool.input);
   return (
     <li className={`tool-card${failed ? " tool-card-failed" : ""}`} data-phase={tool.phase}>
       <button
@@ -61,10 +76,11 @@ export function ToolCard({ tool }: { tool: ToolItem }) {
         aria-label={`${tool.agent ? `${t("agents.by", { name: tool.agent })} - ` : ""}${tool.name}: ${open ? t("tool.collapse") : t("tool.expand")}`}
         onClick={() => setOpen((v) => !v)}
       >
-        <span className="tool-name">{tool.name}</span>
+        <span className="step-status">{stepStatus(tool)}</span>
+        <span className="tool-name" title={tool.name}>{toolLabel(tool.name)}</span>
         {tool.agent ? <span className="chip agent-chip">{t("agents.by", { name: tool.agent })}</span> : null}
-        <span className="tool-summary">{toolSummary(tool.name, tool.input)}</span>
-        <span className="chip tool-chip">{t(`tool.phase.${tool.phase}`)}</span>
+        <span className="tool-summary">{summary}</span>
+        {failed && tool.phase !== "denied" && <span className="step-failed">{t("tool.step.failed")}</span>}
       </button>
       {open && (
         <div id={bodyId} className="tool-card-body">

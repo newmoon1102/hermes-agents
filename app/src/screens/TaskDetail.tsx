@@ -179,7 +179,7 @@ export function TaskDetail({ task, defaultModel, busy, cli, actions, notice, err
         <div
           ref={scrollRef} className="messages tdetail-scroll" role="group" aria-label={t("tasks.detail.timeline", { title: task.title })}
           tabIndex={0} data-page-scroll onScroll={onScroll}
-          onClick={(ev) => { if ((ev.target as Element).closest(".tool-card-head, summary")) readerOpened(); }}
+          onClick={(ev) => { if ((ev.target as Element).closest(".tool-card-head, .step-head, summary")) readerOpened(); }}
         >
           {/* First child: useStickToEnd watches its height. */}
           <div className="tdetail-log" role="log" aria-live="polite">

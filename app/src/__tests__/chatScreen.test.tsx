@@ -52,6 +52,7 @@ describe("ChatScreen", () => {
     expect(await screen.findByText("hello world")).toBeInTheDocument();
 
     await fire("agent:tool", { runId: R, callId: "c1", name: "write_file", phase: "requested", input: { path: "a.txt", content: "x" }, output: null, isError: false });
+    fireEvent.click(await screen.findByRole("button", { name: /Xem các bước xử lý/ })); // the steps are folded into one line
     const toggle = await screen.findByRole("button", { name: /write_file/ });
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(screen.getByText("a.txt")).toBeInTheDocument();

@@ -279,6 +279,34 @@ export const vi = {
   "question.count": "{used}/{max} ký tự",
   "question.sent": "Đang gửi câu trả lời…",
   "tool.timeline": "Công cụ đã dùng",
+  "tool.step.running": "Đang chạy",
+  "tool.step.done": "Đã chạy",
+  "tool.step.waiting": "Chờ duyệt",
+  "tool.step.denied": "Bị từ chối",
+  "tool.step.failed": "thất bại",
+  "tool.group.running": "Đang chạy {what}",
+  "tool.group.waiting": "Chờ duyệt: {what}",
+  "tool.group.done": "Đã chạy {n} bước",
+  "tool.group.failedCount": "{n} thất bại",
+  "tool.group.open": "Xem các bước xử lý",
+  "tool.group.close": "Ẩn các bước xử lý",
+  "tool.label.run_command": "lệnh",
+  "tool.label.read_file": "đọc tệp",
+  "tool.label.write_file": "ghi tệp",
+  "tool.label.edit_file": "sửa tệp",
+  "tool.label.multi_edit": "sửa nhiều chỗ",
+  "tool.label.list_dir": "xem thư mục",
+  "tool.label.search_files": "tìm trong tệp",
+  "tool.label.glob_files": "tìm tệp",
+  "tool.label.web_fetch": "tải trang web",
+  "tool.label.web_search": "tìm kiếm web",
+  "tool.label.skill_view": "xem kỹ năng",
+  "tool.label.skill_save": "lưu kỹ năng",
+  "tool.label.todo_write": "cập nhật danh sách việc",
+  "tool.label.ask_user": "hỏi bạn",
+  "tool.label.propose_change": "đề xuất",
+  "tool.label.assign_task": "giao việc",
+  "tool.label.run_agents": "sub agent",
   "tool.input": "Đầu vào",
   "tool.output": "Kết quả",
   "tool.expand": "Mở rộng",
@@ -716,6 +744,12 @@ export const vi = {
 } as const;
 
 export type ViKey = keyof typeof vi;
+
+/** Short Vietnamese name of a tool ("lệnh" for run_command); the raw name for tools without one. */
+export function toolLabel(name: string): string {
+  const key = `tool.label.${name}`;
+  return key in vi ? vi[key as ViKey] : name;
+}
 
 export function t(key: ViKey, params?: Record<string, string | number>): string {
   const raw: string = vi[key];

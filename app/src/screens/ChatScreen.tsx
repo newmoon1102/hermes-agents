@@ -284,7 +284,7 @@ export function ChatScreen(
           tabIndex={0}
           onScroll={onScroll}
           onClick={(ev) => {
-            if ((ev.target as Element).closest(".tool-card-head, summary")) readerOpened();
+            if ((ev.target as Element).closest(".tool-card-head, .step-head, summary")) readerOpened();
           }}
         >
           <RunTimeline
