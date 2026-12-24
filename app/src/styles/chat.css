@@ -178,3 +178,25 @@
 .slash-option.active { background: var(--surface-2); outline: 1px solid var(--accent); outline-offset: -1px; }
 .slash-name { flex: none; max-width: 60%; font-family: var(--mono); font-weight: 600; overflow-wrap: anywhere; }
 .slash-desc { min-width: 0; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Rendered Markdown in agent replies */
+.msg-md { white-space: normal; }
+.msg-md > :first-child { margin-top: 0; }
+.msg-md > :last-child { margin-bottom: 0; }
+.msg-md p { margin: 0.5em 0; }
+.msg-md .md-h { margin: 1em 0 0.4em; line-height: 1.3; font-size: 1.05rem; }
+.msg-md h2.md-h { font-size: 1.25rem; }
+.msg-md h3.md-h { font-size: 1.12rem; }
+.msg-md ul, .msg-md ol { margin: 0.4em 0; padding-left: 1.5em; }
+.msg-md li { margin: 0.15em 0; }
+.msg-md li > ul, .msg-md li > ol { margin: 0.15em 0; }
+.msg-md blockquote { margin: 0.5em 0; padding: 0.1em 0.9em; border-left: 3px solid var(--border); color: var(--muted); }
+.msg-md hr { border: 0; border-top: 1px solid var(--border); margin: 0.9em 0; }
+.msg-md code { font-family: var(--mono); font-size: 0.9em; padding: 0.08em 0.35em; border-radius: 4px; background: var(--surface-2); }
+.msg-md .md-code { margin: 0.6em 0; padding: 0.6rem 0.8rem; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); overflow-x: auto; white-space: pre; }
+.msg-md .md-code code { padding: 0; background: none; font-size: 0.88em; }
+.msg-md .md-table-wrap { margin: 0.6em 0; overflow-x: auto; }
+.msg-md table { border-collapse: collapse; min-width: 50%; }
+.msg-md th, .msg-md td { border: 1px solid var(--border); padding: 0.35em 0.7em; text-align: left; vertical-align: top; }
+.msg-md th { background: var(--surface-2); font-weight: 600; }
+.msg-md .md-url { color: var(--muted); font-size: 0.9em; }

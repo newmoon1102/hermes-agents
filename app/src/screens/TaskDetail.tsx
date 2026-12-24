@@ -195,7 +195,7 @@ export function TaskDetail({ task, defaultModel, busy, cli, actions, notice, err
             {!active && (
               <Fact title={t(task.finalText ? "tasks.detail.report" : "tasks.detail.result")}>
                 {reason && <p>{reason}</p>}
-                {task.finalText ? <MessageText text={task.finalText} /> : <p className="muted">{t("tasks.detail.noReport")}</p>}
+                {task.finalText ? <MessageText text={task.finalText} markdown /> : <p className="muted">{t("tasks.detail.noReport")}</p>}
               </Fact>
             )}
             {waiting && (

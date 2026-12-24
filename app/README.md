@@ -25,6 +25,7 @@ Everything above was tested only against mock servers, fake CLIs and fake contai
 ## What it does
 - **Chat agent**: talks to `https://api.anthropic.com/v1/messages` (streaming, `x-api-key`, `anthropic-version: 2023-06-01`). The model can call tools; you see a timeline of every call.
 - **Tools**: free: `ask_user` (waits for you), `list_dir`, `read_file`, `search_files` (substring or regex), `glob_files`, `skill_view`, `todo_write`. Also free, because it changes nothing: `propose_change` (see "Proposals from the chat"). Each asks your approval: `write_file`, `edit_file`, `multi_edit`, `run_command`, `web_fetch`, `web_search` (with a Brave key), `skill_save`, `memory_add`.
+- **Markdown replies**: the agent's answers (and task reports) are shown rendered: headings, bold/italic, code blocks, lists, tables, quotes. Built from React elements, never HTML; links show their address as text and are not clickable. Your own messages stay plain text. Tested in jsdom only, not visually in the real window.
 - **Sessions**: every conversation is saved and can be continued.
 - **Memory**: `MEMORY.md` and `USER.md`, injected into the system prompt (capped); editable in the Memory screen.
 - **Skills**: your own `SKILL.md` files, listed to the model, loaded on demand.
