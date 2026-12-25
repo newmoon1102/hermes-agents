@@ -3,7 +3,7 @@ import { t, toolLabel } from "../i18n/vi";
 import type { ToolItem } from "../state/agent";
 import { PlainText } from "./PlainText";
 
-const SUMMARY_KEYS = ["command", "path", "pattern", "url", "name", "text", "target", "query", "question"];
+const SUMMARY_KEYS = ["command", "path", "pattern", "url", "name", "text", "target", "query", "question", "action"];
 
 /** Short one-line summary of a tool input (text only). */
 export function summarizeInput(input: unknown): string {

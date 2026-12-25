@@ -6,6 +6,7 @@ import { MessageText } from "../components/MessageText";
 import { RunTimeline } from "../components/RunTimeline";
 import type { TaskActions } from "../components/TaskCard";
 import { TaskError } from "../components/TaskForm";
+import { TaskGit } from "../components/TaskGit";
 import { useAgent } from "../hooks/useAgent";
 import { useStickToEnd } from "../hooks/useStickToEnd";
 import { t } from "../i18n/vi";
@@ -213,6 +214,7 @@ export function TaskDetail({ task, defaultModel, busy, cli, actions, notice, err
               )}
               <p className="muted">{t("tasks.detail.filesNote")}{compacted && ` ${t("tasks.detail.filesPartial")}`}</p>
             </Fact>
+            <TaskGit taskId={task.id} refreshKey={`${status}|${task.finishedAt ?? ""}`} />
           </aside>
         </div>
         {live && away && (

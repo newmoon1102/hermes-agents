@@ -6,7 +6,7 @@ import type {
   AppSettings, AuditPage, CliCheck, DecisionResult, MemoryDoc, ProposalDocSummary, ProposalDocument,
   Schedule, ScheduleInput, ScheduleRun, SecretSlotName, SecretStatus, SessionSummary,
   SessionView, SkillDoc, SkillHit, SkillImportReport, SkillInfo,
-  TaskInput, TaskNotifyCheck, TaskRecord,
+  GitOverview, TaskInput, TaskNotifyCheck, TaskRecord,
 } from "./types";
 
 export const appInfo = (): Promise<AppInfo> => invoke<AppInfo>("app_info");
@@ -97,5 +97,7 @@ export const taskStop = (id: string): Promise<TaskRecord> => invoke<TaskRecord>(
 export const taskStopAll = (): Promise<number> => invoke<number>("task_stop_all");
 export const taskArchive = (id: string): Promise<TaskRecord> => invoke<TaskRecord>("task_archive", { id });
 export const taskNotifyCheck = (): Promise<TaskNotifyCheck> => invoke<TaskNotifyCheck>("task_notify_check");
+/** Branch, changed files and recent commits of the task's working folder (read-only). */
+export const taskGit = (id: string): Promise<GitOverview> => invoke<GitOverview>("task_git", { id });
 
 export const cliCheck = (): Promise<CliCheck> => invoke<CliCheck>("cli_check");

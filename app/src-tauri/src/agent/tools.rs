@@ -3,7 +3,7 @@
 //! `execute` re-checks everything right before acting, so a file that changed while the
 //! approval card was open is never written blindly. No tool deletes anything.
 
-use super::{sandbox, search, shell, valid_skill_name, web, MemoryStore, RunKind, SkillStore};
+use super::{git, sandbox, search, shell, valid_skill_name, web, MemoryStore, RunKind, SkillStore};
 use crate::audit::AuditLog;
 use crate::error::{err, redact, CmdResult};
 use crate::fs_guard::{self, atomic_write, backup_copy, canonical_roots, display_path, guard_read, is_within, precheck};
@@ -76,6 +76,8 @@ pub enum Call {
     ReadFile { path: PathBuf, offset: usize, limit: Option<usize> },
     Search(SearchOpts),
     Glob { base: PathBuf, pattern: String },
+    /// Read-only git query in `dir` (already checked against the allowed folders).
+    Git { dir: PathBuf, query: git::Query },
     /// `old_hash` is the file state the user approved.
     MultiEdit { path: String, edits: Vec<(String, String)>, old_hash: Option<String> },
     Fetch { url: String },
@@ -159,7 +161,7 @@ pub struct ToolOutput {
     pub is_error: bool,
 }
 
-const READ_ONLY: &[&str] = &["list_dir", "read_file", "search_files", "glob_files", "skill_view", "todo_write"];
+const READ_ONLY: &[&str] = &["list_dir", "read_file", "search_files", "glob_files", "skill_view", "todo_write", "git_info"];
 const FILE_WRITE: &[&str] = &["write_file", "edit_file", "multi_edit"];
 
 /// Whether `name` may be offered and dispatched in this run (no Brave key).
@@ -322,6 +324,18 @@ pub fn tool_schemas_with(kind: RunKind, settings: &AppSettings, brave: bool) -> 
                 "status": {"type": "string", "enum": ["pending", "in_progress", "completed"]}
             }, "required": ["content", "status"]}}}),
             &["todos"],
+        ),
+        schema(
+            "git_info",
+            "Read-only git: action status (branch and changed files), diff (changes of tracked files, unstaged or staged), log (recent commits) or branches. Runs `git` in a folder of a repository; changes nothing. Changes of files that look like secrets are never shown. No approval needed.",
+            json!({
+                "action": {"type": "string", "enum": ["status", "diff", "log", "branches"]},
+                "path": {"type": "string", "description": "Folder inside the repository (default: the first workspace)"},
+                "file": {"type": "string", "description": "diff/log only: a file or folder below that folder"},
+                "staged": {"type": "boolean", "description": "diff only: show staged changes instead of unstaged ones"},
+                "limit": {"type": "integer", "description": "log only: number of commits, 1..50 (default 10)"}
+            }),
+            &["action"],
         ),
         schema(
             "web_fetch",
@@ -576,6 +590,7 @@ pub fn prepare(env: &ToolEnv, name: &str, input: &Value) -> CmdResult<Prepared> 
                 | "skill_view"
                 | "skill_save"
                 | "todo_write"
+                | "git_info"
                 | "web_fetch"
                 | "web_search"
                 | "ask_user"
@@ -633,6 +648,27 @@ pub fn prepare(env: &ToolEnv, name: &str, input: &Value) -> CmdResult<Prepared> 
                 None => guard_read(&base_dir(env)?, &read_roots(env))?,
             };
             Ok(Prepared { call: Call::Glob { base, pattern }, approval: None })
+        }
+        "git_info" => {
+            let dir = match input.get("path").and_then(|p| p.as_str()).filter(|p| !p.trim().is_empty()) {
+                Some(p) => resolve_read(env, p)?,
+                None => guard_read(&base_dir(env)?, &read_roots(env))?,
+            };
+            let file = input.get("file").and_then(|f| f.as_str()).filter(|f| !f.trim().is_empty()).map(git::check_file_arg).transpose()?;
+            let query = match str_arg(input, "action")?.as_str() {
+                "status" => git::Query::Status,
+                "diff" => git::Query::Diff { staged: opt_bool(input, "staged").unwrap_or(false), file },
+                "log" => {
+                    let limit = opt_usize(input, "limit").unwrap_or(git::DEFAULT_LOG);
+                    if !(1..=git::MAX_LOG).contains(&limit) {
+                        return Err(err(ErrorCode::EParse, format!("limit must be 1..{}", git::MAX_LOG)));
+                    }
+                    git::Query::Log { limit, file }
+                }
+                "branches" => git::Query::Branches,
+                _ => return Err(err(ErrorCode::EParse, "action must be status, diff, log or branches")),
+            };
+            Ok(Prepared { call: Call::Git { dir, query }, approval: None })
         }
         "multi_edit" => {
             let raw = str_arg(input, "path")?;
@@ -1073,6 +1109,7 @@ pub async fn execute(env: &ToolEnv<'_>, call: Call) -> CmdResult<ToolOutput> {
         Call::ReadFile { path, offset, limit } => ok(read_file(&path, offset, limit)?),
         Call::Search(opts) => ok(run_search(opts, SEARCH_DEADLINE).await?),
         Call::Glob { base, pattern } => ok(glob_files(&base, &pattern)?),
+        Call::Git { dir, query } => ok(git::query(&dir, &query).await?),
         Call::MultiEdit { path, edits, old_hash } => {
             let (canon, exists) = guard_agent_write(env, &path)?;
             if !exists {

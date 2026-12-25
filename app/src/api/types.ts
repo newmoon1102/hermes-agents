@@ -167,6 +167,21 @@ export interface TaskInput {
   limits?: Partial<TaskLimits> | null;
 }
 export interface TaskNotifyCheck { permission: "granted" | "denied" | "unknown"; }
+export interface GitChange { status: string; path: string; }
+export interface GitCommit { hash: string; date: string; author: string; subject: string; }
+/** Read-only git facts about a task's working folder. A folder that is no repository, or a machine without git, is an answer. */
+export interface GitOverview {
+  gitMissing: boolean;
+  isRepo: boolean;
+  branch: string | null;
+  detached: boolean;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  changes: GitChange[];
+  moreChanges: number;
+  recent: GitCommit[];
+}
 export interface TaskUpdateEvent {
   id: string; status: TaskStatus; waiting?: TaskWaiting | null;
   rounds: number; tokensIn: number; tokensOut: number; cacheRead: number; cacheCreated: number;

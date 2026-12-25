@@ -46,6 +46,7 @@ fn main() {
             "task_stop_all",
             "task_archive",
             "task_notify_check",
+            "task_git",
         ])),
     )
     .expect("failed to run tauri-build");

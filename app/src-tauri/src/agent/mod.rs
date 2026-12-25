@@ -9,6 +9,7 @@
 pub mod approval;
 pub mod attachments;
 pub mod context;
+pub mod git;
 pub mod mem;
 pub mod prompt;
 pub mod sandbox;

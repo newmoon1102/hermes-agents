@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-task-git"
+description = "Enables the task_git command without any pre-configured scope."
+commands.allow = ["task_git"]
+
+[[permission]]
+identifier = "deny-task-git"
+description = "Denies the task_git command without any pre-configured scope."
+commands.deny = ["task_git"]

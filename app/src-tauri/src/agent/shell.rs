@@ -155,6 +155,15 @@ impl Finished {
         self.out.buf.is_empty()
     }
 
+    pub fn stdout_bytes(&self) -> &[u8] {
+        &self.out.buf
+    }
+
+    /// True when output was dropped because it exceeded the keep limit.
+    pub fn output_cut(&self) -> bool {
+        self.out.dropped
+    }
+
     pub fn stderr_text(&self) -> String {
         String::from_utf8_lossy(&self.er.buf).into_owned()
     }
