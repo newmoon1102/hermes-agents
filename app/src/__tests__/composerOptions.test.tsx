@@ -360,13 +360,21 @@ describe("composer options: menu behaviour", () => {
     expect(screen.queryByRole("listbox")).toBeNull();
   });
 
-  it("is absent for the CLI backend, which gets neither choice", async () => {
+  it("is shown for the CLI backend too: the stored choices are sent and the default model is the CLI's own", async () => {
     localStorage.setItem(MODEL_KEY, "claude-haiku-5-5");
     localStorage.setItem(WORKSPACE_KEY, B);
     const ipc = await open({ backend: "claudeCode" });
-    expect(screen.queryByRole("button", { name: /^Model:/ })).toBeNull();
-    expect(screen.queryByRole("button", { name: /^Thư mục làm việc:/ })).toBeNull();
     expect(screen.getByTestId("cli-banner")).toBeInTheDocument();
-    expect(await send(ipc)).toEqual({ sessionId: null, text: "xin chào", model: null });
+    expect(modelChip()).toHaveAccessibleName("Model: claude-haiku-5-5");
+    expect(folderChip()).toBeInTheDocument();
+    expect(await send(ipc)).toMatchObject({ text: "xin chào", model: "claude-haiku-5-5", workspace: B });
+  });
+
+  it("names the CLI's own model as the default for the CLI backend, not the API one", async () => {
+    await open({ backend: "claudeCode" });
+    expect(modelChip()).toHaveAccessibleName("Model: Model mặc định");
+    fireEvent.click(modelChip());
+    expect(option("Mặc định của Claude Code")).toHaveAttribute("aria-selected", "true");
+    expect(within(list()).queryByText(/^Mặc định \(/)).toBeNull();
   });
 });

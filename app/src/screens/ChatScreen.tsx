@@ -52,7 +52,7 @@ export function ChatScreen(
   const agent = useAgent(initialSessionId);
   const { state, running } = agent;
   const choice = useComposerOptions(settings, onSettings);
-  const showOptions = settings !== null && backend === "api"; // the CLI ignores both choices
+  const showOptions = settings !== null; // the CLI runs in the chosen folder and takes the chosen model too
   const [keyPresent, setKeyPresent] = useState<boolean | null>(null);
   const keyProvider = modelProvider(settings);
   useEffect(() => {
@@ -542,6 +542,7 @@ export function ChatScreen(
             provider={modelProvider(settings)}
             models={modelPresets(settings)}
             defaultModel={defaultModelOf(settings)}
+            cli={backend === "claudeCode"}
             disabled={running}
             onOpen={() => setDismissed(draft)} // the skill list would lie under the menu
             onDone={() => inputRef.current?.focus()}
