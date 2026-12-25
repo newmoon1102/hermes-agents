@@ -1,4 +1,4 @@
-//! The agent's SQLite file, `<agent home>/hermes.db`: how it is opened and the tables in it. Chats and schedules
+//! The agent's SQLite file, `<agent home>/hermes.db`: how it is opened and the tables in it. Chats, schedules and tasks
 //! share it; the audit log has its own file (`audit.rs`). Nothing in the app deletes data from it.
 
 use crate::error::{err, CmdResult};
@@ -39,6 +39,10 @@ CREATE TABLE IF NOT EXISTS schedule_runs (
     text TEXT NOT NULL,
     PRIMARY KEY (schedule_id, file)
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS tasks (
+    id TEXT PRIMARY KEY,
+    data TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS imported_files (
     name TEXT PRIMARY KEY,
     sha256 TEXT NOT NULL,

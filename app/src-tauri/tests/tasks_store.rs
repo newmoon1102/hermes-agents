@@ -49,12 +49,17 @@ impl Env {
         self.st.tasks.save_draft(i, "user", &self.st.settings(), self.st.skills.as_ref())
     }
 
-    fn dir(&self) -> PathBuf {
-        self.t.path().join("data/agent/tasks")
+    fn db(&self) -> rusqlite::Connection {
+        rusqlite::Connection::open(self.t.path().join("data/agent/hermes.db")).unwrap()
     }
 
-    fn files(&self) -> Vec<String> {
-        std::fs::read_dir(self.dir()).map(|r| r.map(|e| e.unwrap().file_name().to_string_lossy().to_string()).collect()).unwrap_or_default()
+    /// The stored JSON of a task, straight from the database.
+    fn raw(&self, id: &str) -> String {
+        self.db().query_row("SELECT data FROM tasks WHERE id = ?1", [id], |r| r.get(0)).unwrap()
+    }
+
+    fn set_raw(&self, id: &str, data: &str) {
+        self.db().execute("UPDATE tasks SET data = ?2 WHERE id = ?1", rusqlite::params![id, data]).unwrap();
     }
 
     /// A new task driven to `status` along legal transitions.
@@ -139,7 +144,7 @@ fn the_workspace_must_be_exactly_one_allowed_root() {
         let x = e.save(&i).unwrap_err();
         assert_eq!((x.code, x.detail.as_deref()), (ErrorCode::EConfig, Some("workspace_not_allowed")), "{bad:?}");
     }
-    assert!(e.files().is_empty(), "nothing is stored when validation fails");
+    assert_eq!(e.st.tasks.list(true).unwrap().len(), 0, "nothing is stored when validation fails");
 }
 
 #[test]
@@ -180,8 +185,6 @@ fn a_model_name_with_a_slash_is_accepted_for_the_fpt_provider_only() {
 #[test]
 fn unsafe_ids_are_refused_everywhere() {
     let e = env();
-    std::fs::create_dir_all(e.dir()).unwrap();
-    std::fs::write(e.dir().join("../outside.json"), "{}").unwrap();
     for bad in ["", "../outside", "..", "a/b", "/etc/passwd", "0A1B2C3D-0000-4000-8000-123456789ABC", "0a1b2c3d-0000-4000-8000-123456789abc/x"] {
         let s = &e.st.tasks;
         let mut i = e.input();
@@ -191,17 +194,13 @@ fn unsafe_ids_are_refused_everywhere() {
         }
     }
     assert_eq!(e.st.tasks.get(UNKNOWN_ID).unwrap_err().code, ErrorCode::ENotFound);
-    assert_eq!(std::fs::read_to_string(e.dir().join("../outside.json")).unwrap(), "{}");
 }
 
 #[test]
-fn a_record_round_trips_and_leaves_no_temp_file() {
+fn a_record_round_trips_and_an_edit_replaces_the_row() {
     let e = env();
     let t = e.save(&e.input()).unwrap();
     assert_eq!(e.st.tasks.get(&t.id).unwrap(), t);
-    // A hard link keeps the old content only when the update replaces the file instead of rewriting it in place.
-    let link = e.t.path().join("link.json");
-    std::fs::hard_link(e.dir().join(format!("{}.json", t.id)), &link).unwrap();
     let mut i = e.input();
     i.id = Some(t.id.clone());
     i.title = "New title".into();
@@ -209,18 +208,16 @@ fn a_record_round_trips_and_leaves_no_temp_file() {
     let u = e.save(&i).unwrap();
     assert_eq!((u.id.as_str(), u.created_at.as_str(), u.title.as_str(), u.permission), (t.id.as_str(), t.created_at.as_str(), "New title", TaskPermission::ReadOnly));
     assert_eq!(TaskStore::new(e.t.path().join("data/agent"), e.st.clock.clone()).get(&t.id).unwrap(), u, "read back by a fresh store");
-    assert_eq!(serde_json::from_str::<TaskRecord>(&std::fs::read_to_string(&link).unwrap()).unwrap(), t);
-    assert_eq!(e.files(), [format!("{}.json", t.id)]);
+    assert_eq!(e.db().query_row("SELECT COUNT(*) FROM tasks", [], |r| r.get::<_, i64>(0)).unwrap(), 1, "one row, replaced in place");
 }
 
 #[test]
-fn a_refused_transition_leaves_the_file_untouched() {
+fn a_refused_transition_leaves_the_record_untouched() {
     let e = env();
     let t = e.save(&e.input()).unwrap();
-    let path = e.dir().join(format!("{}.json", t.id));
-    let before = std::fs::read(&path).unwrap();
+    let before = e.raw(&t.id);
     assert!(e.st.tasks.transition(&t.id, Done, |_| {}).is_err());
-    assert_eq!(std::fs::read(&path).unwrap(), before);
+    assert_eq!(e.raw(&t.id), before);
 }
 
 #[test]
@@ -238,37 +235,63 @@ fn only_drafts_can_be_edited() {
 }
 
 #[test]
-fn list_is_newest_first_by_instant_and_skips_unreadable_files() {
+fn list_is_newest_first_by_instant_and_skips_unreadable_records() {
     let t = tempfile::tempdir().unwrap();
     let now = Arc::new(Mutex::new(Local.with_ymd_and_hms(2026, 3, 1, 10, 0, 0).unwrap()));
     let clock = { let n = now.clone(); Arc::new(move || -> DateTime<Local> { *n.lock().unwrap() }) };
     let store = TaskStore::new(t.path(), clock);
-    assert!(store.list(true).unwrap().is_empty(), "no folder yet");
+    assert!(store.list(true).unwrap().is_empty(), "nothing yet");
     let e = env();
     let save = |minute: i64| {
         *now.lock().unwrap() = Local.with_ymd_and_hms(2026, 3, 1, 10, 0, 0).unwrap() + chrono::Duration::minutes(minute);
         store.save_draft(&e.input(), "user", &e.st.settings(), e.st.skills.as_ref()).unwrap().id
     };
     let (b, a, c) = (save(10), save(0), save(20));
-    let dir = t.path().join("tasks");
+    let db = rusqlite::Connection::open(t.path().join("hermes.db")).unwrap();
+    let put = |id: &str, data: String| db.execute("INSERT INTO tasks (id, data) VALUES (?1, ?2)", rusqlite::params![id, data]).unwrap();
     // `d` is one minute older than `a`, but at UTC+14 its text sorts after the others: instants must be compared.
     let d = UNKNOWN_ID.to_string();
     let mut rec = serde_json::to_value(store.get(&a).unwrap()).unwrap();
     rec["id"] = json!(d);
     let oldest = Local.with_ymd_and_hms(2026, 3, 1, 9, 59, 0).unwrap().with_timezone(&chrono::FixedOffset::east_opt(14 * 3600).unwrap());
     rec["createdAt"] = json!(oldest.to_rfc3339());
-    std::fs::write(dir.join(format!("{d}.json")), rec.to_string()).unwrap();
-    // Corrupt, foreign and mismatching files.
-    std::fs::write(dir.join("11111111-0000-4000-8000-123456789abc.json"), "{").unwrap();
-    std::fs::write(dir.join("notes.json"), "{}").unwrap();
-    std::fs::write(dir.join("22222222-0000-4000-8000-123456789abc.json"), rec.to_string()).unwrap();
+    put(&d, rec.to_string());
+    // A corrupt record and one whose id inside is not its row id.
+    put("11111111-0000-4000-8000-123456789abc", "{".into());
+    put("22222222-0000-4000-8000-123456789abc", rec.to_string());
     let ids: Vec<String> = store.list(false).unwrap().into_iter().map(|t| t.id).collect();
     assert_eq!(ids, [c, b, a, d]);
-    assert_eq!(std::fs::read_to_string(dir.join("11111111-0000-4000-8000-123456789abc.json")).unwrap(), "{", "corrupt file untouched");
+    assert_eq!(store.get("11111111-0000-4000-8000-123456789abc").unwrap_err().code, ErrorCode::EParse);
 }
 
 #[test]
-fn archive_hides_a_task_keeps_its_file_and_refuses_active_ones() {
+fn old_task_files_are_imported_once_and_stay_where_they_are() {
+    let e = env();
+    let home = e.t.path().join("data/agent");
+    std::fs::create_dir_all(home.join("tasks")).unwrap();
+    let t = e.save(&e.input()).unwrap();
+    let mut rec = serde_json::to_value(&t).unwrap();
+    let old_id = "33333333-0000-4000-8000-123456789abc";
+    rec["id"] = json!(old_id);
+    rec["sessionId"] = json!(format!("task-{old_id}"));
+    rec["title"] = json!("From a file");
+    let file = home.join("tasks").join(format!("{old_id}.json"));
+    std::fs::write(&file, serde_json::to_vec_pretty(&rec).unwrap()).unwrap();
+    std::fs::write(home.join("tasks").join("44444444-0000-4000-8000-123456789abc.json"), "{ not json").unwrap();
+    let before = std::fs::read(&file).unwrap();
+    let fresh = TaskStore::new(&home, e.st.clock.clone());
+    assert_eq!(fresh.get(old_id).unwrap().title, "From a file");
+    assert_eq!(fresh.get("44444444-0000-4000-8000-123456789abc").unwrap_err().code, ErrorCode::ENotFound, "a corrupt file is skipped");
+    assert_eq!(std::fs::read(&file).unwrap(), before, "the file is untouched");
+    fresh.archive(old_id).unwrap();
+    drop(fresh);
+    let again = TaskStore::new(&home, e.st.clock.clone());
+    assert!(again.get(old_id).unwrap().archived, "a restart does not import it again over the newer row");
+    assert_eq!(e.db().query_row("SELECT COUNT(*) FROM imported_files WHERE name LIKE 'tasks/%'", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+}
+
+#[test]
+fn archive_hides_a_task_keeps_its_record_and_refuses_active_ones() {
     let e = env();
     for s in ALL {
         let t = e.task_in(s);
@@ -280,7 +303,7 @@ fn archive_hides_a_task_keeps_its_file_and_refuses_active_ones() {
         assert!(r.unwrap().archived);
         assert!(e.st.tasks.list(false).unwrap().iter().all(|x| x.id != t.id));
         assert!(e.st.tasks.list(true).unwrap().iter().any(|x| x.id == t.id));
-        assert!(e.dir().join(format!("{}.json", t.id)).exists());
+        assert!(e.raw(&t.id).contains(&t.id), "the record is still stored");
         assert_eq!(submit_task(&e.st, &t.id).unwrap_err().code, ErrorCode::EInvalidState, "an archived task does not run");
     }
 }
@@ -289,7 +312,7 @@ fn archive_hides_a_task_keeps_its_file_and_refuses_active_ones() {
 fn the_stored_json_has_exactly_the_contract_fields_so_no_secret_can_be_in_it() {
     let e = env();
     let t = e.save(&e.input()).unwrap();
-    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(e.dir().join(format!("{}.json", t.id))).unwrap()).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&e.raw(&t.id)).unwrap();
     let expected = json!({
         "id": t.id, "sessionId": format!("task-{}", t.id), "title": "Title", "request": "Do it", "doneWhen": null,
         "workspace": e.workspace, "model": null, "skill": null, "permission": "edit",
@@ -309,13 +332,12 @@ fn the_stored_json_has_exactly_the_contract_fields_so_no_secret_can_be_in_it() {
 fn a_record_stored_before_the_cache_counters_loads_with_zeros() {
     let e = env();
     let t = e.save(&e.input()).unwrap();
-    let path = e.dir().join(format!("{}.json", t.id));
-    let mut v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let mut v: serde_json::Value = serde_json::from_str(&e.raw(&t.id)).unwrap();
     for k in ["cacheRead", "cacheCreated"] {
         assert!(v.as_object_mut().unwrap().remove(k).is_some());
     }
     v["tokensIn"] = json!(42);
-    std::fs::write(&path, v.to_string()).unwrap();
+    e.set_raw(&t.id, &v.to_string());
     let old = e.st.tasks.get(&t.id).unwrap();
     assert_eq!((old.tokens_in, old.cache_read, old.cache_created), (42, 0, 0));
 }
@@ -370,7 +392,7 @@ fn a_run_sets_and_a_rerun_resets_the_run_fields() {
 fn startup_marks_active_tasks_interrupted_and_leaves_the_rest() {
     let e = env();
     let before: Vec<TaskRecord> = ALL.iter().map(|s| e.task_in(*s)).collect();
-    std::fs::write(e.dir().join(format!("{UNKNOWN_ID}.json")), "{").unwrap();
+    e.db().execute("INSERT INTO tasks (id, data) VALUES (?1, '{')", [UNKNOWN_ID]).unwrap();
     let st = AppState::new(e.t.path().join("config"), e.t.path().join("data"));
     for b in before {
         let a = st.tasks.get(&b.id).unwrap();

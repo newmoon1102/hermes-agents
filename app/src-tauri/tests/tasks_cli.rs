@@ -322,9 +322,9 @@ async fn failures_store_only_the_error_code() {
         assert_eq!((t.stop_reason.as_deref(), t.final_text), (Some(reason), None));
         assert_eq!(f.statuses(&id), [Queued, Running, Failed]);
         assert!(!f.dump("bad", "env").contains(FAKE_KEY) && !f.dump("bad", "argv").contains(FAKE_KEY));
-        let record = std::fs::read_to_string(f.tmp.path().join(format!("data/agent/tasks/{id}.json"))).unwrap();
-        // the whole session database (and its write-ahead log) must not hold the key
+        // the whole database (chats and task records, and its write-ahead log) must not hold the key
         let db = f.tmp.path().join("data/agent/hermes.db");
+        let record: String = rusqlite::Connection::open(&db).unwrap().query_row("SELECT data FROM tasks WHERE id = ?1", [&id], |r| r.get(0)).unwrap();
         let session = [db.clone(), db.with_extension("db-wal")].iter().filter_map(|p| std::fs::read(p).ok()).map(|b| String::from_utf8_lossy(&b).into_owned()).collect::<String>();
         assert!(session.contains(&format!("task-{id}")), "the task chat is in the database");
         assert!(!record.contains(OUTPUT_MARK) && !record.contains(FAKE_KEY) && !session.contains(FAKE_KEY));
