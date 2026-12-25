@@ -135,6 +135,7 @@ impl TaskHost for Host {
             protected: st.protected_paths(),
             brave_key: None,
             brave_base: None,
+            github_key: None,
             proposals: Arc::new(NoProposals),
         })
     }

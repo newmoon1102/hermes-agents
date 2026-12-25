@@ -45,7 +45,7 @@ export function showsDiff(name: string, detail: string): boolean {
 export const ApprovalScope = createContext<"chat" | "task">("chat");
 
 /** Tools whose card has no "allow for this session" button: they ask every time (mirrors `session_allowable` in Rust). */
-export const ALWAYS_ASK = new Set(["run_command", "assign_task", "git_commit", "git_branch"]);
+export const ALWAYS_ASK = new Set(["run_command", "assign_task", "git_commit", "git_branch", "github"]);
 
 function sessionHint(name: string, scope: "chat" | "task"): string {
   if (ALWAYS_ASK.has(name)) return t("approval.alwaysAsk");

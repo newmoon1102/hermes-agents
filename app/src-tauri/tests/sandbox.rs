@@ -112,6 +112,7 @@ impl T {
             key: "sk-ant-FAKE",
             brave_key: None,
             brave_base: None,
+            github_key: None,
             proposals: &NoProposals,
         };
         let p = match tools::prepare(&env, "run_command", &input) {

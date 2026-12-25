@@ -88,6 +88,7 @@ impl F {
             key: "sk-ant-FAKE",
             brave_key: None,
             brave_base: None,
+            github_key: None,
             proposals: &NoProposals,
         }
     }

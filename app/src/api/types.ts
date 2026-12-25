@@ -34,6 +34,9 @@ export interface AppSettings {
   contextBudgetTokens: number;   // default 150000, 20000..=900000
   webFetchEnabled: boolean;      // default true
   webSearchEnabled: boolean;     // default true
+  githubMcpEnabled: boolean;     // default false (GitHub tools through the GitHub MCP server; every call asks)
+  githubMcpUrl: string;          // default "https://api.githubcopilot.com/mcp/" (https only)
+  githubMcpWrites: boolean;      // default false (tools that change something on GitHub; never delete, push or merge)
   notifyTasks: boolean;          // default true (OS notification when a task needs the user or has ended)
   taskCache1h: boolean;          // default true (1-hour prompt cache for tools and stable system text of background tasks)
   shellSandbox: boolean;         // default false (run_command runs in a throw-away container, never falls back to the host)
@@ -45,9 +48,9 @@ export interface AppSettings {
   fptBaseUrl: string;            // default "https://mkp-api.fptcloud.com"
   fptModel: string;              // default "Llama-3.3-70B-Instruct"
 }
-export type SecretSlotName = "anthropicKey" | "braveKey" | "fptKey";
+export type SecretSlotName = "anthropicKey" | "braveKey" | "fptKey" | "githubKey";
 export interface SecretSlot { present: boolean; storage: "keychain" | "env" | "none"; }
-export interface SecretStatus { anthropicKey: SecretSlot; braveKey: SecretSlot; fptKey: SecretSlot; }
+export interface SecretStatus { anthropicKey: SecretSlot; braveKey: SecretSlot; fptKey: SecretSlot; githubKey?: SecretSlot; }
 
 // ---- Agent run ----
 export type RunState = "connecting" | "streaming" | "awaitingApproval" | "awaitingInput" | "done" | "stopped" | "error";
@@ -233,7 +236,7 @@ export interface ApplyResult { auditId: string; blockRef: string; status: BlockS
 export interface DecisionResult { auditId: string; blockRef: string; status: BlockStatus; }
 
 export type AuditAction = "import" | "apply_intent" | "apply" | "apply_failed" | "reject" | "acknowledge" | "undo" | "settings_change"
-  | "agent_write" | "agent_command" | "agent_skill" | "agent_memory" | "agent_denied" | "agent_fetch" | "agent_search" | "agent_git"
+  | "agent_write" | "agent_command" | "agent_skill" | "agent_memory" | "agent_denied" | "agent_fetch" | "agent_search" | "agent_git" | "agent_mcp"
   | "skill_import";
 export interface AuditEntry {
   id: string; ts: string; actor: string; action: AuditAction;

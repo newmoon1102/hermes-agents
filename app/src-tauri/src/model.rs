@@ -33,6 +33,7 @@ pub struct CliCheck { pub found: bool, pub path: Option<String>, pub version: Op
 
 fn d_model() -> String { "claude-opus-5-5".to_string() }
 fn d_fpt_base() -> String { "https://mkp-api.fptcloud.com".to_string() }
+fn d_github_url() -> String { "https://api.githubcopilot.com/mcp/".to_string() }
 fn d_fpt_model() -> String { "Llama-3.3-70B-Instruct".to_string() }
 
 /// Which model service the API backend talks to (the Claude Code CLI backend ignores it).
@@ -81,6 +82,12 @@ pub struct AppSettings {
   #[serde(default = "d_true")] pub web_fetch_enabled: bool,
   /// Whether the agent may search the web (Brave Search API when a key is set, else Anthropic's server tool).
   #[serde(default = "d_true")] pub web_search_enabled: bool,
+  /// Whether the agent may use GitHub through the GitHub MCP server (needs a token; every call asks first).
+  #[serde(default)] pub github_mcp_enabled: bool,
+  /// Address of the GitHub MCP server (https).
+  #[serde(default = "d_github_url")] pub github_mcp_url: String,
+  /// Whether GitHub tools that change something (create an issue, comment...) may be called; never delete, push or merge.
+  #[serde(default)] pub github_mcp_writes: bool,
   /// Soft context budget in tokens (20000..=900000); the loop clears old tool output at 60% and compacts above it.
   #[serde(default = "d_context_budget")] pub context_budget_tokens: u32,
   /// OS notification when a background task needs the user or has ended.
@@ -95,13 +102,13 @@ pub struct AppSettings {
   #[serde(default)] pub cli_path: String }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]
-pub enum SecretSlotName { AnthropicKey, BraveKey, FptKey }
+pub enum SecretSlotName { AnthropicKey, BraveKey, FptKey, GithubKey }
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]
 pub enum SecretStorage { Keychain, Env, None }
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
 pub struct SecretSlot { pub present: bool, pub storage: SecretStorage }
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
-pub struct SecretStatus { pub anthropic_key: SecretSlot, pub brave_key: SecretSlot, pub fpt_key: SecretSlot }
+pub struct SecretStatus { pub anthropic_key: SecretSlot, pub brave_key: SecretSlot, pub fpt_key: SecretSlot, pub github_key: SecretSlot }
 
 // ---- Agent runs (contract sections 2 and 4) ----
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]
@@ -236,7 +243,9 @@ pub enum AuditAction { Import, ApplyIntent, Apply, ApplyFailed, Reject, Acknowle
   /// Skill package (.skill / .md) installed by the user from the Skills screen (intent and result; never the content).
   SkillImport,
   /// git_commit / git_branch (actor "agent"): intent, then the commit or branch that was made (the subject line, never the diff).
-  AgentGit }
+  AgentGit,
+  /// github / github_tools through the GitHub MCP server (actor "agent"): intent, then the outcome (tool name and argument names, never the values).
+  AgentMcp }
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]
 pub enum AuditResult { Ok, Error }
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]

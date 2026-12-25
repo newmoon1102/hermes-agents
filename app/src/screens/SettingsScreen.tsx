@@ -90,7 +90,7 @@ export function SettingsScreen({ onSaved }: Props) {
   const ids = {
     model: useId(), root: useId(), shellTimeout: useId(), rounds: useId(),
     ct: useId(), ctx: useId(), idle: useId(), theme: useId(), notify: useId(), cache: useId(), cliMode: useId(), cliPath: useId(), form: useId(),
-    sandbox: useId(), engine: useId(), image: useId(), provider: useId(), fptUrl: useId(), fptModel: useId(), fptModels: useId(), sandboxNet: useId(), memory: useId(),
+    sandbox: useId(), engine: useId(), image: useId(), provider: useId(), fptUrl: useId(), ghUrl: useId(), fptModel: useId(), fptModels: useId(), sandboxNet: useId(), memory: useId(),
   };
 
   const notifyDenied = useNotifyDenied(draft?.notifyTasks ?? false);
@@ -171,6 +171,8 @@ export function SettingsScreen({ onSaved }: Props) {
         <SecretField slot="fptKey" label={t("settings.fptKey")} status={secrets} onChanged={setSecrets} onError={setSaveError} />
         <p className="muted">{t("settings.braveKeyHint")}</p>
         <SecretField slot="braveKey" label={t("settings.braveKey")} status={secrets} onChanged={setSecrets} onError={setSaveError} />
+        <p className="muted">{t("settings.githubKeyHint")}</p>
+        <SecretField slot="githubKey" label={t("settings.githubKey")} status={secrets} onChanged={setSecrets} onError={setSaveError} />
       </fieldset>
 
       <form id={ids.form} ref={formRef} className="form" onSubmit={(e) => { e.preventDefault(); void save(); }} noValidate>
@@ -314,6 +316,24 @@ export function SettingsScreen({ onSaved }: Props) {
               {t("settings.webSearchEnabled")}
             </label>
             <p className="muted">{t("settings.webSearchNote")}</p>
+          </div>
+          <div className="field">
+            <label className="check">
+              <input type="checkbox" checked={draft.githubMcpEnabled} onChange={(e) => set("githubMcpEnabled", e.target.checked)} />
+              {t("settings.githubMcpEnabled")}
+            </label>
+            <p className="muted">{t("settings.githubMcpNote")}</p>
+            {draft.githubMcpEnabled && (
+              <>
+                <label className="check">
+                  <input type="checkbox" checked={draft.githubMcpWrites} onChange={(e) => set("githubMcpWrites", e.target.checked)} />
+                  {t("settings.githubMcpWrites")}
+                </label>
+                <label htmlFor={ids.ghUrl}>{t("settings.githubMcpUrl")}</label>
+                <input id={ids.ghUrl} type="url" autoComplete="off" spellCheck={false} value={draft.githubMcpUrl}
+                  onChange={(e) => set("githubMcpUrl", e.target.value)} />
+              </>
+            )}
           </div>
           <Field id={ids.ctx} label={t("settings.contextBudget")} error={fieldErrors.contextBudgetTokens} params={LIMITS.contextBudgetTokens}>
             <input id={ids.ctx} type="number" min={LIMITS.contextBudgetTokens.min} max={LIMITS.contextBudgetTokens.max}

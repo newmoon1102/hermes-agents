@@ -26,6 +26,9 @@ pub fn default_settings() -> AppSettings {
         schedules_enabled: true,
         web_fetch_enabled: true,
         web_search_enabled: true,
+        github_mcp_enabled: false,
+        github_mcp_url: crate::agent::mcp::GITHUB_MCP_URL.into(),
+        github_mcp_writes: false,
         context_budget_tokens: 150_000,
         notify_tasks: true,
         task_cache_1h: true,
@@ -44,6 +47,7 @@ pub fn validate(s: &AppSettings) -> CmdResult<()> {
     }
     // Checked whichever provider is selected, so a bad value is never saved.
     validate_fpt_base(&s.fpt_base_url)?;
+    crate::agent::mcp::check_url(&s.github_mcp_url)?;
     if !crate::commands::agent::model_ok(&s.fpt_model) {
         return Err(err(ErrorCode::EConfig, "fptModel is empty or has invalid characters"));
     }
