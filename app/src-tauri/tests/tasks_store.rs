@@ -321,7 +321,7 @@ fn the_stored_json_has_exactly_the_contract_fields_so_no_secret_can_be_in_it() {
         "status": "draft", "waiting": null, "runId": null, "rounds": 0, "tokensIn": 0, "tokensOut": 0,
         "cacheRead": 0, "cacheCreated": 0,
         "createdAt": t.created_at, "startedAt": null, "finishedAt": null, "stopReason": null, "finalText": null,
-        "archived": false, "source": "user", "branchMode": "current", "branch": null
+        "archived": false, "source": "user", "branchMode": "current", "branch": null, "worktree": null
     });
     assert_eq!(v, expected);
     assert_eq!(serde_json::to_value([TaskPermission::ReadOnly, TaskPermission::EditAndRun]).unwrap(), json!(["read_only", "edit_and_run"]));
@@ -334,7 +334,7 @@ fn a_record_stored_before_the_branch_setting_loads_as_the_current_branch() {
     let e = env();
     let t = e.save(&e.input()).unwrap();
     let mut v: serde_json::Value = serde_json::from_str(&e.raw(&t.id)).unwrap();
-    for k in ["branchMode", "branch"] {
+    for k in ["branchMode", "branch", "worktree"] {
         assert!(v.as_object_mut().unwrap().remove(k).is_some());
     }
     e.set_raw(&t.id, &v.to_string());

@@ -867,3 +867,89 @@ async fn a_task_that_cannot_get_its_branch_fails_before_the_agent_starts() {
     assert!(t.branch.is_none());
     assert!(f.bodies("No repo").is_empty(), "the model was never called");
 }
+
+// ------------------------------------------------------------------ a worktree of its own
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_with_a_worktree_works_there_and_leaves_the_users_folder_alone() {
+    if !git_present() {
+        return;
+    }
+    let f = fixture().await;
+    repo_in(&f);
+    std::fs::write(f.file("a.txt"), "work in progress\n").unwrap();
+    f.script("Own folder", vec![write("t1", "a.txt"), say("done")]);
+    let id = f.save("Own folder", Edit, |i| i.branch_mode = BranchMode::Worktree);
+    f.submit(&id);
+    f.reach(&id, Waiting).await;
+    f.decide(&id, ApprovalDecision::Once);
+    let t = f.reach(&id, Done).await;
+
+    let name = format!("hermes/own-folder-{}", &id[..8]);
+    assert_eq!(t.branch.as_deref(), Some(name.as_str()));
+    let wt = std::path::Path::new(&f.ws).join(".athena").join("worktrees").join(format!("own-folder-{}", &id[..8]));
+    assert_eq!(t.worktree.as_deref().map(std::path::Path::new), Some(wt.as_path()));
+    assert!(wt.join(".git").exists());
+    // The write landed in the worktree (which starts from the last commit); the user's folder is as it was.
+    assert_eq!(std::fs::read_to_string(wt.join("a.txt")).unwrap(), "hello\n");
+    assert_eq!(std::fs::read_to_string(f.file("a.txt")).unwrap(), "work in progress\n");
+    assert_eq!(git_in(&f.ws, &["symbolic-ref", "--short", "HEAD"]), "main");
+    assert_eq!(git_in(&wt.to_string_lossy(), &["symbolic-ref", "--short", "HEAD"]), name);
+    // Athena's folder does not show up as a change of the repository, and the user's .gitignore is untouched.
+    assert_eq!(git_in(&f.ws, &["status", "--porcelain"]).trim(), "M a.txt");
+    assert!(!f.file(".gitignore").exists());
+    let first = f.st.sessions.get(&format!("task-{id}")).unwrap().unwrap().messages[0]["content"].as_str().unwrap().to_string();
+    assert!(first.contains("in your own git worktree") && first.contains(&name), "{first}");
+    // A second run reuses it: no second branch or worktree.
+    f.script("Own folder", vec![say("again")]);
+    f.submit(&id);
+    f.until("second run", || f.status(&id) == Done && f.updates.lock().unwrap().iter().filter(|(_, u)| u.id == id && u.status == Done).count() >= 2).await;
+    assert_eq!(git_in(&f.ws, &["branch", "--list", "hermes/*"]).lines().count(), 1);
+    assert_eq!(git_in(&f.ws, &["worktree", "list"]).lines().count(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tasks_with_their_own_worktrees_in_one_repository_run_at_the_same_time() {
+    if !git_present() {
+        return;
+    }
+    let f = fixture().await;
+    repo_in(&f);
+    f.hold(&["Slow one"]);
+    let a = f.save("Slow one", Edit, |i| i.branch_mode = BranchMode::Worktree);
+    let b = f.save("Quick one", Edit, |i| i.branch_mode = BranchMode::Worktree);
+    f.submit(&a);
+    f.until("A is running", || f.status(&a) == Running && f.get(&a).worktree.is_some()).await;
+    f.submit(&b);
+    f.reach(&b, Done).await;
+    assert_eq!(f.status(&a), Running, "B did not wait for A");
+    assert_ne!(f.get(&a).worktree, f.get(&b).worktree);
+    f.release("Slow one");
+    f.reach(&a, Done).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worktree_needs_the_top_folder_of_a_repository_and_a_task_that_may_edit() {
+    if !git_present() {
+        return;
+    }
+    let f = fixture().await;
+    repo_in(&f);
+    // The working folder is a folder inside the repository, not its top.
+    let sub = std::path::Path::new(&f.ws).join("pkg");
+    std::fs::create_dir(&sub).unwrap();
+    f.st.settings.write().unwrap().allowed_roots.push(sub.to_string_lossy().into_owned());
+    f.script("In a subfolder", vec![say("should not run")]);
+    let id = f.save("In a subfolder", Edit, |i| {
+        i.branch_mode = BranchMode::Worktree;
+        i.workspace = sub.to_string_lossy().into_owned();
+    });
+    f.submit(&id);
+    let t = f.reach(&id, Failed).await;
+    assert!(t.worktree.is_none() && t.branch.is_none());
+    assert!(f.bodies("In a subfolder").is_empty(), "the model was never called");
+    assert!(!sub.join(".athena").exists());
+    // Read-only tasks cannot ask for one.
+    let i = TaskInput { branch_mode: BranchMode::Worktree, id: None, title: "R".into(), request: "x".into(), done_when: None, workspace: f.ws.clone(), model: None, skill: None, permission: TaskPermission::ReadOnly, limits: None };
+    assert!(f.st.tasks.save_draft(&i, "user", &f.st.settings(), f.st.skills.as_ref()).is_err());
+}

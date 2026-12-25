@@ -59,6 +59,22 @@ impl TaskHost for AppTaskHost {
         let _ = st.audit.append(&e);
     }
 
+    fn worktree_started(&self, t: &TaskRecord, branch: &str, path: &str, outcome: Result<(), &CommandError>) {
+        let st = self.0.state::<AppState>();
+        let mut e = crate::audit::AuditLog::entry(AuditAction::AgentGit, crate::util::rfc3339(&(st.clock)()));
+        e.reason = Some(format!("task worktree {} on branch {branch}", crate::fs_guard::display_path(std::path::Path::new(path))));
+        e.source_path = Some(format!("task:{}", t.id));
+        match outcome {
+            Ok(()) => e.message = Some("created a worktree and a new branch for the task's first run; the user's own folder is unchanged".to_string()),
+            Err(er) => {
+                e.result = AuditResult::Error;
+                e.error_code = Some(er.code);
+                e.message = Some(format!("failed: {}", er.message));
+            }
+        }
+        let _ = st.audit.append(&e);
+    }
+
     fn status_changed(&self, t: &TaskRecord) {
         // Off the run: asking the window for its focus waits for the main thread.
         let (notifier, t) = (self.1.clone(), t.clone());
@@ -202,6 +218,11 @@ pub async fn git_overview_of_task(state: &AppState, id: &str) -> CmdResult<crate
     let settings = super::agent::settings_for_workspace(state.settings(), Some(&t.workspace))?;
     let roots: Vec<std::path::PathBuf> = settings.allowed_roots.iter().map(std::path::PathBuf::from).collect();
     let dir = crate::fs_guard::guard_read(std::path::Path::new(&t.workspace), &roots)?;
+    // A task with a worktree shows what happens there. It lies inside the (allowed) working folder.
+    let dir = match &t.worktree {
+        Some(w) => crate::fs_guard::guard_read(std::path::Path::new(w), std::slice::from_ref(&dir)).unwrap_or(dir),
+        None => dir,
+    };
     crate::agent::git::overview(&dir).await
 }
 

@@ -50,6 +50,8 @@ pub trait TaskHost: Send + Sync {
     fn status_changed(&self, _t: &TaskRecord) {}
     /// The first run of `t` made (`Ok`) or failed to make (`Err`) its own branch. For the audit log.
     fn branch_started(&self, _t: &TaskRecord, _branch: &str, _outcome: Result<(), &CommandError>) {}
+    /// The first run of `t` made (`Ok`) or failed to make (`Err`) its own worktree `path`. For the audit log.
+    fn worktree_started(&self, _t: &TaskRecord, _branch: &str, _path: &str, _outcome: Result<(), &CommandError>) {}
 }
 
 type Runs = Arc<Mutex<HashMap<String, RunHandle>>>;
@@ -91,6 +93,8 @@ struct Inner {
     slots: Arc<Semaphore>,
     schedule: Mutex<Schedule>,
     minute: Duration,
+    /// Worktrees are made one at a time.
+    worktree_gate: tokio::sync::Mutex<()>,
 }
 
 pub struct TaskRunner(Arc<Inner>);
@@ -103,7 +107,7 @@ impl TaskRunner {
     /// Test seam: `minute` is the length of one minute of `maxMinutes`.
     #[doc(hidden)]
     pub fn with_minute(tasks: Arc<TaskStore>, runs: Runs, host: Arc<dyn TaskHost>, minute: Duration) -> Self {
-        TaskRunner(Arc::new(Inner { tasks, runs, host, slots: Arc::new(Semaphore::new(MAX_RUNNING)), schedule: Mutex::default(), minute }))
+        TaskRunner(Arc::new(Inner { tasks, runs, host, slots: Arc::new(Semaphore::new(MAX_RUNNING)), schedule: Mutex::default(), minute, worktree_gate: tokio::sync::Mutex::new(()) }))
     }
 }
 
@@ -113,7 +117,13 @@ impl TaskControl for TaskRunner {
         if t.status != TaskStatus::Queued {
             return; // stopped again in the meantime
         }
-        let folder = PathBuf::from(&t.workspace);
+        // A task with a worktree of its own writes only there, so it does not wait for others in the repository.
+        let folder = match t.branch_mode {
+            BranchMode::Worktree => t.worktree.as_ref().map(PathBuf::from).unwrap_or_else(|| {
+                crate::agent::git::task_worktree_path(std::path::Path::new(&t.workspace), &crate::agent::git::task_branch_name(&t.title, &t.id))
+            }),
+            _ => PathBuf::from(&t.workspace),
+        };
         let writes_in = (t.permission != TaskPermission::ReadOnly).then(|| std::fs::canonicalize(&folder).unwrap_or(folder));
         lock(&self.0.schedule).queue.push_back(QueuedTask { id: t.id, session_id: t.session_id, writes_in });
         self.0.start_ready();
@@ -244,13 +254,29 @@ impl Inner {
     /// A task that asked for its own branch gets it on its first run: from the current commit of the working
     /// folder's repository, before the agent starts. Later runs continue on whatever is checked out.
     async fn ensure_branch(&self, t: &mut TaskRecord) -> CmdResult<()> {
-        if t.branch_mode != BranchMode::New || t.branch.is_some() || t.permission == TaskPermission::ReadOnly {
+        if !t.branch_mode.makes_branch() || t.branch.is_some() || t.permission == TaskPermission::ReadOnly {
             return Ok(());
         }
         let settings = self.host.settings();
         check_workspace(&settings, &t.workspace)?;
         let name = crate::agent::git::task_branch_name(&t.title, &t.id);
         let dir = PathBuf::from(&t.workspace);
+        if t.branch_mode == BranchMode::Worktree {
+            // One at a time: git locks its own files, but a clear order beats a failed first run.
+            let _gate = self.worktree_gate.lock().await;
+            return match crate::agent::git::start_task_worktree(&dir, &name).await {
+                Ok(path) => {
+                    let shown = path.to_string_lossy().into_owned();
+                    self.host.worktree_started(t, &name, &shown, Ok(()));
+                    *t = self.tasks.set_worktree(&t.id, &name, &shown)?;
+                    Ok(())
+                }
+                Err(e) => {
+                    self.host.worktree_started(t, &name, &crate::agent::git::task_worktree_path(&dir, &name).to_string_lossy(), Err(&e));
+                    Err(e)
+                }
+            };
+        }
         match crate::agent::git::start_task_branch(&dir, &name).await {
             Ok(b) => {
                 self.host.branch_started(t, &b, Ok(()));
@@ -270,6 +296,14 @@ impl Inner {
         check_workspace(&settings, &t.workspace)?;
         check_permission(&settings, t.permission)?;
         let mut settings = settings_for_workspace(settings, Some(&t.workspace))?;
+        if let Some(w) = &t.worktree {
+            // The run works in its worktree only. It must be the folder this task made below the working folder.
+            let expected = crate::agent::git::task_worktree_path(std::path::Path::new(&t.workspace), t.branch.as_deref().unwrap_or(""));
+            if std::path::Path::new(w) != expected || !expected.is_dir() {
+                return Err(err(ErrorCode::EInvalidState, "the task's own working folder is missing; it must stay where the app made it"));
+            }
+            settings.allowed_roots = vec![w.clone()];
+        }
         if settings.backend == Backend::ClaudeCode {
             return self.prepare_cli(t, settings, previous_stop);
         }
@@ -335,7 +369,7 @@ impl Schedule {
 /// The title comes first, so it also names the session.
 fn first_message(t: &TaskRecord) -> String {
     let done = t.done_when.as_ref().map(|d| format!("\n\nDone when: {d}")).unwrap_or_default();
-    let branch = t.branch.as_ref().map(|b| format!("\n\nYou are working on the new git branch {b}, made for this task. Commit your work there with git_commit when it is done (the user approves each commit).")).unwrap_or_default();
+    let branch = t.worktree.as_ref().and(t.branch.as_ref()).map(|b| format!("\n\nYou are working in your own git worktree on the new branch {b}, made for this task. It is a separate working folder of the repository: the user's own folder and other tasks are not touched, and uncommitted changes of the user are not in it. Commit your work there with git_commit when it is done (the user approves each commit). Never delete the folder.")).or_else(|| t.branch.as_ref().map(|b| format!("\n\nYou are working on the new git branch {b}, made for this task. Commit your work there with git_commit when it is done (the user approves each commit)."))).unwrap_or_default();
     format!("{}\n\n{}{done}{branch}", t.title, t.request)
 }
 

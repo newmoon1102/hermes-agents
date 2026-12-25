@@ -130,6 +130,17 @@ pub struct TaskRecord {
     /// The branch made for this task by its first run (`branch_mode` new); `None` until then.
     #[serde(default)]
     pub branch: Option<String>,
+    /// The private working folder (a git worktree inside the repository) made for this task by its first run
+    /// (`branch_mode` worktree); `None` until then. Never removed by the app.
+    #[serde(default)]
+    pub worktree: Option<String>,
+}
+
+impl TaskRecord {
+    /// The folder a run works in: the task's own worktree once it has one, else the chosen working folder.
+    pub fn work_dir(&self) -> &str {
+        self.worktree.as_deref().unwrap_or(&self.workspace)
+    }
 }
 
 /// Which branch of its repository a task works on.
@@ -141,6 +152,16 @@ pub enum BranchMode {
     Current,
     /// A new branch `hermes/<title>-<id>` from the current commit, made by the first run.
     New,
+    /// A new branch in its own working folder (a git worktree below the repository), so tasks do not disturb
+    /// each other or the user's files. Made by the first run.
+    Worktree,
+}
+
+impl BranchMode {
+    /// The first run makes a branch of its own.
+    pub fn makes_branch(self) -> bool {
+        !matches!(self, BranchMode::Current)
+    }
 }
 
 /// Rounds and token totals of one run, as stored in the task record.
@@ -267,8 +288,8 @@ pub fn validate_input(input: &TaskInput, settings: &AppSettings, skills: &dyn Sk
     in_range("maxTokens", limits.max_tokens, &TOKENS_RANGE)?;
     check_workspace(settings, &input.workspace)?;
     check_permission(settings, input.permission)?;
-    if input.branch_mode == BranchMode::New && input.permission == TaskPermission::ReadOnly {
-        return Err(err(ErrorCode::EParse, "a new branch needs a task that may edit files"));
+    if input.branch_mode.makes_branch() && input.permission == TaskPermission::ReadOnly {
+        return Err(err(ErrorCode::EParse, "a branch of its own needs a task that may edit files"));
     }
     let model = non_blank(&input.model);
     if model.as_deref().is_some_and(|m| !model_ok_for(settings, m)) {

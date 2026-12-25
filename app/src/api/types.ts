@@ -143,8 +143,8 @@ export interface TaskWaiting {
   /** The full `agent:approval` (kind "approval") or `agent:question` (kind "question") payload; null when over 64 KB. */
   event?: AgentApprovalEvent | AgentQuestionEvent | null;
 }
-/** Which branch of its repository a task works on: whatever is checked out, or a new one made by its first run. */
-export type BranchMode = "current" | "new";
+/** Which branch of its repository a task works on: whatever is checked out, a new one made by its first run, or a new one in a working folder (git worktree) of its own. */
+export type BranchMode = "current" | "new" | "worktree";
 /** A git repository among the allowed folders. */
 export interface RepoInfo { path: string; name: string; branch: string | null; detached: boolean; changes: number; root: string; }
 export interface TaskRecord {
@@ -164,7 +164,8 @@ export interface TaskRecord {
   archived: boolean;
   source: string;                // "user" | "chat:<sessionId>"
   branchMode?: BranchMode;       // missing in records from before this setting: "current"
-  branch?: string | null;        // the branch the first run made (branchMode "new")
+  branch?: string | null;        // the branch the first run made (branchMode "new" or "worktree")
+  worktree?: string | null;      // the working folder the first run made (branchMode "worktree")
 }
 export interface TaskInput {
   /** Set to update an existing draft. */

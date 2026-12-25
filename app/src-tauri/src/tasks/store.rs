@@ -129,6 +129,7 @@ impl TaskStore {
         let t = TaskRecord {
             branch_mode: v.branch_mode,
             branch: None,
+            worktree: None,
             session_id: format!("task-{id}"),
             id,
             title: v.title,
@@ -219,6 +220,16 @@ impl TaskStore {
         let _g = self.guard();
         let mut t = self.get(id)?;
         t.branch = Some(branch.to_string());
+        self.write(&t)?;
+        Ok(t)
+    }
+
+    /// Remember the branch and the private working folder the first run made for the task (once).
+    pub fn set_worktree(&self, id: &str, branch: &str, path: &str) -> CmdResult<TaskRecord> {
+        let _g = self.guard();
+        let mut t = self.get(id)?;
+        t.branch = Some(branch.to_string());
+        t.worktree = Some(path.to_string());
         self.write(&t)?;
         Ok(t)
     }
