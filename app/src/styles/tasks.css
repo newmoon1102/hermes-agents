@@ -96,5 +96,7 @@
 
 .tgit-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
 .tgit-head h2 { margin: 0; }
+.tgit-head .btn { white-space: nowrap; flex: none; padding: 0.2rem 0.6rem; }
 .tgit-changes, .tgit-log { list-style: none; margin: 0.25rem 0 0.5rem; padding: 0; display: flex; flex-direction: column; gap: 0.2rem; }
+.tdetail-side .tgit-changes, .tdetail-side .tgit-log { padding-left: 0; }
 .tgit-changes li, .tgit-log li { overflow-wrap: anywhere; }

@@ -500,7 +500,7 @@ export const vi = {
   "tasks.detail.files": "Tệp đã đổi ({n})",
   "tasks.detail.filesNote": "Suy ra từ các lệnh ghi, không gồm file bị lệnh shell đổi.",
   "tasks.detail.filesNone": "Chưa thấy lệnh ghi nào thành công.",
-  "tasks.git.title": "Git trong thư mục làm việc",
+  "tasks.git.title": "Git của thư mục",
   "tasks.git.refresh": "Làm mới",
   "tasks.git.loading": "Đang đọc git...",
   "tasks.git.missing": "Máy chưa có git, hoặc git không nằm trong PATH.",
