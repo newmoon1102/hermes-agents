@@ -1,5 +1,5 @@
 // Pure logic of the background tasks screen: list updates, columns, filters and the form's checks.
-import type { AgentApprovalEvent, AgentQuestionEvent, CommandError, Provider, TaskInput, TaskPermission, TaskRecord, TaskStatus, TaskUpdateEvent, TaskWaiting } from "../api/types";
+import type { BranchMode, AgentApprovalEvent, AgentQuestionEvent, CommandError, Provider, TaskInput, TaskPermission, TaskRecord, TaskStatus, TaskUpdateEvent, TaskWaiting } from "../api/types";
 import { errorText, t, type ViKey } from "../i18n/vi";
 import type { AgentEventAction, ChatItem } from "./agent";
 import { baseName, isModelIdFor, MODEL_PRESETS } from "./composerOptions";
@@ -208,6 +208,7 @@ export interface TaskDraft {
   customModel: string;
   skill: string;                 // "" = none
   permission: TaskPermission;
+  branchMode: BranchMode;
   rounds: string; minutes: string; tokens: string;
 }
 export type TaskField = "title" | "request" | "doneWhen" | "workspace" | "customModel" | "permission" | "rounds" | "minutes" | "tokens";
@@ -220,7 +221,7 @@ export function toDraft(task: TaskRecord | null, roots: string[], presets: reado
     title: task?.title ?? "", request: task?.request ?? "", doneWhen: task?.doneWhen ?? "",
     workspace: task?.workspace ?? (roots.length === 1 ? roots[0] : ""),
     model: listed ? model : OTHER_MODEL, customModel: listed ? "" : model,
-    skill: task?.skill ?? "", permission: task?.permission ?? "edit",
+    skill: task?.skill ?? "", permission: task?.permission ?? "edit", branchMode: task?.branchMode ?? "current",
     rounds: String(task?.limits.maxRounds ?? RANGES.rounds.def),
     minutes: String(task?.limits.maxMinutes ?? RANGES.minutes.def),
     tokens: String(task?.limits.maxTokens ?? RANGES.tokens.def),
@@ -258,6 +259,7 @@ export function toInput(d: TaskDraft, id: string | null, cli = false): TaskInput
     id, title: d.title.trim(), request: d.request.trim(), doneWhen: d.doneWhen.trim() || null,
     workspace: d.workspace, model: (d.model === OTHER_MODEL ? d.customModel.trim() : d.model) || null,
     skill: cli ? null : d.skill || null, permission: d.permission,
+    branchMode: d.permission === "read_only" ? "current" : d.branchMode,
     limits: {
       maxRounds: cli ? RANGES.rounds.def : Number(d.rounds),
       maxMinutes: Number(d.minutes),

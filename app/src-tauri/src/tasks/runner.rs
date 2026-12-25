@@ -5,7 +5,7 @@
 //! reports its totals at the end). The backend is read when the run starts; a running task keeps the one it has.
 //! At most `MAX_RUNNING` at a time, and one task that may change files per folder. The queue is in memory only.
 
-use super::{check_permission, check_workspace, TaskControl, TaskCounters, TaskPermission, TaskRecord, TaskStatus, TaskStore, TaskUpdate, TaskWaiting, TaskWaitingKind};
+use super::{check_permission, BranchMode, check_workspace, TaskControl, TaskCounters, TaskPermission, TaskRecord, TaskStatus, TaskStore, TaskUpdate, TaskWaiting, TaskWaitingKind};
 use super::{STOP_MAX_MINUTES, STOP_MAX_ROUNDS, STOP_MAX_TOKENS, TASK_CLI_NO_SHELL, WAITING_EVENT_MAX};
 use crate::agent::approval::{Approvals, SessionAllow};
 use crate::agent::{check_invoked_skill, input_tokens, run_agent, to_wire, AgentEnv, AgentEvent, AgentSink, RunHandle, RunKind, RunParams, RunSummary};
@@ -48,6 +48,8 @@ pub trait TaskHost: Send + Sync {
     fn updated(&self, update: &TaskUpdate);
     /// The run changed the status of `t` (never called for a stop by the user). Must not block.
     fn status_changed(&self, _t: &TaskRecord) {}
+    /// The first run of `t` made (`Ok`) or failed to make (`Err`) its own branch. For the audit log.
+    fn branch_started(&self, _t: &TaskRecord, _branch: &str, _outcome: Result<(), &CommandError>) {}
 }
 
 type Runs = Arc<Mutex<HashMap<String, RunHandle>>>;
@@ -199,7 +201,15 @@ impl Inner {
             lock(&self.runs).remove(&sink.run_id);
             return;
         };
-        let ready = if session_free { self.prepare(&t, &sink.run_id, previous_stop) } else { Err(err(ErrorCode::EBusy, "this task's session already has a run in progress")) };
+        let mut t = t;
+        let ready = if !session_free {
+            Err(err(ErrorCode::EBusy, "this task's session already has a run in progress"))
+        } else {
+            match self.ensure_branch(&mut t).await {
+                Ok(()) => self.prepare(&t, &sink.run_id, previous_stop),
+                Err(e) => Err(e),
+            }
+        };
         let end = match ready {
             Err(e) => {
                 let end = End::failed(&e);
@@ -229,6 +239,29 @@ impl Inner {
         // Unregistered first, so whoever sees the final status can start the session again at once.
         lock(&self.runs).remove(&sink.run_id);
         sink.finish(end);
+    }
+
+    /// A task that asked for its own branch gets it on its first run: from the current commit of the working
+    /// folder's repository, before the agent starts. Later runs continue on whatever is checked out.
+    async fn ensure_branch(&self, t: &mut TaskRecord) -> CmdResult<()> {
+        if t.branch_mode != BranchMode::New || t.branch.is_some() || t.permission == TaskPermission::ReadOnly {
+            return Ok(());
+        }
+        let settings = self.host.settings();
+        check_workspace(&settings, &t.workspace)?;
+        let name = crate::agent::git::task_branch_name(&t.title, &t.id);
+        let dir = PathBuf::from(&t.workspace);
+        match crate::agent::git::start_task_branch(&dir, &name).await {
+            Ok(b) => {
+                self.host.branch_started(t, &b, Ok(()));
+                *t = self.tasks.set_branch(&t.id, &b)?;
+                Ok(())
+            }
+            Err(e) => {
+                self.host.branch_started(t, &name, Err(&e));
+                Err(e)
+            }
+        }
     }
 
     /// Everything is checked again against the current settings, which may have changed while the task was queued.
@@ -302,7 +335,8 @@ impl Schedule {
 /// The title comes first, so it also names the session.
 fn first_message(t: &TaskRecord) -> String {
     let done = t.done_when.as_ref().map(|d| format!("\n\nDone when: {d}")).unwrap_or_default();
-    format!("{}\n\n{}{done}", t.title, t.request)
+    let branch = t.branch.as_ref().map(|b| format!("\n\nYou are working on the new git branch {b}, made for this task. Commit your work there with git_commit when it is done (the user approves each commit).")).unwrap_or_default();
+    format!("{}\n\n{}{done}{branch}", t.title, t.request)
 }
 
 fn continue_message(previous_stop: Option<&str>) -> String {

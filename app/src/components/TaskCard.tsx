@@ -62,6 +62,7 @@ export function TaskCard({ task, defaultModel, busy, cli, actions }: {
       </div>
       <div className="tcard-chips">
         <span className="badge" title={task.workspace}>{baseName(task.workspace)}</span>
+        {task.branch && <span className="badge" title={t("tasks.branchBadgeTitle")}>{task.branch}</span>}
         {model && <span className="badge">{model}</span>}
       </div>
       {status === "running" && !cli && (

@@ -43,6 +43,22 @@ impl TaskHost for AppTaskHost {
         let _ = self.0.emit("task:update", update);
     }
 
+    fn branch_started(&self, t: &TaskRecord, branch: &str, outcome: Result<(), &CommandError>) {
+        let st = self.0.state::<AppState>();
+        let mut e = crate::audit::AuditLog::entry(AuditAction::AgentGit, crate::util::rfc3339(&(st.clock)()));
+        e.reason = Some(format!("task branch {branch} in {}", crate::fs_guard::display_path(std::path::Path::new(&t.workspace))));
+        e.source_path = Some(format!("task:{}", t.id));
+        match outcome {
+            Ok(()) => e.message = Some("created the branch for the task's first run and switched to it".to_string()),
+            Err(er) => {
+                e.result = AuditResult::Error;
+                e.error_code = Some(er.code);
+                e.message = Some(format!("failed: {}", er.message));
+            }
+        }
+        let _ = st.audit.append(&e);
+    }
+
     fn status_changed(&self, t: &TaskRecord) {
         // Off the run: asking the window for its focus waits for the main thread.
         let (notifier, t) = (self.1.clone(), t.clone());
@@ -108,6 +124,7 @@ pub fn submit_task(state: &AppState, id: &str) -> CmdResult<TaskRecord> {
         return Err(err(ErrorCode::EBusy, "this task's session already has a run in progress"));
     }
     let input = TaskInput {
+        branch_mode: Default::default(),
         id: Some(t.id),
         title: t.title,
         request: t.request,

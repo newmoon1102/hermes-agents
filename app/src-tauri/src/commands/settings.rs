@@ -56,6 +56,14 @@ pub fn add_workspace(state: &AppState, path: &std::path::Path) -> Result<String,
     Ok(root)
 }
 
+/// The git repositories among the allowed folders (the folders themselves and up to two levels below them),
+/// with their branch and number of changed files. Read-only.
+#[tauri::command]
+pub async fn workspace_repos(state: State<'_, AppState>) -> Result<Vec<crate::agent::git::RepoInfo>, CommandError> {
+    let roots: Vec<std::path::PathBuf> = state.settings().allowed_roots.iter().map(std::path::PathBuf::from).filter(|p| p.is_dir()).collect();
+    Ok(crate::agent::git::list_repos(&roots).await)
+}
+
 /// Opens the native folder picker (from Rust, so the webview needs no dialog permission; modal to the main window)
 /// and adds the chosen folder with `add_workspace`. Returns the folder as stored, or `None` when the user cancelled.
 #[tauri::command]

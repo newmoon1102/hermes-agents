@@ -150,6 +150,7 @@ impl Fix {
 
     fn input(&self, title: &str, permission: TaskPermission) -> TaskInput {
         TaskInput {
+            branch_mode: Default::default(),
             id: None,
             title: title.into(),
             request: "Do it".into(),

@@ -143,6 +143,10 @@ export interface TaskWaiting {
   /** The full `agent:approval` (kind "approval") or `agent:question` (kind "question") payload; null when over 64 KB. */
   event?: AgentApprovalEvent | AgentQuestionEvent | null;
 }
+/** Which branch of its repository a task works on: whatever is checked out, or a new one made by its first run. */
+export type BranchMode = "current" | "new";
+/** A git repository among the allowed folders. */
+export interface RepoInfo { path: string; name: string; branch: string | null; detached: boolean; changes: number; root: string; }
 export interface TaskRecord {
   id: string;
   sessionId: string;             // "task-<id>"
@@ -159,6 +163,8 @@ export interface TaskRecord {
   stopReason: string | null; finalText: string | null;
   archived: boolean;
   source: string;                // "user" | "chat:<sessionId>"
+  branchMode?: BranchMode;       // missing in records from before this setting: "current"
+  branch?: string | null;        // the branch the first run made (branchMode "new")
 }
 export interface TaskInput {
   /** Set to update an existing draft. */
@@ -166,6 +172,7 @@ export interface TaskInput {
   title: string; request: string; doneWhen?: string | null;
   workspace: string; model?: string | null; skill?: string | null;
   permission: TaskPermission;
+  branchMode?: BranchMode;
   /** Missing limits take their defaults. */
   limits?: Partial<TaskLimits> | null;
 }

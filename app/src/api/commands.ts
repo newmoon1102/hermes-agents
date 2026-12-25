@@ -6,7 +6,7 @@ import type {
   AppSettings, AuditPage, CliCheck, DecisionResult, MemoryDoc, ProposalDocSummary, ProposalDocument,
   Schedule, ScheduleInput, ScheduleRun, SecretSlotName, SecretStatus, SessionSummary,
   SessionView, SkillDoc, SkillHit, SkillImportReport, SkillInfo,
-  GitOverview, TaskInput, TaskNotifyCheck, TaskRecord,
+  GitOverview, RepoInfo, TaskInput, TaskNotifyCheck, TaskRecord,
 } from "./types";
 
 export const appInfo = (): Promise<AppInfo> => invoke<AppInfo>("app_info");
@@ -14,6 +14,7 @@ export const settingsGet = (): Promise<AppSettings> => invoke<AppSettings>("sett
 export const settingsSave = (settings: AppSettings): Promise<AppSettings> =>
   invoke<AppSettings>("settings_save", { settings });
 /** Native folder dialog; the folder is added to `allowedRoots`. Resolves to its stored path, null when cancelled. */
+export const workspaceRepos = (): Promise<RepoInfo[]> => invoke<RepoInfo[]>("workspace_repos");
 export const workspacePick = (): Promise<string | null> => invoke<string | null>("workspace_pick");
 export const secretStatus = (): Promise<SecretStatus> => invoke<SecretStatus>("secret_status");
 export const secretSet = (slot: SecretSlotName, value: string): Promise<SecretStatus> =>

@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { settingsGet, skillsList, taskSave, taskSubmit, workspacePick } from "../api/commands";
+import { settingsGet, settingsSave, skillsList, taskSave, taskSubmit, workspacePick, workspaceRepos } from "../api/commands";
 import type { AppSettings, CommandError, TaskPermission, TaskRecord } from "../api/types";
 import { useLoad } from "../hooks/useLoad";
 import type { TasksStore } from "../hooks/useTasks";
@@ -58,6 +58,9 @@ export function TaskForm({ initial, settings, onSettings, run, onDone, onCancel 
   const [error, setError] = useState<CommandError | null>(null);
   const [pickError, setPickError] = useState<CommandError | null>(null);
   const skills = useLoad(skillsList, []);
+  const repoList = useLoad(workspaceRepos, [roots.join("\n")]);
+  const repos = repoList.data ?? [];
+  const chosenRepo = repos.find((r) => r.path === d.workspace) ?? null;
   const formRef = useRef<HTMLFormElement>(null);
   const errors = tried > 0 ? validateTask(d, roots, cli, provider) : {};
   const latest = useRef(settings);
@@ -112,6 +115,28 @@ export function TaskForm({ initial, settings, onSettings, run, onDone, onCancel 
     }
   };
 
+  /** A repository is a working folder: when it lies below an allowed folder it is added to the list (no new access). */
+  const pickRepo = async (path: string) => {
+    if (path === "" || busyRef.current) return;
+    setPickError(null);
+    if (roots.includes(path)) {
+      set({ workspace: path });
+      return;
+    }
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      const saved = await settingsSave(addRoot(latest.current, path));
+      onSettings(saved);
+      set({ workspace: path });
+    } catch (e) {
+      setPickError(toCommandError(e));
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  };
+
   /** Label, control and error of one field; the control gets the ids that tie them together. */
   const field = (
     name: TaskField, label: ViKey, control: (props: { id: string; "aria-invalid": boolean; "aria-describedby"?: string }) => ReactNode, hint?: ViKey,
@@ -156,6 +181,41 @@ export function TaskForm({ initial, settings, onSettings, run, onDone, onCancel 
               <button type="button" className="btn" disabled={busy} onClick={() => void addFolder()}>{t("composer.addFolder")}</button>
             </div>
           ))}
+          {repos.length > 0 && (
+            <div className="field">
+              <label htmlFor={`${uid}-repo`}>{t("tasks.repo.label")}</label>
+              <select id={`${uid}-repo`} value={chosenRepo?.path ?? ""} disabled={busy} aria-describedby={`${uid}-repo-hint`}
+                onChange={(e) => void pickRepo(e.target.value)}>
+                <option value="">{t("tasks.repo.none")}</option>
+                {repos.map((r) => (
+                  <option key={r.path} value={r.path} title={r.path}>
+                    {t("tasks.repo.option", { name: r.name, branch: r.branch ?? t("tasks.repo.detached") })}
+                    {r.changes > 0 ? ` · ${t("tasks.repo.changes", { n: r.changes })}` : ""}
+                  </option>
+                ))}
+              </select>
+              <p id={`${uid}-repo-hint`} className="muted tform-hint">{t("tasks.repo.hint")}</p>
+              {chosenRepo && (
+                <fieldset className="tform-branch">
+                  <legend>{t("tasks.branch.legend")}</legend>
+                  <label className="tform-choice">
+                    <input type="radio" name={`${uid}-branch`} checked={d.branchMode === "current" || d.permission === "read_only"}
+                      onChange={() => set({ branchMode: "current" })} />
+                    <span><strong>{t("tasks.branch.current", { branch: chosenRepo.branch ?? t("tasks.repo.detached") })}</strong></span>
+                  </label>
+                  <label className={`tform-choice${d.permission === "read_only" ? " tform-choice-off" : ""}`}>
+                    <input type="radio" name={`${uid}-branch`} checked={d.branchMode === "new" && d.permission !== "read_only"}
+                      disabled={d.permission === "read_only"} onChange={() => set({ branchMode: "new" })} />
+                    <span>
+                      <strong>{t("tasks.branch.new")}</strong>
+                      <span className="muted">{t("tasks.branch.newNote")}</span>
+                    </span>
+                  </label>
+                  {chosenRepo.changes > 0 && <p className="notice notice-warn">{t("tasks.repo.dirty", { n: chosenRepo.changes })}</p>}
+                </fieldset>
+              )}
+            </div>
+          )}
           {pickError && (
             <div className="field" role="alert">
               <p className="field-error">{t("composer.pickFailed")}</p>

@@ -281,6 +281,7 @@ impl Fix {
         let host = Host { st: self.st.clone(), port: self.port, has_key };
         assert!(self.st.task_control.set(Arc::new(TaskRunner::new(self.st.tasks.clone(), self.st.runs.clone(), Arc::new(host)))).is_ok());
         let i = TaskInput {
+            branch_mode: Default::default(),
             id: None,
             title: "Read".into(),
             request: "Read the note".into(),

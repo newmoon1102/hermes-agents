@@ -62,6 +62,7 @@ fn fix() -> Fix {
 impl Fix {
     fn draft(&self, title: &str) -> String {
         let input = TaskInput {
+            branch_mode: Default::default(),
             id: None,
             title: title.into(),
             request: REQUEST.into(),
