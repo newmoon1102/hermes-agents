@@ -72,6 +72,19 @@ cat <<'STREAM'
 {"type":"result","subtype":"success","is_error":false,"result":"All done.","session_id":"aaaaaaaa-1111-4222-8333-444444444444"}
 STREAM"#;
 
+const FAKE_UNKNOWN: &str = r#"cat > /dev/null
+n=$(ls "$OUT" | wc -l)
+printf '%s\n' "$@" > "$OUT/argv.$n"
+if [ "$n" = 0 ]; then
+  echo 'No conversation found with session ID: aaaaaaaa-1111-4222-8333-444444444444' >&2
+  echo '{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":0,"session_id":"aaaaaaaa-1111-4222-8333-444444444444"}'
+  exit 1
+fi
+cat <<'STREAM'
+{"type":"system","subtype":"init","session_id":"eeeeeeee-1111-4222-8333-444444444444"}
+{"type":"result","subtype":"success","is_error":false,"result":"fresh","session_id":"eeeeeeee-1111-4222-8333-444444444444"}
+STREAM"#;
+
 fn argv(f: &Fx, n: usize) -> Vec<String> {
     std::fs::read_to_string(f.out.join(format!("argv.{n}"))).unwrap().lines().map(|s| s.to_string()).collect()
 }
@@ -246,32 +259,39 @@ STREAM"#);
 }
 
 #[tokio::test]
-async fn an_empty_error_result_shows_what_stderr_said_and_an_unknown_conversation_is_forgotten() {
+async fn a_chat_message_whose_cli_conversation_is_unknown_is_repeated_on_a_new_one() {
     let _g = serial();
     // What the real CLI prints for `--resume` of a conversation it does not know: the reason only on stderr, and a
     // `result` with no text that carries the id it was given.
-    let f = fx(r#"cat > /dev/null
-n=$(ls "$OUT" | wc -l)
-printf '%s\n' "$@" > "$OUT/argv.$n"
-if [ "$n" = 0 ]; then
-  echo 'No conversation found with session ID: aaaaaaaa-1111-4222-8333-444444444444' >&2
-  echo '{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":0,"session_id":"aaaaaaaa-1111-4222-8333-444444444444"}'
-  exit 1
-fi
-cat <<'STREAM'
-{"type":"system","subtype":"init","session_id":"eeeeeeee-1111-4222-8333-444444444444"}
-{"type":"result","subtype":"success","is_error":false,"result":"fresh","session_id":"eeeeeeee-1111-4222-8333-444444444444"}
-STREAM"#);
-    f.env.sessions.save_with_cli(SID, "t", "m", &[], Some("aaaaaaaa-1111-4222-8333-444444444444")).unwrap();
+    let f = fx(FAKE_UNKNOWN);
+    f.env.sessions.save_with_cli(SID, "t", "m", &[serde_json::json!({"role":"user","content":[{"type":"text","text":"old"}]})], Some("aaaaaaaa-1111-4222-8333-444444444444")).unwrap();
     let (sink, r) = go(&f, "q1").await;
+    assert!(r.outcome.ok && r.error.is_none(), "{:?}", r.error);
+    assert!(argv(&f, 0).contains(&"--resume=aaaaaaaa-1111-4222-8333-444444444444".to_string()));
+    assert!(!argv(&f, 1).iter().any(|x| x.starts_with("--resume")), "the repeat starts a new conversation");
+    let events = sink.events.lock().unwrap();
+    assert!(!events.iter().any(|e| matches!(e, AgentEvent::Error(_))), "the first error is never shown");
+    assert!(events.iter().any(|e| matches!(e, AgentEvent::Done { .. })));
+    let notes: Vec<String> = events.iter().filter_map(|e| if let AgentEvent::Delta { text, .. } = e { Some(text.clone()) } else { None }).collect();
+    assert!(notes.iter().any(|t| t.contains("does not remember the earlier messages")), "{notes:?}");
+    drop(events);
+    let file = f.env.sessions.get(SID).unwrap().unwrap();
+    assert_eq!(file.cli_session_id.as_deref(), Some("eeeeeeee-1111-4222-8333-444444444444"));
+    let users: Vec<_> = file.messages.iter().filter(|m| m["role"] == "user").map(|m| m["content"][0]["text"].as_str().unwrap().to_string()).collect();
+    assert_eq!(users, ["old", "q1"], "the message is saved once");
+}
+
+#[tokio::test]
+async fn a_task_is_not_repeated_but_shows_the_reason_and_forgets_the_conversation() {
+    let _g = serial();
+    let f = fx(FAKE_UNKNOWN);
+    f.env.sessions.save_with_cli(SID, "t", "m", &[], Some("aaaaaaaa-1111-4222-8333-444444444444")).unwrap();
+    let sink = Arc::new(CollectSink::default());
+    let r = run_cli_recorded(&f.env, &f.settings, RunKind::Task(hermes_companion_lib::tasks::TaskPermission::Edit), SID, "q1", None, sink.as_ref()).await;
     let e = r.error.expect("an error");
     assert!(e.message.contains("No conversation found with session ID"), "the reason is shown, not a generic text: {}", e.message);
     assert_eq!(f.env.sessions.get(SID).unwrap().unwrap().cli_session_id, None, "the unknown conversation is forgotten");
-    let notes: Vec<String> = sink.events.lock().unwrap().iter().filter_map(|e| if let AgentEvent::Delta { text, .. } = e { Some(text.clone()) } else { None }).collect();
-    assert!(notes.iter().any(|t| t.contains("could not be resumed")), "{notes:?}");
-    let (_s, r2) = go(&f, "q2").await;
-    assert!(r2.outcome.ok, "the next message starts a new conversation");
-    assert!(!argv(&f, 1).iter().any(|x| x.starts_with("--resume")));
+    assert_eq!(f.out.read_dir().unwrap().count(), 1, "the CLI ran once");
 }
 
 #[tokio::test]

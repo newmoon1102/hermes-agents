@@ -15,6 +15,9 @@ pub const AUDIT_ACTOR: &str = "claude-code-cli";
 /// Shown after a failed `--resume` (the stored CLI conversation id was dropped).
 pub const RESUME_NOTE: &str =
     "\n[The previous Claude Code CLI conversation could not be resumed. The next message starts a new CLI conversation; this chat history stays visible.]\n";
+/// Shown when a chat message was answered by a new CLI conversation because the stored one was gone.
+pub const RETRY_NOTE: &str =
+    "\n[The earlier Claude Code CLI conversation was not found, so this answer comes from a new one that does not remember the earlier messages. This chat history stays visible.]\n";
 /// Sorts after the deltas of the failed run.
 const RESUME_NOTE_SEQ: u64 = 1 << 40;
 pub const AUDIT_REASON: &str = "observed from Claude Code CLI; not gated by the app";
@@ -144,6 +147,8 @@ impl AgentSink for RecSink<'_> {
 /// Saves the session when dropped, so a finished, failed and stopped (future dropped) run all keep the
 /// user message and whatever was streamed so far.
 struct SaveOnDrop {
+    /// Off for an attempt that is thrown away and repeated: nothing of it is kept.
+    armed: bool,
     env: CliEnv,
     session_id: String,
     model: String,
@@ -154,6 +159,9 @@ struct SaveOnDrop {
 
 impl Drop for SaveOnDrop {
     fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
         let mut rec = self.rec.lock().unwrap_or_else(|p| p.into_inner());
         rec.flush_round();
         let mut msgs = self.base.clone();
@@ -163,8 +171,42 @@ impl Drop for SaveOnDrop {
     }
 }
 
+/// Holds back the errors of a resumed run: if the CLI does not know the conversation, the run is repeated on a new
+/// one and the user never sees the first error.
+struct HoldErrors<'a> {
+    inner: &'a dyn AgentSink,
+    held: Mutex<Vec<AgentEvent>>,
+}
+
+impl AgentSink for HoldErrors<'_> {
+    fn emit(&self, ev: AgentEvent) {
+        if matches!(ev, AgentEvent::Error(_)) {
+            self.held.lock().unwrap_or_else(|p| p.into_inner()).push(ev);
+        } else {
+            self.inner.emit(ev);
+        }
+    }
+    fn cli_session(&self, id: &str) {
+        self.inner.cli_session(id);
+    }
+    fn progress(&self, rounds: u32, usage: &serde_json::Map<String, Value>) -> bool {
+        self.inner.progress(rounds, usage)
+    }
+}
+
+fn is_unknown_conversation(e: &CommandError) -> bool {
+    e.message.to_ascii_lowercase().contains("no conversation found")
+}
+
+enum Attempt {
+    Done(RecordedRun),
+    /// The CLI did not know the stored conversation: nothing was kept or shown, and the stored id is gone.
+    Again,
+}
+
 /// Run one CLI turn for app session `session_id`: resume the stored CLI conversation, stream to `sink`,
-/// then save the session and audit observed edits.
+/// then save the session and audit observed edits. A chat or scheduled run whose stored CLI conversation the CLI
+/// no longer knows is repeated once on a new conversation (a task is not: its text assumes the conversation).
 pub async fn run_cli_recorded(
     env: &CliEnv,
     settings: &AppSettings,
@@ -174,20 +216,46 @@ pub async fn run_cli_recorded(
     model: Option<&str>,
     sink: &dyn AgentSink,
 ) -> RecordedRun {
+    let may_repeat = !matches!(kind, RunKind::Task(_));
+    match run_attempt(env, settings, kind, session_id, text, model, sink, false, may_repeat).await {
+        Attempt::Done(r) => r,
+        Attempt::Again => match run_attempt(env, settings, kind, session_id, text, model, sink, true, false).await {
+            Attempt::Done(r) => r,
+            Attempt::Again => unreachable!("a fresh attempt is never repeated"),
+        },
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_attempt(
+    env: &CliEnv,
+    settings: &AppSettings,
+    kind: RunKind,
+    session_id: &str,
+    text: &str,
+    model: Option<&str>,
+    real_sink: &dyn AgentSink,
+    fresh: bool,
+    may_repeat: bool,
+) -> Attempt {
+    let hold = HoldErrors { inner: real_sink, held: Mutex::new(Vec::new()) };
     let stored = match env.sessions.get(session_id) {
         Ok(f) => f,
         Err(e) => {
-            sink.emit(AgentEvent::Error(e.clone()));
-            return RecordedRun { outcome: CliOutcome::default(), error: Some(e) };
+            real_sink.emit(AgentEvent::Error(e.clone()));
+            return Attempt::Done(RecordedRun { outcome: CliOutcome::default(), error: Some(e) });
         }
     };
     // An invalid stored id (not UUID-shaped) is never passed to `--resume`: start a fresh CLI conversation.
-    let resume = stored.as_ref().and_then(|f| f.cli_session_id.clone()).filter(|id| is_valid_cli_session_id(id));
+    let resume = stored.as_ref().and_then(|f| f.cli_session_id.clone()).filter(|id| is_valid_cli_session_id(id)).filter(|_| !fresh);
+    // Only a resumed run can meet an unknown conversation; its errors wait until we know.
+    let sink: &dyn AgentSink = if may_repeat && resume.is_some() { &hold } else { real_sink };
     let mut base = stored.map(|f| f.messages).unwrap_or_default();
     base.push(json!({"role":"user","content":[{"type":"text","text":text}]}));
     let rec = Arc::new(Mutex::new(Recorder::default()));
     let cli_id: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
-    let guard = SaveOnDrop {
+    let mut guard = SaveOnDrop {
+        armed: true,
         env: env.clone(),
         session_id: session_id.to_string(),
         model: model.unwrap_or("claude-code").to_string(),
@@ -206,15 +274,27 @@ pub async fn run_cli_recorded(
     // A resumed run that failed before `system/init` (no conversation id came back) means the stored CLI
     // conversation cannot be resumed: forget it so the next message starts a new one instead of failing forever.
     // The CLI also answers a resume of a conversation it does not know with a `result` that carries the old id.
-    let unknown = |e: &CommandError| e.message.to_ascii_lowercase().contains("no conversation found");
-    let resume_failed = resume.is_some() && error.as_ref().is_some_and(|e| unknown(e) || cli_id.lock().unwrap_or_else(|p| p.into_inner()).is_none());
+    let resume_failed = resume.is_some() && error.as_ref().is_some_and(|e| is_unknown_conversation(e) || cli_id.lock().unwrap_or_else(|p| p.into_inner()).is_none());
+    if may_repeat && resume.is_some() && error.as_ref().is_some_and(is_unknown_conversation) {
+        // Keep nothing of this attempt (the repeat saves the message), forget the id, and go again.
+        guard.armed = false;
+        drop(guard);
+        let _ = env.sessions.clear_cli_session_id(session_id);
+        return Attempt::Again;
+    }
     drop(guard);
+    for ev in std::mem::take(&mut *hold.held.lock().unwrap_or_else(|p| p.into_inner())) {
+        real_sink.emit(ev);
+    }
     if resume_failed {
         let _ = env.sessions.clear_cli_session_id(session_id);
-        sink.emit(AgentEvent::Delta { seq: RESUME_NOTE_SEQ, text: RESUME_NOTE.to_string() });
+        real_sink.emit(AgentEvent::Delta { seq: RESUME_NOTE_SEQ, text: RESUME_NOTE.to_string() });
+    }
+    if fresh {
+        real_sink.emit(AgentEvent::Delta { seq: RESUME_NOTE_SEQ, text: RETRY_NOTE.to_string() });
     }
     if let Some(done) = rsink.done.lock().unwrap_or_else(|p| p.into_inner()).take() {
-        sink.emit(done);
+        real_sink.emit(done);
     }
-    RecordedRun { outcome, error }
+    Attempt::Done(RecordedRun { outcome, error })
 }
