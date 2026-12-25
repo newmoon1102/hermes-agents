@@ -1,3 +1,4 @@
+import athenaMark from "../assets/athena-mark.png";
 import type { Theme } from "../api/types";
 import { t, type ViKey } from "../i18n/vi";
 import { ThemeToggle } from "./ThemeToggle";
@@ -29,8 +30,9 @@ export function Sidebar({ current, onNavigate, theme, onTheme, waitingTasks = 0 
   return (
     <aside className="sidebar">
       <div className="brand">
-        <strong>{t("app.title")}</strong>
-        <small className="muted">{t("app.subtitle")}</small>
+        <img className="brand-mark" src={athenaMark} alt="" width={44} height={44} />
+        <strong className="brand-name">{t("app.title")}</strong>
+        <small className="brand-slogan">{t("app.slogan")}</small>
       </div>
       <nav aria-label={t("nav.label")}>
         <ul>

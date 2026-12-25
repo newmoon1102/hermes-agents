@@ -1,6 +1,8 @@
 // Vietnamese UI strings. Keys are English. Every user-visible string lives here.
 export const vi = {
-  "app.title": "Hermes Local Agent",
+  "app.title": "Athena",
+  "app.slogan": "Think Smarter. Work Better.",
+  "app.logoAlt": "Biểu tượng Athena: đầu cú đội mũ giáp, cành ô liu và mạch điện",
   "app.subtitle": "Agent chạy cục bộ trên máy bạn",
   "app.skipToContent": "Bỏ qua điều hướng",
 

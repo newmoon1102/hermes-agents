@@ -1,7 +1,7 @@
 [package]
 name = "hermes-companion"
 version = "0.1.0"
-description = "Hermes Local Agent: a local desktop agent that talks to the Anthropic API and works in folders you choose"
+description = "Athena: a local desktop agent that talks to the Anthropic API and works in folders you choose"
 edition = "2021"
 rust-version = "1.94"
 
