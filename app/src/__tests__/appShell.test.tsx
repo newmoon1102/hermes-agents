@@ -26,11 +26,11 @@ describe("App shell", () => {
     const nav = screen.getByRole("navigation", { name: "Điều hướng chính" });
     const items = within(nav).getAllByRole("button");
     expect(items.map((b) => b.textContent?.replace(/^\S+\s/, ""))).toEqual([
-      "Trò chuyện", "Giao việc", "Phiên", "Bộ nhớ", "Kỹ năng", "Lịch chạy", "Hộp đề xuất", "Nhật ký", "Cài đặt",
+      "Trò chuyện", "Giao việc", "Phiên làm việc", "Bộ nhớ", "Kỹ năng", "Lịch chạy", "Hộp đề xuất", "Nhật ký", "Cài đặt",
     ]);
     const screens: [string, RegExp][] = [
       ["Giao việc", /^Giao việc$/],
-      ["Phiên", /^Phiên$/],
+      ["Phiên làm việc", /^Phiên làm việc$/],
       ["Bộ nhớ", /^Bộ nhớ$/],
       ["Kỹ năng", /^Kỹ năng$/],
       ["Lịch chạy", /^Lịch chạy$/],

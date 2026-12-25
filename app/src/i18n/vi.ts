@@ -10,7 +10,7 @@ export const vi = {
   "nav.chat": "Trò chuyện",
   "nav.tasks": "Giao việc",
   "nav.tasksWaiting": "{n} việc đang chờ bạn",
-  "nav.sessions": "Phiên",
+  "nav.sessions": "Phiên làm việc",
   "nav.memory": "Bộ nhớ",
   "nav.skills": "Kỹ năng",
   "nav.schedules": "Lịch chạy",
@@ -397,7 +397,7 @@ export const vi = {
 
   // Sessions
   "sessions.back": "Quay lại danh sách phiên",
-  "sessions.title": "Phiên",
+  "sessions.title": "Phiên làm việc",
   "sessions.search": "Tìm phiên",
   "sessions.empty": "Chưa có phiên nào",
   "sessions.list": "Danh sách phiên",
