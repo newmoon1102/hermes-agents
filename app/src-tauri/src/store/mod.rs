@@ -1,6 +1,7 @@
-//! File-backed stores under AGENT_HOME (contract section 1). Nothing here deletes or truncates user data:
+//! Stores under AGENT_HOME (contract section 1): files for what people edit by hand, SQLite (`db`) for chats and schedules. Nothing here deletes or truncates user data:
 //! an overwrite is `backup_copy` then `atomic_write`; a corrupt file is reported (`EParse`) and left untouched.
 
+pub mod db;
 pub mod memory;
 pub mod schedules;
 pub mod sessions;

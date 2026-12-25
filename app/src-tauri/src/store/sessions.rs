@@ -6,6 +6,7 @@
 use crate::agent::{validate_session_id, SessionStore};
 use crate::error::{err, CmdResult};
 use crate::model::*;
+use super::db::{already_imported, db_err, mark_imported};
 use crate::util::{sha256_hex, Clock};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -41,45 +42,13 @@ pub struct SessionFile {
 
 
 
-/// The database file inside the agent home.
-pub const DB_FILE: &str = "hermes.db";
+pub use super::db::DB_FILE;
 
 pub struct SqliteSessionStore {
     home: PathBuf,
     clock: Clock,
     /// Opened (and the old JSON files imported) on first use, so a database problem is an error of that call.
     db: Mutex<Option<Connection>>,
-}
-
-const SCHEMA: &str = "
-CREATE TABLE IF NOT EXISTS sessions (
-    id TEXT PRIMARY KEY,
-    title TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    model TEXT NOT NULL,
-    cli_session_id TEXT,
-    todos TEXT NOT NULL DEFAULT '[]',
-    title_custom INTEGER NOT NULL DEFAULT 0,
-    archived INTEGER NOT NULL DEFAULT 0
-);
-CREATE TABLE IF NOT EXISTS messages (
-    session_id TEXT NOT NULL REFERENCES sessions(id),
-    idx INTEGER NOT NULL,
-    content TEXT NOT NULL,
-    hash TEXT NOT NULL,
-    live INTEGER NOT NULL DEFAULT 1,
-    PRIMARY KEY (session_id, idx)
-) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS imported_files (
-    name TEXT PRIMARY KEY,
-    sha256 TEXT NOT NULL,
-    imported_at TEXT NOT NULL
-);
-";
-
-fn db_err(what: &str, e: rusqlite::Error) -> CommandError {
-    err(ErrorCode::EIo, format!("{what}: {e}"))
 }
 
 /// Session columns without the messages.
@@ -164,8 +133,7 @@ fn import_legacy(conn: &mut Connection, home: &std::path::Path, now: &str) -> Cm
         if validate_session_id(id).is_err() {
             continue;
         }
-        let done: Option<String> = conn.query_row("SELECT name FROM imported_files WHERE name = ?1", [&name], |r| r.get(0)).optional().map_err(|e| db_err("read import log", e))?;
-        if done.is_some() {
+        if already_imported(conn, &name)? {
             continue;
         }
         let Ok(bytes) = std::fs::read(e.path()) else { continue };
@@ -184,7 +152,7 @@ fn import_legacy(conn: &mut Connection, home: &std::path::Path, now: &str) -> Cm
             .map_err(|e| db_err("import session", e))?;
             sync_messages(&tx, id, &f.messages)?;
         }
-        tx.execute("INSERT INTO imported_files (name, sha256, imported_at) VALUES (?1, ?2, ?3)", params![name, sha256_hex(&bytes), now]).map_err(|e| db_err("write import log", e))?;
+        mark_imported(&tx, &name, &sha256_hex(&bytes), now)?;
         tx.commit().map_err(|e| db_err("import sessions", e))?;
     }
     Ok(())
@@ -201,12 +169,7 @@ impl SqliteSessionStore {
     }
 
     fn open(&self) -> CmdResult<Connection> {
-        std::fs::create_dir_all(&self.home).map_err(|e| CommandError::io("create the data folder", &e))?;
-        let mut conn = Connection::open(self.db_path()).map_err(|e| db_err("open the database", e))?;
-        conn.busy_timeout(std::time::Duration::from_secs(5)).map_err(|e| db_err("open the database", e))?;
-        // WAL with FULL sync: a finished save survives a crash or a power cut.
-        conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON;").map_err(|e| db_err("set up the database", e))?;
-        conn.execute_batch(SCHEMA).map_err(|e| db_err("set up the database", e))?;
+        let mut conn = super::db::open(&self.db_path())?;
         import_legacy(&mut conn, &self.home, &crate::util::rfc3339(&(self.clock)()))?;
         Ok(conn)
     }
