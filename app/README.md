@@ -1,4 +1,4 @@
-# Hermes Local Agent
+# Athena
 
 A self-contained desktop agent (Tauri 2 + React + TypeScript). It runs its own agent loop on the
 Anthropic Messages API with tool use and runs its own tools on your machine. It does not need, and is

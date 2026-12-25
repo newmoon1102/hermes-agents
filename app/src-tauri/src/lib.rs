@@ -46,5 +46,5 @@ pub fn run() {
             task_list, task_get, task_save, task_submit, task_stop, task_stop_all, task_archive, task_notify_check, task_git
         ])
         .run(tauri::generate_context!())
-        .expect("error while running Hermes Local Agent");
+        .expect("error while running Athena");
 }
