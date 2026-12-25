@@ -50,6 +50,7 @@
     "allow-task-stop",
     "allow-task-stop-all",
     "allow-task-archive",
-    "allow-task-notify-check"
+    "allow-task-notify-check",
+    "allow-task-git"
   ]
 }

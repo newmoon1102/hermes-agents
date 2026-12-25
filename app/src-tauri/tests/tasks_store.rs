@@ -471,3 +471,33 @@ fn stop_all_stops_only_active_tasks_queued_ones_first() {
     assert_eq!(rec.0.lock().unwrap()[0], format!("abort {}", queued.id));
     assert_eq!(stop_all_tasks(&e.st).unwrap(), 0);
 }
+
+// ---------------------------------------------------------------- git overview of a task's folder
+
+#[tokio::test]
+async fn the_git_overview_follows_the_task_folder_and_the_allowed_folders() {
+    use hermes_companion_lib::commands::tasks::git_overview_of_task;
+    let e = env();
+    let t = e.save(&e.input()).unwrap();
+    // A folder that is no repository is an answer, not an error.
+    let ov = git_overview_of_task(&e.st, &t.id).await.unwrap();
+    if ov.git_missing {
+        return; // no git on this machine
+    }
+    assert!(!ov.is_repo);
+    let run = |args: &[&str]| {
+        let o = std::process::Command::new("git").args(["-c", "user.name=T", "-c", "user.email=t@example.invalid", "-c", "init.defaultBranch=main"]).args(args).current_dir(&e.workspace).output().unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    };
+    run(&["init", "-q"]);
+    std::fs::write(PathBuf::from(&e.workspace).join("x.txt"), "x").unwrap();
+    let ov = git_overview_of_task(&e.st, &t.id).await.unwrap();
+    assert!(ov.is_repo);
+    assert_eq!(ov.changes.iter().map(|c| (c.status.as_str(), c.path.as_str())).collect::<Vec<_>>(), [("??", "x.txt")]);
+    // Unknown task, malformed id, and a folder that is no longer allowed are refused.
+    assert_eq!(git_overview_of_task(&e.st, UNKNOWN_ID).await.unwrap_err().code, ErrorCode::ENotFound);
+    assert_eq!(git_overview_of_task(&e.st, "../x").await.unwrap_err().code, ErrorCode::EParse);
+    e.st.settings.write().unwrap().allowed_roots.clear();
+    let gone = git_overview_of_task(&e.st, &t.id).await.unwrap_err();
+    assert_eq!((gone.code, gone.detail.as_deref()), (ErrorCode::EConfig, Some("workspace_not_allowed")));
+}

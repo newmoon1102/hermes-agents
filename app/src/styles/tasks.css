@@ -93,3 +93,8 @@
   /* Above the timeline, whose end is what a live task follows. */
   .tdetail-side { position: static; order: -1; max-height: none; overflow: visible; }
 }
+
+.tgit-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.tgit-head h2 { margin: 0; }
+.tgit-changes, .tgit-log { list-style: none; margin: 0.25rem 0 0.5rem; padding: 0; display: flex; flex-direction: column; gap: 0.2rem; }
+.tgit-changes li, .tgit-log li { overflow-wrap: anywhere; }

@@ -178,6 +178,21 @@ pub fn archive_task(state: &AppState, id: &str) -> CmdResult<TaskRecord> {
     Ok(t)
 }
 
+/// Branch, changed files and recent commits of a task's working folder (read-only git). A folder that is no
+/// longer one of the allowed folders is refused; a folder that is not a repository, or no git, is an answer.
+pub async fn git_overview_of_task(state: &AppState, id: &str) -> CmdResult<crate::agent::git::GitOverview> {
+    let t = state.tasks.get(id)?;
+    let settings = super::agent::settings_for_workspace(state.settings(), Some(&t.workspace))?;
+    let roots: Vec<std::path::PathBuf> = settings.allowed_roots.iter().map(std::path::PathBuf::from).collect();
+    let dir = crate::fs_guard::guard_read(std::path::Path::new(&t.workspace), &roots)?;
+    crate::agent::git::overview(&dir).await
+}
+
+#[tauri::command]
+pub async fn task_git(state: State<'_, AppState>, id: String) -> Result<crate::agent::git::GitOverview, CommandError> {
+    git_overview_of_task(&state, &id).await
+}
+
 #[tauri::command]
 pub async fn task_archive(state: State<'_, AppState>, id: String) -> Result<TaskRecord, CommandError> {
     archive_task(&state, &id)

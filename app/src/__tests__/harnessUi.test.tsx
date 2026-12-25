@@ -148,6 +148,8 @@ describe("ToolCard / ApprovalCard for new tools", () => {
     expect(screen.getByText("https://example.com/x")).toBeInTheDocument();
     rerender(<ul><ToolCard tool={toolItem("glob_files", { pattern: "**/*.rs" })} /></ul>);
     expect(screen.getByText("**/*.rs")).toBeInTheDocument();
+    rerender(<ul><ToolCard tool={toolItem("git_info", { action: "diff" })} /></ul>);
+    expect(screen.getByText("diff")).toBeInTheDocument();
     rerender(<ul><ToolCard tool={toolItem("todo_write", { todos: [{}, {}] })} /></ul>);
     expect(screen.getByText("2 mục việc")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /todo_write/ })).toHaveAttribute("aria-expanded", "false");

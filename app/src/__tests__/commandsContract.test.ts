@@ -56,14 +56,15 @@ const table: [string, () => Promise<unknown>, string, Record<string, unknown> | 
   ["taskStopAll", () => api.taskStopAll(), "task_stop_all", undefined],
   ["taskArchive", () => api.taskArchive("t1"), "task_archive", { id: "t1" }],
   ["taskNotifyCheck", () => api.taskNotifyCheck(), "task_notify_check", undefined],
+  ["taskGit", () => api.taskGit("t1"), "task_git", { id: "t1" }],
 ];
 
 describe("commands contract", () => {
-  it("covers_all_45_wrappers", () => {
+  it("covers_all_46_wrappers", () => {
     const wrappers = Object.keys(api).sort();
-    expect(table).toHaveLength(45);
+    expect(table).toHaveLength(46);
     expect(table.map((r) => r[0]).sort()).toEqual(wrappers);
-    expect(new Set(table.map((r) => r[2])).size).toBe(45);
+    expect(new Set(table.map((r) => r[2])).size).toBe(46);
   });
 
   it.each(table)("every_wrapper_invokes_expected_command: %s", async (_name, call, cmd, args) => {

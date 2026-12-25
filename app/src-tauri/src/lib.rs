@@ -43,7 +43,7 @@ pub fn run() {
             proposal_reject, apply_undo, audit_list, agent_send, agent_stop, agent_approve, agent_answer,
             sessions_list, session_get, session_rename, session_archive, memory_get, memory_save, skills_list, skill_get, skills_search, skill_archive, skill_save, skill_import,
             schedules_list, schedule_save, schedule_run_now, schedule_runs, schedule_run_read, cli_check,
-            task_list, task_get, task_save, task_submit, task_stop, task_stop_all, task_archive, task_notify_check
+            task_list, task_get, task_save, task_submit, task_stop, task_stop_all, task_archive, task_notify_check, task_git
         ])
         .run(tauri::generate_context!())
         .expect("error while running Hermes Local Agent");
