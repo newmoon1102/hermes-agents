@@ -375,8 +375,8 @@ fn schedule_update_keeps_run_fields_and_disabled_has_no_next_run() {
     i.id = Some("../x".into());
     assert_eq!(code(st.save(&i)), ErrorCode::EParse);
     assert_eq!(code(st.record_run("../x", &at, ScheduleStatus::Ok, None, None)), ErrorCode::EParse);
-    // schedules.json was backed up when edited by the user
-    assert!(files_in(tmp.path()).iter().any(|f| f.starts_with("schedules.json.bak.")));
+    // schedules are rows of the database now: an edit changes the row, no schedules.json copy is made
+    assert!(!files_in(tmp.path()).iter().any(|f| f.starts_with("schedules.json")));
 }
 
 #[test]
@@ -388,7 +388,7 @@ fn corrupt_schedules_file_is_eparse_and_untouched() {
     assert_eq!(code(st.list()), ErrorCode::EParse);
     assert_eq!(code(st.save(&input(ScheduleKind::Interval, Some(5), None))), ErrorCode::EParse);
     assert_eq!(std::fs::read_to_string(&p).unwrap(), "[{broken");
-    assert_eq!(files_in(tmp.path()), vec!["schedules.json"]);
+    assert!(files_in(tmp.path()).iter().all(|f| f == "schedules.json" || f.starts_with("hermes.db")), "no backup, no rename-aside: {:?}", files_in(tmp.path()));
 }
 
 #[test]
