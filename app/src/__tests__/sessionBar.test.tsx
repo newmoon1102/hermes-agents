@@ -99,7 +99,7 @@ describe("session bar: rename and delete", () => {
     fireEvent.click(deleteBtn());
     const ask = screen.getByRole("group", { name: "Xóa cuộc trò chuyện" });
     expect(ask).toHaveTextContent('Xóa "Old chat" khỏi danh sách?');
-    expect(ask).toHaveTextContent("Tệp vẫn được giữ");
+    expect(ask).toHaveTextContent("Dữ liệu vẫn được giữ");
     fireEvent.click(within(ask).getByRole("button", { name: "Hủy" }));
     expect(ipc.count("session_archive")).toBe(0);
     expect(picker().value).toBe(SID);

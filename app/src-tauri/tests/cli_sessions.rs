@@ -11,7 +11,7 @@ use hermes_companion_lib::model::*;
 use hermes_companion_lib::scheduler::{run_and_record, run_cli_scheduled};
 use hermes_companion_lib::settings::default_settings;
 use hermes_companion_lib::store::schedules::ScheduleStore;
-use hermes_companion_lib::store::sessions::{flatten, FileSessionStore};
+use hermes_companion_lib::store::sessions::{flatten, SqliteSessionStore};
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -51,7 +51,7 @@ fn fx(body: &str) -> Fx {
     let clock = fixed_clock();
     let audit_path = tmp.path().join("audit").join("audit.jsonl");
     let env = CliEnv {
-        sessions: Arc::new(FileSessionStore::new(home.clone(), clock.clone())),
+        sessions: Arc::new(SqliteSessionStore::new(home.clone(), clock.clone())),
         audit: Arc::new(AuditLog::new(&audit_path)),
         clock,
     };
@@ -140,9 +140,9 @@ fn old_session_file_without_cli_session_id_loads_and_keeps_working() {
     use hermes_companion_lib::agent::SessionStore;
     f.env.sessions.save(SID, "t", "m", &file.messages).unwrap();
     assert_eq!(f.env.sessions.get(SID).unwrap().unwrap().cli_session_id.as_deref(), Some("keep-me"));
-    // and a new file written without an id does not contain the key
+    // the old file itself is left exactly as it was (it was imported, not moved or rewritten)
     let text = std::fs::read_to_string(f.home.join("sessions").join(format!("{SID}.json"))).unwrap();
-    assert!(text.contains("cliSessionId"));
+    assert!(!text.contains("cliSessionId"));
 }
 
 #[tokio::test]

@@ -15,7 +15,7 @@ use hermes_companion_lib::model::*;
 use hermes_companion_lib::settings::default_settings;
 use hermes_companion_lib::store::memory::{FileMemoryStore, MEMORY_CAP, USER_CAP};
 use hermes_companion_lib::store::schedules::ScheduleStore;
-use hermes_companion_lib::store::sessions::{flatten, FileSessionStore, SessionFile};
+use hermes_companion_lib::store::sessions::{flatten, SqliteSessionStore, SessionFile};
 use hermes_companion_lib::store::skills::{FileSkillStore, BODY_MAX_BYTES};
 use hermes_companion_lib::util::Clock;
 use serde_json::{json, Value};
@@ -54,7 +54,7 @@ fn sys_text(system: &serde_json::Value) -> String {
 #[test]
 fn session_roundtrip_keeps_created_at_and_derives_the_title() {
     let tmp = tempfile::tempdir().unwrap();
-    let s = FileSessionStore::new(tmp.path(), ticking_clock());
+    let s = SqliteSessionStore::new(tmp.path(), ticking_clock());
     assert!(s.load(SID).unwrap().is_none());
     let long = "x".repeat(200);
     let m1 = vec![json!({"role":"user","content":format!("{long}\nsecond line")})];
@@ -84,7 +84,7 @@ fn session_roundtrip_keeps_created_at_and_derives_the_title() {
 #[test]
 fn session_ids_reject_traversal_on_every_entry_point() {
     let tmp = tempfile::tempdir().unwrap();
-    let s = FileSessionStore::new(tmp.path(), ticking_clock());
+    let s = SqliteSessionStore::new(tmp.path(), ticking_clock());
     for bad in BAD_IDS {
         assert_eq!(code(s.load(bad)), ErrorCode::EParse, "load {bad}");
         assert_eq!(code(s.save(bad, "t", "m", &[])), ErrorCode::EParse, "save {bad}");
@@ -95,32 +95,35 @@ fn session_ids_reject_traversal_on_every_entry_point() {
 }
 
 #[test]
-fn corrupt_session_file_is_eparse_and_never_overwritten() {
+fn a_corrupt_old_session_file_is_skipped_left_untouched_and_does_not_block_the_chat() {
     let tmp = tempfile::tempdir().unwrap();
-    let s = FileSessionStore::new(tmp.path(), ticking_clock());
     let dir = tmp.path().join("sessions");
     std::fs::create_dir_all(&dir).unwrap();
     let p = dir.join(format!("{SID}.json"));
     std::fs::write(&p, "{ not json").unwrap();
-    assert_eq!(code(s.load(SID)), ErrorCode::EParse);
-    assert_eq!(code(s.save(SID, "t", "m", &[json!({"role":"user","content":"x"})])), ErrorCode::EParse);
-    assert_eq!(std::fs::read_to_string(&p).unwrap(), "{ not json");
+    let s = SqliteSessionStore::new(tmp.path(), ticking_clock());
+    assert!(s.load(SID).unwrap().is_none(), "not imported");
+    assert!(s.list().unwrap().is_empty());
+    s.save(SID, "t", "m", &[json!({"role":"user","content":"x"})]).unwrap();
+    assert_eq!(s.load(SID).unwrap().unwrap().len(), 1);
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), "{ not json", "the old file is never touched");
     assert_eq!(files_in(&dir), vec![format!("{SID}.json")], "no rename-aside, no backup");
-    assert!(s.list().unwrap().is_empty(), "list skips the corrupt file");
 }
 
 #[test]
-fn session_file_json_is_camel_case_and_keeps_blocks_verbatim() {
+fn messages_keep_every_block_verbatim_through_the_database() {
     let tmp = tempfile::tempdir().unwrap();
-    let s = FileSessionStore::new(tmp.path(), ticking_clock());
+    let s = SqliteSessionStore::new(tmp.path(), ticking_clock());
     let msgs = vec![
         json!({"role":"user","content":"hi"}),
         json!({"role":"assistant","content":[{"type":"thinking","thinking":"hm","signature":"sig=="},{"type":"tool_use","id":"t1","name":"list_dir","input":{"path":"."}}]}),
+        json!({"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"a\nb","is_error":false}]}),
     ];
     s.save(SID, "t", "m", &msgs).unwrap();
-    let raw: Value = serde_json::from_str(&std::fs::read_to_string(tmp.path().join("sessions").join(format!("{SID}.json"))).unwrap()).unwrap();
-    assert!(raw.get("createdAt").is_some() && raw.get("updatedAt").is_some());
-    assert_eq!(raw["messages"], json!(msgs));
+    assert_eq!(s.load(SID).unwrap().unwrap(), msgs);
+    let f = s.get(SID).unwrap().unwrap();
+    assert!(!f.created_at.is_empty() && !f.updated_at.is_empty());
+    assert_eq!(serde_json::to_value(&f).unwrap()["createdAt"], json!(f.created_at), "the view of a session is still camelCase");
 }
 
 fn fixture_session() -> SessionFile {
@@ -468,7 +471,7 @@ async fn agent_loop_on_file_stores_persists_reloads_and_injects() {
     let home = std::fs::canonicalize(tmp.path()).unwrap().join("agent");
     std::fs::create_dir_all(&home).unwrap();
     let clock = ticking_clock();
-    let sessions = Arc::new(FileSessionStore::new(&home, clock.clone()));
+    let sessions = Arc::new(SqliteSessionStore::new(&home, clock.clone()));
     let memory = Arc::new(FileMemoryStore::new(&home, clock.clone()));
     let skills = Arc::new(FileSkillStore::new(&home, clock.clone()));
     skills.save_doc("deploy-app", "How to deploy", "Step 1").unwrap();
@@ -554,7 +557,7 @@ async fn memory_injection_is_capped_with_full_stores() {
 #[test]
 fn todos_round_trip_survive_plain_saves_and_reach_the_session_view() {
     let tmp = tempfile::tempdir().unwrap();
-    let s = FileSessionStore::new(tmp.path(), ticking_clock());
+    let s = SqliteSessionStore::new(tmp.path(), ticking_clock());
     let msgs = vec![json!({"role":"user","content":"hi"})];
     assert!(s.save_todos(SID, &[]).is_err(), "no todos for a session that does not exist");
     s.save(SID, "t", "m", &msgs).unwrap();
@@ -575,8 +578,7 @@ fn todos_round_trip_survive_plain_saves_and_reach_the_session_view() {
     let f = s.get(SID).unwrap().unwrap();
     assert_eq!(f.cli_session_id.as_deref(), Some("cli-1"));
     assert_eq!(flatten(&f).todos, todos);
-    let raw: Value = serde_json::from_str(&std::fs::read_to_string(tmp.path().join("sessions").join(format!("{SID}.json"))).unwrap()).unwrap();
-    assert_eq!(raw["todos"][0], json!({"id":"a","content":"one","status":"inProgress"}));
+    assert_eq!(serde_json::to_value(&f.todos[0]).unwrap(), json!({"id":"a","content":"one","status":"inProgress"}));
     // clearing
     s.save_todos(SID, &[]).unwrap();
     assert!(s.load_todos(SID).unwrap().is_empty());
@@ -585,7 +587,7 @@ fn todos_round_trip_survive_plain_saves_and_reach_the_session_view() {
 #[test]
 fn session_files_written_before_todos_existed_still_load() {
     let tmp = tempfile::tempdir().unwrap();
-    let s = FileSessionStore::new(tmp.path(), ticking_clock());
+    let s = SqliteSessionStore::new(tmp.path(), ticking_clock());
     std::fs::create_dir_all(tmp.path().join("sessions")).unwrap();
     let old = json!({"id":SID,"title":"old","createdAt":"c","updatedAt":"u","model":"m","messages":[{"role":"user","content":"hi"}]});
     std::fs::write(tmp.path().join("sessions").join(format!("{SID}.json")), old.to_string()).unwrap();

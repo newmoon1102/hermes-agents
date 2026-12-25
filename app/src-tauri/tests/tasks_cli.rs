@@ -323,7 +323,10 @@ async fn failures_store_only_the_error_code() {
         assert_eq!(f.statuses(&id), [Queued, Running, Failed]);
         assert!(!f.dump("bad", "env").contains(FAKE_KEY) && !f.dump("bad", "argv").contains(FAKE_KEY));
         let record = std::fs::read_to_string(f.tmp.path().join(format!("data/agent/tasks/{id}.json"))).unwrap();
-        let session = std::fs::read_to_string(f.tmp.path().join(format!("data/agent/sessions/task-{id}.json"))).unwrap();
+        // the whole session database (and its write-ahead log) must not hold the key
+        let db = f.tmp.path().join("data/agent/hermes.db");
+        let session = [db.clone(), db.with_extension("db-wal")].iter().filter_map(|p| std::fs::read(p).ok()).map(|b| String::from_utf8_lossy(&b).into_owned()).collect::<String>();
+        assert!(session.contains(&format!("task-{id}")), "the task chat is in the database");
         assert!(!record.contains(OUTPUT_MARK) && !record.contains(FAKE_KEY) && !session.contains(FAKE_KEY));
         let events = format!("{:?}{:?}", f.events.events.lock().unwrap(), f.updates.lock().unwrap());
         assert!(events.contains(OUTPUT_MARK) && !events.contains(FAKE_KEY), "{events}");

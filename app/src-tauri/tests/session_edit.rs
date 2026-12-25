@@ -3,7 +3,7 @@
 
 use hermes_companion_lib::agent::SessionStore;
 use hermes_companion_lib::model::ErrorCode;
-use hermes_companion_lib::store::sessions::FileSessionStore;
+use hermes_companion_lib::store::sessions::SqliteSessionStore;
 use hermes_companion_lib::util::Clock;
 use serde_json::json;
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -21,9 +21,9 @@ fn msgs(text: &str) -> Vec<serde_json::Value> {
     vec![json!({"role":"user","content":text}), json!({"role":"assistant","content":[{"type":"text","text":"ok"}]})]
 }
 
-fn store() -> (tempfile::TempDir, FileSessionStore) {
+fn store() -> (tempfile::TempDir, SqliteSessionStore) {
     let tmp = tempfile::tempdir().unwrap();
-    let s = FileSessionStore::new(tmp.path(), clock());
+    let s = SqliteSessionStore::new(tmp.path(), clock());
     s.save(A, "t", "m", &msgs("first question")).unwrap();
     s.save(B, "t", "m", &msgs("other chat")).unwrap();
     (tmp, s)
@@ -72,13 +72,12 @@ fn bad_titles_are_refused_and_change_nothing() {
 }
 
 #[test]
-fn archiving_hides_the_chat_but_keeps_its_file_and_messages() {
+fn archiving_hides_the_chat_but_keeps_its_data_and_messages() {
     let (tmp, s) = store();
-    let file = tmp.path().join("sessions").join(format!("{A}.json"));
     s.archive(A).unwrap();
     let ids: Vec<String> = s.list().unwrap().into_iter().map(|x| x.id).collect();
     assert_eq!(ids, vec![B.to_string()]);
-    assert!(file.exists(), "the file is never deleted");
+    assert!(tmp.path().join("hermes.db").exists(), "the data stays in the database");
     let f = s.get(A).unwrap().expect("still readable by id (a task or a link may point to it)");
     assert_eq!(f.messages, msgs("first question"));
     // a later save (e.g. the chat is continued from a task) keeps it archived and keeps the file
