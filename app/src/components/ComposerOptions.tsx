@@ -14,13 +14,15 @@ const VALUE = "v:";
 
 /** Row under the input card: working folder on the left, model on the right. */
 export function ComposerOptions(
-  { choice, roots, provider, models, defaultModel, disabled, onOpen, onDone }: {
+  { choice, roots, provider, models, defaultModel, cli = false, disabled, onOpen, onDone }: {
     choice: ComposerChoice;
     roots: string[];
     provider: Provider;
     /** Models of that provider offered in the menu. */
     models: readonly string[];
     defaultModel: string;
+    /** Claude Code CLI backend: with no choice it picks its own model, which the app does not know. */
+    cli?: boolean;
     disabled: boolean;
     /** A menu is about to open. */
     onOpen: () => void;
@@ -133,11 +135,11 @@ export function ComposerOptions(
     { key: ADD, label: t("composer.addFolder"), action: true },
   ];
   const modelOptions: ChipOption[] = [
-    { key: DEFAULT, label: t("composer.defaultModel", { model: defaultModel }), selected: model === null },
+    { key: DEFAULT, label: cli ? t("composer.cliDefaultModel") : t("composer.defaultModel", { model: defaultModel }), selected: model === null },
     ...models.map((m) => ({ key: VALUE + m, label: m, selected: m === model })),
     { key: OTHER, label: t("composer.otherModel"), selected: isCustom, action: true },
   ];
-  const shownModel = model ?? defaultModel;
+  const shownModel = model ?? (cli ? t("composer.cliDefaultShort") : defaultModel);
 
   return (
     <div className="composer-options" role="group" aria-label={t("composer.options")}>
@@ -169,7 +171,7 @@ export function ComposerOptions(
         name={t("composer.model")}
         text={shownModel}
         label={t("composer.modelChip", { model: shownModel })}
-        title={model === null ? t("composer.defaultModel", { model: defaultModel }) : model}
+        title={model === null ? (cli ? t("composer.cliDefaultModel") : t("composer.defaultModel", { model: defaultModel })) : model}
         align="right"
         disabled={disabled}
         open={menu === "model" && !disabled}

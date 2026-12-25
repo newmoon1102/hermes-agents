@@ -267,6 +267,8 @@ export const vi = {
   "chat.errorBubble": "Lỗi: {message}",
   "chat.cliBanner":
     "Đang dùng Claude Code CLI: ứng dụng không hiện thẻ duyệt từng thao tác và không bảo vệ đường dẫn ngoài thư mục làm việc. Ở chế độ cho phép sửa tệp, CLI có thể sửa tệp mà không hỏi. Hook và plugin cá nhân của bạn vẫn chạy.",
+  "composer.cliDefaultModel": "Mặc định của Claude Code",
+  "composer.cliDefaultShort": "Model mặc định",
   "chat.cliLogin": "Claude Code chưa đăng nhập. Hãy chạy lệnh `claude` trong terminal để đăng nhập, rồi thử lại.",
   "chat.cliConfigError": "Không chạy được Claude Code: {message}",
   "chat.noKeyFpt": "Chưa có khóa API FPT Smart Cloud, hoặc khóa không dùng được với model này. Vào Cài đặt để kiểm tra khóa.",
