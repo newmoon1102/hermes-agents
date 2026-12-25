@@ -3,7 +3,7 @@
 //! `execute` re-checks everything right before acting, so a file that changed while the
 //! approval card was open is never written blindly. No tool deletes anything.
 
-use super::{git, mcp, sandbox, search, shell, valid_skill_name, web, MemoryStore, RunKind, SkillStore};
+use super::{git, github, mcp, sandbox, search, shell, valid_skill_name, web, MemoryStore, RunKind, SkillStore};
 use crate::audit::AuditLog;
 use crate::error::{err, redact, CmdResult};
 use crate::fs_guard::{self, atomic_write, backup_copy, canonical_roots, display_path, guard_read, is_within, precheck};
@@ -51,6 +51,8 @@ pub struct ToolEnv<'a> {
     pub brave_base: Option<&'a str>,
     /// GitHub token (keychain or env) when the GitHub MCP tools are on.
     pub github_key: Option<&'a str>,
+    /// Test seam: (GitHub API base, git remote base); always `None` in production.
+    pub github_bases: Option<(&'a str, &'a str)>,
     /// Inbox for `propose_change`, and the way to the task store for `assign_task`.
     pub proposals: &'a dyn super::ProposalSink,
 }
@@ -83,6 +85,9 @@ pub enum Call {
     /// `fingerprint` is what the user approved (empty until `prepare_call` has planned it, which refuses to run).
     GitCommit { dir: PathBuf, files: Vec<String>, message: String, fingerprint: String },
     GitBranch { dir: PathBuf, name: String, switch: bool },
+    GitInit { dir: PathBuf },
+    /// `owner` and `fingerprint` come from `prepare_call`; a call that was not planned has none and refuses to run.
+    GitPublish { dir: PathBuf, owner: String, name: String, private: bool, description: String, fingerprint: String },
     /// List the tools of the GitHub MCP server.
     GithubTools,
     /// One tool of the GitHub MCP server (checked by `mcp::refuse_tool` when prepared and again when run).
@@ -173,7 +178,7 @@ pub struct ToolOutput {
 const READ_ONLY: &[&str] = &["list_dir", "read_file", "search_files", "glob_files", "skill_view", "todo_write", "git_info"];
 const FILE_WRITE: &[&str] = &["write_file", "edit_file", "multi_edit"];
 /// Changes of a git repository (each asks every time; see `session_allowable`).
-const GIT_WRITE: &[&str] = &["git_commit", "git_branch"];
+const GIT_WRITE: &[&str] = &["git_init", "git_commit", "git_branch"];
 
 /// Whether `name` may be offered and dispatched in this run (no Brave key).
 pub fn tool_available(kind: RunKind, settings: &AppSettings, name: &str) -> bool {
@@ -191,7 +196,7 @@ pub fn tool_available_with(kind: RunKind, settings: &AppSettings, brave: bool, n
             "run_command" => settings.shell_enabled,
             "web_fetch" => settings.web_fetch_enabled,
             "web_search" => settings.web_search_enabled && brave,
-            "github_tools" | "github" => settings.github_mcp_enabled,
+            "github_tools" | "github" | "git_publish" => settings.github_mcp_enabled,
             "ask_user" | "run_agents" | "propose_change" => true,
             "assign_task" => settings.backend == Backend::Api,
             n => READ_ONLY.contains(&n) || FILE_WRITE.contains(&n) || GIT_WRITE.contains(&n) || matches!(n, "memory_add" | "skill_save"),
@@ -227,7 +232,7 @@ pub fn session_key(name: &str, _input: &Value) -> String {
 /// `run_command` (a command is not reviewed again), `assign_task` (it creates background work) and the git writes
 /// (every commit is its own decision about its own files) always ask.
 pub fn session_allowable(name: &str) -> bool {
-    !matches!(name, "run_command" | "assign_task" | "git_commit" | "git_branch" | "github")
+    !matches!(name, "run_command" | "assign_task" | "git_init" | "git_commit" | "git_branch" | "git_publish" | "github")
 }
 
 fn schema(name: &str, description: &str, props: Value, required: &[&str]) -> Value {
@@ -359,6 +364,23 @@ pub fn tool_schemas_with(kind: RunKind, settings: &AppSettings, brave: bool) -> 
                 "path": {"type": "string", "description": "Folder inside the repository (default: the first workspace)"}
             }),
             &["files", "message"],
+        ),
+        schema(
+            "git_init",
+            "Create a new, empty git repository in a folder that is not inside one (branch main, no commit, no remote). Needs user approval. Then use git_commit to make the first commit.",
+            json!({"path": {"type": "string", "description": "Folder to turn into a repository (default: the first workspace)"}}),
+            &[],
+        ),
+        schema(
+            "git_publish",
+            "Create a NEW repository on GitHub (private unless visibility is public) and push the current branch of the repository once, so it becomes the repository's origin. Only for a repository with commits and no remote, and with a GitHub token set. Needs user approval every time: the card shows the account, name, visibility and every file that will be published. Never pushes to an existing repository, never forces. Uncommitted changes are not published; commit first (git_commit).",
+            json!({
+                "name": {"type": "string", "description": "New repository name"},
+                "visibility": {"type": "string", "enum": ["private", "public"], "description": "Default private"},
+                "description": {"type": "string", "description": "Optional, up to 350 characters"},
+                "path": {"type": "string", "description": "Folder inside the repository (default: the first workspace)"}
+            }),
+            &["name"],
         ),
         schema(
             "git_branch",
@@ -648,6 +670,20 @@ pub async fn prepare_call(env: &ToolEnv<'_>, name: &str, input: &Value) -> CmdRe
             *fingerprint = plan.fingerprint.clone();
             p.approval = Some(approval_info(plan.summary, Some(plan.card)));
         }
+        Call::GitInit { dir } => {
+            let card = git::plan_init(dir).await?;
+            p.approval = Some(approval_info("Create a git repository".to_string(), Some(card)));
+        }
+        Call::GitPublish { dir, owner, name, private, description, fingerprint } => {
+            let Some(key) = env.github_key.filter(|k| !k.trim().is_empty()) else {
+                return Err(err(ErrorCode::EConfig, "no GitHub token is configured; add one in Settings"));
+            };
+            let (api, remote) = env.github_bases.unwrap_or((github::API_BASE, github::GIT_BASE));
+            *owner = github::current_login(api, key).await?;
+            let plan = git::plan_publish(dir, &git::PublishRequest { owner, name, private: *private, description, git_base: remote }).await?;
+            *fingerprint = plan.fingerprint.clone();
+            p.approval = Some(approval_info(plan.summary, Some(plan.card)));
+        }
         Call::GitBranch { dir, name, switch } => {
             let plan = git::plan_branch(dir, name, *switch).await?;
             p.approval = Some(approval_info(plan.summary, Some(plan.card)));
@@ -674,8 +710,10 @@ pub fn prepare(env: &ToolEnv, name: &str, input: &Value) -> CmdResult<Prepared> 
                 | "skill_save"
                 | "todo_write"
                 | "git_info"
+                | "git_init"
                 | "git_commit"
                 | "git_branch"
+                | "git_publish"
                 | "web_fetch"
                 | "web_search"
                 | "github_tools"
@@ -692,7 +730,7 @@ pub fn prepare(env: &ToolEnv, name: &str, input: &Value) -> CmdResult<Prepared> 
             "web fetching is disabled in Settings".to_string()
         } else if name == "web_search" && env.kind == RunKind::Interactive {
             if env.settings.web_search_enabled { "no Brave Search key is configured".to_string() } else { "web search is disabled in Settings".to_string() }
-        } else if matches!(name, "github" | "github_tools") && env.kind == RunKind::Interactive {
+        } else if matches!(name, "github" | "github_tools" | "git_publish") && env.kind == RunKind::Interactive {
             "GitHub is not enabled in Settings".to_string()
         } else {
             format!("tool '{name}' is not available in this run")
@@ -758,6 +796,21 @@ pub fn prepare(env: &ToolEnv, name: &str, input: &Value) -> CmdResult<Prepared> 
                 _ => return Err(err(ErrorCode::EParse, "action must be status, diff, log or branches")),
             };
             Ok(Prepared { call: Call::Git { dir, query }, approval: None })
+        }
+        "git_init" => {
+            let dir = git_write_dir(env, input)?;
+            Ok(Prepared { call: Call::GitInit { dir }, approval: Some(approval_info("Create a git repository".to_string(), None)) })
+        }
+        "git_publish" => {
+            let dir = git_write_dir(env, input)?;
+            let name = github::check_repo_name(&str_arg(input, "name")?)?;
+            let private = match input.get("visibility").and_then(|v| v.as_str()) {
+                None | Some("private") => true,
+                Some("public") => false,
+                Some(_) => return Err(err(ErrorCode::EParse, "visibility must be \"private\" or \"public\"")),
+            };
+            let description = github::check_description(input.get("description").and_then(|d| d.as_str()).unwrap_or(""))?;
+            Ok(Prepared { call: Call::GitPublish { dir, owner: String::new(), name, private, description, fingerprint: String::new() }, approval: Some(approval_info("Publish to GitHub".to_string(), None)) })
         }
         "git_commit" | "git_branch" => {
             let dir = git_write_dir(env, input)?;
@@ -1390,6 +1443,64 @@ pub async fn execute(env: &ToolEnv<'_>, call: Call) -> CmdResult<ToolOutput> {
                     Ok(ToolOutput { text, is_error: true })
                 }
                 Err(er) => {
+                    let _ = audit_failure(env, AuditAction::AgentGit, &er, |e| e.reason = Some(reason.clone()));
+                    Err(er)
+                }
+            }
+        }
+        Call::GitInit { dir } => {
+            let reason = format!("git_init {}", display_path(&dir));
+            audit(env, AuditAction::AgentGit, |e| {
+                e.reason = Some(reason.clone());
+                e.message = Some(format!("intent (session {})", env.session_id));
+            })?;
+            match git::init(&dir).await {
+                Ok(text) => {
+                    audit(env, AuditAction::AgentGit, |e| {
+                        e.reason = Some(reason.clone());
+                        e.message = Some(text.clone());
+                    })?;
+                    ok(text)
+                }
+                Err(er) => {
+                    let _ = audit_failure(env, AuditAction::AgentGit, &er, |e| e.reason = Some(reason.clone()));
+                    Err(er)
+                }
+            }
+        }
+        Call::GitPublish { dir, owner, name, private, description, fingerprint } => {
+            if fingerprint.is_empty() || owner.is_empty() {
+                return Err(err(ErrorCode::EInvalidState, "the publication was not reviewed; nothing was created"));
+            }
+            let Some(key) = env.github_key.filter(|k| !k.trim().is_empty()) else {
+                return Err(err(ErrorCode::EConfig, "no GitHub token is configured; add one in Settings"));
+            };
+            let (api, remote) = env.github_bases.unwrap_or((github::API_BASE, github::GIT_BASE));
+            let reason = format!("git_publish {owner}/{name} ({})", if private { "private" } else { "PUBLIC" });
+            audit(env, AuditAction::AgentGit, |e| {
+                e.reason = Some(reason.clone());
+                e.message = Some(format!("intent (session {})", env.session_id));
+            })?;
+            let rq = git::PublishRequest { owner: &owner, name: &name, private, description: &description, git_base: remote };
+            match git::publish(&dir, &rq, &fingerprint, api, key).await {
+                Ok(Some(text)) => {
+                    audit(env, AuditAction::AgentGit, |e| {
+                        e.reason = Some(reason.clone());
+                        e.message = Some(text.clone());
+                    })?;
+                    ok(text)
+                }
+                Ok(None) => {
+                    let text = "the repository changed since the publication was approved; nothing was created".to_string();
+                    audit(env, AuditAction::AgentGit, |e| {
+                        e.reason = Some(reason.clone());
+                        e.result = AuditResult::Error;
+                        e.message = Some(text.clone());
+                    })?;
+                    Ok(ToolOutput { text, is_error: true })
+                }
+                Err(er) => {
+                    let er = crate::error::redact_error(crate::error::redact_error(er, Some(key)), Some(&github::basic_credentials(key)));
                     let _ = audit_failure(env, AuditAction::AgentGit, &er, |e| e.reason = Some(reason.clone()));
                     Err(er)
                 }

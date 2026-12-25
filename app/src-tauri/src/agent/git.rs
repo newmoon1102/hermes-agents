@@ -83,7 +83,7 @@ struct Out {
     cut: bool,
 }
 
-fn command(dir: &Path, args: &[&str], index: Option<&Path>) -> Command {
+fn command(dir: &Path, args: &[&str], index: Option<&Path>, extra_env: &[(&str, String)]) -> Command {
     let mut c = Command::new("git");
     c.args([
         "--no-pager",
@@ -102,6 +102,9 @@ fn command(dir: &Path, args: &[&str], index: Option<&Path>) -> Command {
     c.env("GIT_TERMINAL_PROMPT", "0").env("GIT_OPTIONAL_LOCKS", "0").env("GIT_PAGER", "cat").env("LC_ALL", "C");
     if let Some(i) = index {
         c.env("GIT_INDEX_FILE", i);
+    }
+    for (k, v) in extra_env {
+        c.env(k, v);
     }
     #[cfg(windows)]
     c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
@@ -144,7 +147,11 @@ async fn run_with_index(dir: &Path, args: &[&str], index: Option<&Path>) -> CmdR
 }
 
 async fn run_timeout(dir: &Path, args: &[&str], index: Option<&Path>, timeout: Duration) -> CmdResult<Option<Out>> {
-    let mut c = command(dir, args, index);
+    run_env(dir, args, index, timeout, &[]).await
+}
+
+async fn run_env(dir: &Path, args: &[&str], index: Option<&Path>, timeout: Duration, extra_env: &[(&str, String)]) -> CmdResult<Option<Out>> {
+    let mut c = command(dir, args, index, extra_env);
     let child = match spawn(&mut c) {
         Ok(ch) => ch,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -713,6 +720,164 @@ pub async fn create_branch(dir: &Path, raw_name: &str, switch: bool) -> CmdResul
         return Err(git_failed(&o));
     }
     Ok(format!("created branch {}{}", plan.name, if plan.switch { " and switched to it" } else { "" }))
+}
+
+// ---------------------------------------------------------------- writing: first repository and first push
+
+const PUSH_TIMEOUT: Duration = Duration::from_secs(120);
+const MAX_PUBLISH_LISTED: usize = 100;
+
+async fn empty_dir() -> CmdResult<tempfile::TempDir> {
+    tempfile::tempdir().map_err(|e| err(ErrorCode::EIo, format!("create a temporary folder: {e}")))
+}
+
+/// What the user is asked to approve for `git init`.
+pub async fn plan_init(dir: &Path) -> CmdResult<String> {
+    match inside_repo(dir).await? {
+        None => Err(not_installed()),
+        Some(true) => Err(err(ErrorCode::EInvalidState, "this folder is already inside a git repository")),
+        Some(false) => Ok(format!(
+            "folder: {}\nCreates a new, empty git repository here: branch main, no commit, no remote, no hooks. No file is added or changed. Nothing is sent anywhere.",
+            display(dir)
+        )),
+    }
+}
+
+fn display(p: &Path) -> String {
+    crate::fs_guard::display_path(p)
+}
+
+pub async fn init(dir: &Path) -> CmdResult<String> {
+    plan_init(dir).await?;
+    let template = empty_dir().await?;
+    let t = format!("--template={}", template.path().display());
+    let o = run_timeout(dir, &["init", "-q", t.as_str()], None, WRITE_TIMEOUT).await?.ok_or_else(not_installed)?;
+    if !o.ok {
+        return Err(git_failed(&o));
+    }
+    // `init -b` needs a recent git; pointing HEAD of an empty repository at main works with any.
+    let h = run_timeout(dir, &["symbolic-ref", "HEAD", "refs/heads/main"], None, WRITE_TIMEOUT).await?.ok_or_else(not_installed)?;
+    if !h.ok {
+        return Err(git_failed(&h));
+    }
+    Ok(format!("created an empty git repository in {} (branch main)", display(dir)))
+}
+
+/// What the user is asked to approve for the first publication, and a fingerprint it must still match when it runs.
+#[derive(Debug, Clone)]
+pub struct PublishPlan {
+    pub summary: String,
+    pub card: String,
+    pub fingerprint: String,
+}
+
+pub struct PublishRequest<'a> {
+    pub owner: &'a str,
+    pub name: &'a str,
+    pub private: bool,
+    pub description: &'a str,
+    /// `https://github.com` (a test passes a folder).
+    pub git_base: &'a str,
+}
+
+pub async fn plan_publish(dir: &Path, rq: &PublishRequest<'_>) -> CmdResult<PublishPlan> {
+    let st = repo_state(dir).await?;
+    clean_checks(&st)?;
+    let Some(branch) = st.branch.clone() else {
+        return Err(err(ErrorCode::EInvalidState, "HEAD is detached: publish a branch (create one with git_branch first)"));
+    };
+    let Some(head) = st.head.clone() else {
+        return Err(err(ErrorCode::EInvalidState, "the repository has no commits yet: commit first (git_commit)"));
+    };
+    let remotes = run(dir, &["remote"]).await?.ok_or_else(not_installed)?;
+    if !remotes.ok {
+        return Err(git_failed(&remotes));
+    }
+    if !remotes.stdout.trim().is_empty() {
+        return Err(err(ErrorCode::EInvalidState, format!("this repository already has a remote ({}): publishing only creates a new repository and pushes to it once", remotes.stdout.split_whitespace().collect::<Vec<_>>().join(", "))));
+    }
+    let ls = run(dir, &["ls-tree", "-r", "-z", "--name-only", "HEAD"]).await?.ok_or_else(not_installed)?;
+    if !ls.ok {
+        return Err(git_failed(&ls));
+    }
+    if ls.cut {
+        return Err(err(ErrorCode::ELimit, "the repository has too many files to review before publishing"));
+    }
+    let files: Vec<&str> = ls.stdout.split('\0').filter(|f| !f.is_empty()).collect();
+    if files.is_empty() {
+        return Err(err(ErrorCode::EInvalidState, "the last commit has no files"));
+    }
+    let secrets: Vec<&&str> = files.iter().filter(|f| is_secret_path(Path::new(f))).collect();
+    if !secrets.is_empty() {
+        let shown: Vec<&str> = secrets.iter().take(5).map(|f| **f).collect();
+        return Err(err(ErrorCode::EDenied, format!("the last commit contains files that look like secrets ({}); remove them from the history yourself before publishing", shown.join(", "))));
+    }
+    // Uncommitted work is not published; say so.
+    let idx = index_copy(dir).await?.ok_or_else(not_installed)?;
+    let s = run_with_index(dir, &["status", "--porcelain=v1", "-z", "--untracked-files=no"], Some(&idx.file)).await?.ok_or_else(not_installed)?;
+    let dirty = if s.ok { s.stdout.split('\0').filter(|l| !l.is_empty()).count() } else { 0 };
+    let commits = run(dir, &["rev-list", "--count", "HEAD"]).await?.ok_or_else(not_installed)?;
+
+    let mut card = format!(
+        "new repository: {}/{}\nvisibility: {}\n{}branch pushed: {branch} (HEAD {}, {} commit(s), {} file(s))\nwhere: {}/{}/{}.git\n",
+        rq.owner,
+        rq.name,
+        if rq.private { "PRIVATE (only you)" } else { "PUBLIC: ANYONE on the internet can read it" },
+        if rq.description.is_empty() { String::new() } else { format!("description: {}\n", rq.description) },
+        short(&head),
+        commits.stdout.trim(),
+        files.len(),
+        rq.git_base.trim_end_matches('/'),
+        rq.owner,
+        rq.name,
+    );
+    if dirty > 0 {
+        card.push_str(&format!("{dirty} uncommitted change(s) are NOT published.\n"));
+    }
+    card.push_str("\nThis creates the repository on GitHub, then pushes this branch once (no force). It never touches an existing repository. The token is not stored in the repository's settings.\n\nFiles that will be published:\n");
+    for f in files.iter().take(MAX_PUBLISH_LISTED) {
+        card.push_str(&format!("  {f}\n"));
+    }
+    if files.len() > MAX_PUBLISH_LISTED {
+        card.push_str(&format!("  ... and {} more\n", files.len() - MAX_PUBLISH_LISTED));
+    }
+    let fingerprint = crate::util::sha256_hex(format!("{head}\0{}\0{}\0{}\0{}\0{}", rq.owner, rq.name, rq.private, rq.description, files.join("\0")).as_bytes());
+    Ok(PublishPlan { summary: format!("Create {} repository {}/{} and push {branch}", if rq.private { "private" } else { "PUBLIC" }, rq.owner, rq.name), card, fingerprint })
+}
+
+/// Create the repository, add it as `origin` and push the branch once. `Ok(None)`: the repository changed since the
+/// approval (nothing was created). The token reaches git only through the environment of that one process.
+pub async fn publish(dir: &Path, rq: &PublishRequest<'_>, fingerprint: &str, api_base: &str, token: &str) -> CmdResult<Option<String>> {
+    let plan = plan_publish(dir, rq).await?;
+    if plan.fingerprint != fingerprint {
+        return Ok(None);
+    }
+    let st = repo_state(dir).await?;
+    let branch = st.branch.unwrap_or_default();
+    let owner = super::github::create_repo(api_base, token, rq.name, rq.private, rq.description).await?;
+    if owner != rq.owner {
+        return Err(err(ErrorCode::EProtocol, format!("GitHub created the repository under '{owner}', not '{}': nothing was pushed", rq.owner)));
+    }
+    let url = format!("{}/{}/{}.git", rq.git_base.trim_end_matches('/'), owner, rq.name);
+    let secret = super::github::basic_credentials(token);
+    let clean = |s: &str| crate::error::redact(&crate::error::redact(s, Some(token)), Some(&secret));
+    let created = format!("the repository {owner}/{} was created on GitHub, but ", rq.name);
+    let a = run_timeout(dir, &["remote", "add", "origin", url.as_str()], None, WRITE_TIMEOUT).await?.ok_or_else(not_installed)?;
+    if !a.ok {
+        return Err(err(ErrorCode::EShell, format!("{created}adding the remote failed: {}", clean(a.stderr.trim()))));
+    }
+    let hooks = empty_dir().await?;
+    let hooks_arg = format!("core.hooksPath={}", hooks.path().display());
+    let refspec = format!("refs/heads/{branch}:refs/heads/{branch}");
+    let header = format!("Authorization: Basic {secret}");
+    let envs = [("GIT_CONFIG_COUNT", "1".to_string()), ("GIT_CONFIG_KEY_0", "http.extraHeader".to_string()), ("GIT_CONFIG_VALUE_0", header)];
+    let args = ["-c", hooks_arg.as_str(), "-c", "credential.helper=", "-c", "http.followRedirects=false", "push", "--set-upstream", "origin", refspec.as_str()];
+    let p = run_env(dir, &args, None, PUSH_TIMEOUT, &envs).await?.ok_or_else(not_installed)?;
+    if !p.ok {
+        let why: String = clean(p.stderr.trim()).chars().take(300).collect();
+        return Err(err(ErrorCode::EShell, format!("{created}the push failed ({why}); the remote 'origin' is set, so you can run `git push -u origin {branch}` yourself")));
+    }
+    Ok(Some(format!("published branch {branch} to {}/{}/{} ({}); remote origin is set", rq.git_base.trim_end_matches('/'), owner, rq.name, if rq.private { "private" } else { "PUBLIC" })))
 }
 
 // ---------------------------------------------------------------- entry points

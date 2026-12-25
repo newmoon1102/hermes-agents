@@ -256,6 +256,7 @@ impl TaskHost for Host {
             brave_key: None,
             brave_base: None,
             github_key: None,
+            github_bases: None,
             proposals: Arc::new(NoProposals),
         })
     }

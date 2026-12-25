@@ -89,6 +89,7 @@ impl F {
             brave_key: None,
             brave_base: None,
             github_key: None,
+            github_bases: None,
             proposals: &NoProposals,
         }
     }
@@ -374,11 +375,11 @@ async fn bad_branch_names_and_states_are_refused() {
 async fn availability_follows_the_kind_of_run_and_the_task_permission() {
     let s = default_settings();
     let offered = |kind: RunKind| -> Vec<String> { tools::tool_schemas(kind, &s).iter().map(|t| t["name"].as_str().unwrap().to_string()).filter(|n| n.starts_with("git_")).collect() };
-    assert_eq!(offered(RunKind::Interactive), ["git_info", "git_commit", "git_branch"]);
+    assert_eq!(offered(RunKind::Interactive), ["git_info", "git_commit", "git_init", "git_branch"]);
     assert_eq!(offered(RunKind::Scheduled), ["git_info"], "a scheduled run has nobody to approve");
     assert_eq!(offered(RunKind::Task(TaskPermission::ReadOnly)), ["git_info"]);
-    assert_eq!(offered(RunKind::Task(TaskPermission::Edit)), ["git_info", "git_commit", "git_branch"]);
-    assert_eq!(offered(RunKind::Task(TaskPermission::EditAndRun)), ["git_info", "git_commit", "git_branch"]);
+    assert_eq!(offered(RunKind::Task(TaskPermission::Edit)), ["git_info", "git_commit", "git_init", "git_branch"]);
+    assert_eq!(offered(RunKind::Task(TaskPermission::EditAndRun)), ["git_info", "git_commit", "git_init", "git_branch"]);
     for kind in [RunKind::Scheduled, RunKind::Task(TaskPermission::ReadOnly)] {
         let f = fixture();
         let e = tools::prepare_call(&f.env(kind), "git_commit", &json!({"files": ["a"], "message": "m"})).await.err().unwrap();

@@ -213,6 +213,7 @@ async fn fixture(route: impl Fn(&Value) -> Reply + Send + Sync + 'static) -> Fix
         brave_key: None,
         brave_base: None,
         github_key: None,
+        github_bases: None,
         proposals: std::sync::Arc::new(hermes_companion_lib::agent::NoProposals),
     };
     Fix { _tmp: tmp, root, env, sessions, approvals, sink, mock }

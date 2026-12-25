@@ -136,6 +136,7 @@ impl TaskHost for Host {
             brave_key: None,
             brave_base: None,
             github_key: None,
+            github_bases: None,
             proposals: Arc::new(NoProposals),
         })
     }
@@ -621,7 +622,7 @@ async fn stopping_kills_a_running_command() {
 async fn the_permission_decides_the_tools() {
     let f = fixture().await;
     let read = ["list_dir", "read_file", "search_files", "glob_files", "skill_view", "todo_write", "git_info", "ask_user", "propose_change"];
-    let edit = ["write_file", "edit_file", "multi_edit", "git_commit", "git_branch"];
+    let edit = ["write_file", "edit_file", "multi_edit", "git_commit", "git_init", "git_branch"];
     let cases: [(&str, TaskPermission, Vec<&str>); 3] =
         [("ro", ReadOnly, read.to_vec()), ("ed", Edit, [&read[..], &edit].concat()), ("er", EditAndRun, [&read[..], &edit, &["run_command"]].concat())];
     for (title, permission, expected) in cases {

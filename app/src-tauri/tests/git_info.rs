@@ -92,6 +92,7 @@ impl F {
             brave_key: None,
             brave_base: None,
             github_key: None,
+            github_bases: None,
             proposals: &NoProposals,
         };
         let p = tools::prepare(&env, "git_info", &input).map_err(|e| format!("{:?}: {}", e.code, e.message))?;

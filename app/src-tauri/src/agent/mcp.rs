@@ -46,7 +46,7 @@ pub fn refuse_tool(name: &str, allow_writes: bool) -> Option<String> {
         return Some("the tool name must be 1..64 letters, digits, '_' or '-'".to_string());
     }
     let lower = name.to_ascii_lowercase();
-    if ["delete", "remove", "push", "merge", "force", "archive"].iter().any(|w| lower.contains(w)) {
+    if ["delete", "remove", "push", "merge", "force", "archive", "create_or_update", "upload"].iter().any(|w| lower.contains(w)) {
         return Some(format!("'{name}' deletes, pushes or merges, which this app never does through GitHub"));
     }
     let is_read = ["get_", "list_", "search_"].iter().any(|p| lower.starts_with(p));
@@ -302,7 +302,7 @@ mod tests {
             assert!(refuse_tool(n, false).is_some(), "{n}");
             assert_eq!(refuse_tool(n, true), None, "{n}");
         }
-        for n in ["delete_file", "push_files", "merge_pull_request", "force_x", "remove_label", "archive_repo", "Delete_File"] {
+        for n in ["delete_file", "push_files", "merge_pull_request", "force_x", "remove_label", "archive_repo", "Delete_File", "create_or_update_file", "upload_x"] {
             assert!(refuse_tool(n, true).is_some(), "{n}");
         }
         for n in ["", "a b", "../x", &"x".repeat(65), "get/issue"] {

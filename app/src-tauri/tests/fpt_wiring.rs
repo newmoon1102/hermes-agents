@@ -209,6 +209,7 @@ fn env_of(st: &AppState, port: u16, settings: AppSettings, lookup: impl FnOnce(S
         brave_key: None,
         brave_base: None,
         github_key: None,
+        github_bases: None,
         proposals: Arc::new(NoProposals),
     })
 }

@@ -241,6 +241,7 @@ pub fn launch_scheduled(app: &AppHandle, s: &Schedule) -> CmdResult<ScheduledRun
         brave_key: None,
         brave_base: None,
         github_key: None,
+        github_bases: None,
         proposals: std::sync::Arc::new(crate::agent::NoProposals),
     };
     let params = RunParams { attachments: Vec::new(), run_id: run_id.clone(), session_id: session_id.clone(), kind: RunKind::Scheduled, text: s.prompt.clone(), model, invoked_skill: None };
