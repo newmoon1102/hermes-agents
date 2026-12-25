@@ -636,9 +636,9 @@ async fn r1_f4_archive_failure_means_nothing_is_cleared() {
 
 #[tokio::test]
 async fn r1_f5_compaction_keeps_the_session_title() {
-    use hermes_companion_lib::store::sessions::FileSessionStore;
+    use hermes_companion_lib::store::sessions::SqliteSessionStore;
     let mut f = fixture(compaction_replies(), vec![]).await;
-    let store = Arc::new(FileSessionStore::new(&f.home, Arc::new(chrono::Local::now)));
+    let store = Arc::new(SqliteSessionStore::new(&f.home, Arc::new(chrono::Local::now)));
     store.save(SESSION, "seed", "claude-opus-5-5", &seed(2)).unwrap();
     assert_eq!(store.get(SESSION).unwrap().unwrap().title, "topic A: please inspect things");
     f.env.sessions = store.clone();

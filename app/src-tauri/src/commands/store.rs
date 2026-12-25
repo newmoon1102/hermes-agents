@@ -39,18 +39,18 @@ fn refuse_while_running(state: &AppState, session_id: &str) -> CmdResult<()> {
 pub async fn session_rename(state: State<'_, AppState>, session_id: String, title: String) -> Result<SessionSummary, CommandError> {
     refuse_while_running(&state, &session_id)?;
     let s = state.sessions.rename(&session_id, &title)?;
-    let path = state.agent_home.join("sessions").join(format!("{}.json", s.id));
+    let path = state.sessions.db_path();
     audit_user_edit(&state, &path, &s.title, format!("chat {} renamed", s.id))?;
     Ok(s)
 }
 
-/// "Delete" of a chat: it leaves the lists but its file stays on disk (the app never deletes files).
+/// "Delete" of a chat: it leaves the lists but its data stays in the database (the app never deletes data).
 #[tauri::command]
 pub async fn session_archive(state: State<'_, AppState>, session_id: String) -> Result<(), CommandError> {
     refuse_while_running(&state, &session_id)?;
     state.sessions.archive(&session_id)?;
-    let path = state.agent_home.join("sessions").join(format!("{session_id}.json"));
-    audit_user_edit(&state, &path, "archived", format!("chat {session_id} removed from the lists (file kept)"))?;
+    let path = state.sessions.db_path();
+    audit_user_edit(&state, &path, "archived", format!("chat {session_id} removed from the lists (data kept)"))?;
     Ok(())
 }
 

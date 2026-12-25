@@ -6,7 +6,7 @@ use crate::agent::RunHandle;
 use crate::scheduler::SchedulerGate;
 use crate::store::memory::FileMemoryStore;
 use crate::store::schedules::ScheduleStore;
-use crate::store::sessions::FileSessionStore;
+use crate::store::sessions::SqliteSessionStore;
 use crate::store::skills::FileSkillStore;
 use crate::tasks::{TaskControl, TaskStore};
 use crate::model::AppSettings;
@@ -29,7 +29,7 @@ pub struct AppState {
     pub audit: Arc<AuditLog>,
     pub proposals: Mutex<ProposalService>,
     pub runs: Arc<Mutex<HashMap<String, RunHandle>>>,
-    pub sessions: Arc<FileSessionStore>,
+    pub sessions: Arc<SqliteSessionStore>,
     pub memory: Arc<FileMemoryStore>,
     pub skills: Arc<FileSkillStore>,
     pub schedules: Arc<ScheduleStore>,
@@ -64,7 +64,7 @@ impl AppState {
             audit,
             proposals: Mutex::new(proposals),
             runs: Arc::new(Mutex::new(HashMap::new())),
-            sessions: Arc::new(FileSessionStore::new(agent_home.clone(), clock.clone())),
+            sessions: Arc::new(SqliteSessionStore::new(agent_home.clone(), clock.clone())),
             memory: Arc::new(FileMemoryStore::new(agent_home.clone(), clock.clone())),
             skills: Arc::new(FileSkillStore::new(agent_home.clone(), clock.clone())),
             schedules: Arc::new(ScheduleStore::new(agent_home.clone(), clock.clone())),

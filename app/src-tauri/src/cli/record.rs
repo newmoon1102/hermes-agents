@@ -6,7 +6,7 @@ use super::spawn::{is_valid_cli_session_id, run_cli, CliOutcome, CliRun};
 use crate::agent::{AgentEvent, AgentSink, RunKind, TASK_SESSION_PREFIX};
 use crate::audit::AuditLog;
 use crate::model::*;
-use crate::store::sessions::FileSessionStore;
+use crate::store::sessions::SqliteSessionStore;
 use crate::util::Clock;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
@@ -22,7 +22,7 @@ pub const AUDIT_REASON: &str = "observed from Claude Code CLI; not gated by the 
 /// What the recorder needs from the app.
 #[derive(Clone)]
 pub struct CliEnv {
-    pub sessions: Arc<FileSessionStore>,
+    pub sessions: Arc<SqliteSessionStore>,
     pub audit: Arc<AuditLog>,
     pub clock: Clock,
 }

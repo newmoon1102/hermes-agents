@@ -1,10 +1,13 @@
-//! `sessions/<id>.json`: `SessionFile` with the Anthropic messages exactly as exchanged.
+//! Sessions live in one SQLite file, `<agent home>/hermes.db`: a `sessions` row per chat and a `messages` row per
+//! message (the Anthropic message exactly as exchanged, as JSON). A save writes only the messages that changed.
+//! Nothing is ever deleted: a chat is hidden with `archived`, and messages that a compaction drops are marked
+//! `live = 0` (the app never deletes data). The old `sessions/<id>.json` files are imported once and left in place.
 
-use super::{ensure_dir, read_text_opt, write_file};
 use crate::agent::{validate_session_id, SessionStore};
 use crate::error::{err, CmdResult};
 use crate::model::*;
-use crate::util::Clock;
+use crate::util::{sha256_hex, Clock};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -36,10 +39,338 @@ pub struct SessionFile {
     pub archived: bool,
 }
 
-pub struct FileSessionStore {
-    dir: PathBuf,
+
+
+/// The database file inside the agent home.
+pub const DB_FILE: &str = "hermes.db";
+
+pub struct SqliteSessionStore {
+    home: PathBuf,
     clock: Clock,
-    lock: Mutex<()>,
+    /// Opened (and the old JSON files imported) on first use, so a database problem is an error of that call.
+    db: Mutex<Option<Connection>>,
+}
+
+const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS sessions (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    model TEXT NOT NULL,
+    cli_session_id TEXT,
+    todos TEXT NOT NULL DEFAULT '[]',
+    title_custom INTEGER NOT NULL DEFAULT 0,
+    archived INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS messages (
+    session_id TEXT NOT NULL REFERENCES sessions(id),
+    idx INTEGER NOT NULL,
+    content TEXT NOT NULL,
+    hash TEXT NOT NULL,
+    live INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (session_id, idx)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS imported_files (
+    name TEXT PRIMARY KEY,
+    sha256 TEXT NOT NULL,
+    imported_at TEXT NOT NULL
+);
+";
+
+fn db_err(what: &str, e: rusqlite::Error) -> CommandError {
+    err(ErrorCode::EIo, format!("{what}: {e}"))
+}
+
+/// Session columns without the messages.
+struct Meta {
+    id: String,
+    title: String,
+    created_at: String,
+    updated_at: String,
+    model: String,
+    cli_session_id: Option<String>,
+    todos: Vec<TodoItem>,
+    title_custom: bool,
+    archived: bool,
+}
+
+const META_COLS: &str = "id, title, created_at, updated_at, model, cli_session_id, todos, title_custom, archived";
+
+fn read_meta(r: &rusqlite::Row<'_>) -> rusqlite::Result<Meta> {
+    let todos: String = r.get(6)?;
+    Ok(Meta {
+        id: r.get(0)?,
+        title: r.get(1)?,
+        created_at: r.get(2)?,
+        updated_at: r.get(3)?,
+        model: r.get(4)?,
+        cli_session_id: r.get(5)?,
+        todos: serde_json::from_str(&todos).unwrap_or_default(),
+        title_custom: r.get::<_, i64>(7)? != 0,
+        archived: r.get::<_, i64>(8)? != 0,
+    })
+}
+
+fn meta_of(conn: &Connection, id: &str) -> CmdResult<Option<Meta>> {
+    conn.query_row(&format!("SELECT {META_COLS} FROM sessions WHERE id = ?1"), [id], read_meta)
+        .optional()
+        .map_err(|e| db_err("read session", e))
+}
+
+fn count_live(conn: &Connection, id: &str) -> CmdResult<u32> {
+    conn.query_row("SELECT COUNT(*) FROM messages WHERE session_id = ?1 AND live = 1", [id], |r| r.get::<_, i64>(0))
+        .map(|n| n as u32)
+        .map_err(|e| db_err("count messages", e))
+}
+
+/// Make the stored messages of `id` equal to `messages`: write what changed, hide what is gone. Never deletes.
+fn sync_messages(tx: &rusqlite::Transaction<'_>, id: &str, messages: &[Value]) -> CmdResult<()> {
+    let mut stored: HashMap<i64, (String, bool)> = HashMap::new();
+    {
+        let mut q = tx.prepare("SELECT idx, hash, live FROM messages WHERE session_id = ?1").map_err(|e| db_err("read messages", e))?;
+        let rows = q.query_map([id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)? != 0))).map_err(|e| db_err("read messages", e))?;
+        for row in rows {
+            let (i, h, live) = row.map_err(|e| db_err("read messages", e))?;
+            stored.insert(i, (h, live));
+        }
+    }
+    let mut up = tx
+        .prepare(
+            "INSERT INTO messages (session_id, idx, content, hash, live) VALUES (?1, ?2, ?3, ?4, 1)
+             ON CONFLICT(session_id, idx) DO UPDATE SET content = excluded.content, hash = excluded.hash, live = 1",
+        )
+        .map_err(|e| db_err("write messages", e))?;
+    for (i, m) in messages.iter().enumerate() {
+        let text = serde_json::to_string(m).map_err(|e| err(ErrorCode::EIo, format!("serialize message: {e}")))?;
+        let hash = sha256_hex(text.as_bytes());
+        if matches!(stored.get(&(i as i64)), Some((h, true)) if *h == hash) {
+            continue;
+        }
+        up.execute(params![id, i as i64, text, hash]).map_err(|e| db_err("write message", e))?;
+    }
+    let keep = messages.len() as i64;
+    tx.execute("UPDATE messages SET live = 0 WHERE session_id = ?1 AND idx >= ?2 AND live = 1", params![id, keep]).map_err(|e| db_err("hide messages", e))?;
+    Ok(())
+}
+
+/// Import `<home>/sessions/<id>.json` files that were not imported yet. The files stay where they are.
+/// A file that does not parse is skipped (and tried again next start); a session already in the database wins.
+fn import_legacy(conn: &mut Connection, home: &std::path::Path, now: &str) -> CmdResult<()> {
+    let Ok(rd) = std::fs::read_dir(home.join("sessions")) else { return Ok(()) };
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        let Some(id) = name.strip_suffix(".json") else { continue };
+        if validate_session_id(id).is_err() {
+            continue;
+        }
+        let done: Option<String> = conn.query_row("SELECT name FROM imported_files WHERE name = ?1", [&name], |r| r.get(0)).optional().map_err(|e| db_err("read import log", e))?;
+        if done.is_some() {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(e.path()) else { continue };
+        let Ok(f) = serde_json::from_slice::<SessionFile>(&bytes) else { continue };
+        if f.id != id {
+            continue;
+        }
+        let tx = conn.transaction().map_err(|e| db_err("import sessions", e))?;
+        let exists: bool = tx.query_row("SELECT COUNT(*) FROM sessions WHERE id = ?1", [id], |r| r.get::<_, i64>(0)).map_err(|e| db_err("import sessions", e))? > 0;
+        if !exists {
+            let todos = serde_json::to_string(&f.todos).unwrap_or_else(|_| "[]".into());
+            tx.execute(
+                "INSERT INTO sessions (id, title, created_at, updated_at, model, cli_session_id, todos, title_custom, archived) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+                params![f.id, f.title, f.created_at, f.updated_at, f.model, f.cli_session_id, todos, f.title_custom as i64, f.archived as i64],
+            )
+            .map_err(|e| db_err("import session", e))?;
+            sync_messages(&tx, id, &f.messages)?;
+        }
+        tx.execute("INSERT INTO imported_files (name, sha256, imported_at) VALUES (?1, ?2, ?3)", params![name, sha256_hex(&bytes), now]).map_err(|e| db_err("write import log", e))?;
+        tx.commit().map_err(|e| db_err("import sessions", e))?;
+    }
+    Ok(())
+}
+
+impl SqliteSessionStore {
+    pub fn new(agent_home: impl Into<PathBuf>, clock: Clock) -> Self {
+        SqliteSessionStore { home: agent_home.into(), clock, db: Mutex::new(None) }
+    }
+
+    /// Path of the database file.
+    pub fn db_path(&self) -> PathBuf {
+        self.home.join(DB_FILE)
+    }
+
+    fn open(&self) -> CmdResult<Connection> {
+        std::fs::create_dir_all(&self.home).map_err(|e| CommandError::io("create the data folder", &e))?;
+        let mut conn = Connection::open(self.db_path()).map_err(|e| db_err("open the database", e))?;
+        conn.busy_timeout(std::time::Duration::from_secs(5)).map_err(|e| db_err("open the database", e))?;
+        // WAL with FULL sync: a finished save survives a crash or a power cut.
+        conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON;").map_err(|e| db_err("set up the database", e))?;
+        conn.execute_batch(SCHEMA).map_err(|e| db_err("set up the database", e))?;
+        import_legacy(&mut conn, &self.home, &crate::util::rfc3339(&(self.clock)()))?;
+        Ok(conn)
+    }
+
+    fn with<T>(&self, f: impl FnOnce(&mut Connection) -> CmdResult<T>) -> CmdResult<T> {
+        let mut g = self.db.lock().unwrap_or_else(|p| p.into_inner());
+        if g.is_none() {
+            *g = Some(self.open()?);
+        }
+        f(g.as_mut().expect("opened above"))
+    }
+
+    fn now(&self) -> String {
+        crate::util::rfc3339(&(self.clock)())
+    }
+
+    /// The whole session. `Ok(None)` when it does not exist.
+    pub fn get(&self, id: &str) -> CmdResult<Option<SessionFile>> {
+        validate_session_id(id)?;
+        self.with(|conn| {
+            let Some(m) = meta_of(conn, id)? else { return Ok(None) };
+            let mut q = conn.prepare("SELECT content FROM messages WHERE session_id = ?1 AND live = 1 ORDER BY idx").map_err(|e| db_err("read messages", e))?;
+            let rows = q.query_map([id], |r| r.get::<_, String>(0)).map_err(|e| db_err("read messages", e))?;
+            let mut messages = Vec::new();
+            for row in rows {
+                let text = row.map_err(|e| db_err("read messages", e))?;
+                messages.push(serde_json::from_str::<Value>(&text).map_err(|e| err(ErrorCode::EParse, format!("a message of session {id} is corrupt: {e}")))?);
+            }
+            Ok(Some(SessionFile {
+                id: m.id, title: m.title, created_at: m.created_at, updated_at: m.updated_at, model: m.model, messages,
+                cli_session_id: m.cli_session_id, todos: m.todos, title_custom: m.title_custom, archived: m.archived,
+            }))
+        })
+    }
+
+    /// Summaries of the chats that are not archived, newest first (one query; no messages are read).
+    pub fn list(&self) -> CmdResult<Vec<SessionSummary>> {
+        self.with(|conn| {
+            let mut q = conn
+                .prepare(
+                    "SELECT s.id, s.title, s.created_at, s.updated_at, s.model,
+                            (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id AND m.live = 1)
+                     FROM sessions s WHERE s.archived = 0",
+                )
+                .map_err(|e| db_err("list sessions", e))?;
+            let rows = q
+                .query_map([], |r| {
+                    Ok(SessionSummary { id: r.get(0)?, title: r.get(1)?, created_at: r.get(2)?, updated_at: r.get(3)?, model: r.get(4)?, message_count: r.get::<_, i64>(5)? as u32 })
+                })
+                .map_err(|e| db_err("list sessions", e))?;
+            let mut out: Vec<SessionSummary> = rows.collect::<Result<_, _>>().map_err(|e| db_err("list sessions", e))?;
+            let key = |s: &SessionSummary| chrono::DateTime::parse_from_rfc3339(&s.updated_at).map(|d| d.timestamp_millis()).unwrap_or(i64::MIN);
+            out.sort_by(|a, b| key(b).cmp(&key(a)).then_with(|| b.updated_at.cmp(&a.updated_at)));
+            Ok(out)
+        })
+    }
+}
+
+impl SessionStore for SqliteSessionStore {
+    fn load(&self, id: &str) -> CmdResult<Option<Vec<Value>>> {
+        Ok(self.get(id)?.map(|f| f.messages))
+    }
+
+    fn save(&self, id: &str, title: &str, model: &str, messages: &[Value]) -> CmdResult<()> {
+        self.save_with_cli(id, title, model, messages, None)
+    }
+
+    fn load_todos(&self, id: &str) -> CmdResult<Vec<TodoItem>> {
+        validate_session_id(id)?;
+        self.with(|conn| Ok(meta_of(conn, id)?.map(|m| m.todos).unwrap_or_default()))
+    }
+
+    fn save_todos(&self, id: &str, todos: &[TodoItem]) -> CmdResult<()> {
+        validate_session_id(id)?;
+        let json = serde_json::to_string(todos).map_err(|e| err(ErrorCode::EIo, format!("serialize todos: {e}")))?;
+        let now = self.now();
+        self.with(|conn| {
+            let n = conn.execute("UPDATE sessions SET todos = ?2, updated_at = ?3 WHERE id = ?1", params![id, json, now]).map_err(|e| db_err("save todos", e))?;
+            if n == 0 {
+                return Err(err(ErrorCode::ENotFound, "session does not exist"));
+            }
+            Ok(())
+        })
+    }
+}
+
+impl SqliteSessionStore {
+    /// Like `SessionStore::save`, plus the CLI conversation id. `None` keeps the id already stored (if any),
+    /// so an API-backend save never drops it.
+    pub fn save_with_cli(&self, id: &str, title: &str, model: &str, messages: &[Value], cli_session_id: Option<&str>) -> CmdResult<()> {
+        validate_session_id(id)?;
+        let now = self.now();
+        self.with(|conn| {
+            let existing = meta_of(conn, id)?;
+            let created_at = existing.as_ref().map(|f| f.created_at.clone()).unwrap_or_else(|| now.clone());
+            let (title_custom, archived) = existing.as_ref().map(|f| (f.title_custom, f.archived)).unwrap_or((false, false));
+            // After compaction the first message is the summary: the title keeps the one the chat already had.
+            let compacted = messages.first().map(|m| m.get("role").and_then(|r| r.as_str()) == Some("user") && is_summary_text(&user_text(&m["content"]))).unwrap_or(false);
+            let title_out = match (&existing, compacted) {
+                (Some(f), _) if f.title_custom && !f.title.trim().is_empty() => f.title.clone(),
+                (Some(f), true) if !f.title.trim().is_empty() => f.title.clone(),
+                _ => title_from(messages, title),
+            };
+            let cli = cli_session_id.map(|s| s.to_string()).or_else(|| existing.as_ref().and_then(|f| f.cli_session_id.clone()));
+            let todos = serde_json::to_string(&existing.map(|f| f.todos).unwrap_or_default()).unwrap_or_else(|_| "[]".into());
+            let tx = conn.transaction().map_err(|e| db_err("save session", e))?;
+            tx.execute(
+                "INSERT INTO sessions (id, title, created_at, updated_at, model, cli_session_id, todos, title_custom, archived)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)
+                 ON CONFLICT(id) DO UPDATE SET title = excluded.title, updated_at = excluded.updated_at, model = excluded.model, cli_session_id = excluded.cli_session_id",
+                params![id, title_out, created_at, now, model, cli, todos, title_custom as i64, archived as i64],
+            )
+            .map_err(|e| db_err("save session", e))?;
+            sync_messages(&tx, id, messages)?;
+            tx.commit().map_err(|e| db_err("save session", e))
+        })
+    }
+
+    /// Forget the stored CLI conversation id (a failed `--resume`): the next CLI run starts a new conversation.
+    /// Messages stay untouched. No-op when the session does not exist or has no id.
+    pub fn clear_cli_session_id(&self, id: &str) -> CmdResult<()> {
+        validate_session_id(id)?;
+        self.with(|conn| {
+            conn.execute("UPDATE sessions SET cli_session_id = NULL WHERE id = ?1", [id]).map_err(|e| db_err("clear the CLI conversation id", e))?;
+            Ok(())
+        })
+    }
+
+    /// A title the user typed: trimmed, one line, 1..=TITLE_MAX characters, no control characters.
+    pub fn clean_title(raw: &str) -> CmdResult<String> {
+        let t = raw.trim();
+        if t.is_empty() || t.chars().count() > TITLE_MAX || t.chars().any(|c| c.is_control()) {
+            return Err(err(ErrorCode::EInvalidState, format!("the title must be 1 to {TITLE_MAX} characters on one line")));
+        }
+        Ok(t.to_string())
+    }
+
+    /// Rename a chat. The messages and `updated_at` stay as they are; later saves keep this title.
+    pub fn rename(&self, id: &str, title: &str) -> CmdResult<SessionSummary> {
+        let title = Self::clean_title(title)?;
+        self.edit_meta(id, |t, c, _| {
+            *t = title.clone();
+            *c = true;
+        })
+    }
+
+    /// Take a chat out of the lists. Nothing is deleted; `session_get` still opens it.
+    pub fn archive(&self, id: &str) -> CmdResult<()> {
+        self.edit_meta(id, |_, _, a| *a = true).map(|_| ())
+    }
+
+    fn edit_meta(&self, id: &str, change: impl FnOnce(&mut String, &mut bool, &mut bool)) -> CmdResult<SessionSummary> {
+        validate_session_id(id)?;
+        self.with(|conn| {
+            let Some(mut m) = meta_of(conn, id)? else {
+                return Err(err(ErrorCode::ENotFound, "session not found"));
+            };
+            change(&mut m.title, &mut m.title_custom, &mut m.archived);
+            conn.execute("UPDATE sessions SET title = ?2, title_custom = ?3, archived = ?4 WHERE id = ?1", params![id, m.title, m.title_custom as i64, m.archived as i64])
+                .map_err(|e| db_err("edit session", e))?;
+            let n = count_live(conn, id)?;
+            Ok(SessionSummary { id: m.id, title: m.title, created_at: m.created_at, updated_at: m.updated_at, model: m.model, message_count: n })
+        })
+    }
 }
 
 fn user_text(content: &Value) -> String {
@@ -78,176 +409,6 @@ pub fn title_from(messages: &[Value], fallback: &str) -> String {
     if f.is_empty() { "New chat".to_string() } else { f }
 }
 
-impl FileSessionStore {
-    pub fn new(agent_home: impl Into<PathBuf>, clock: Clock) -> Self {
-        FileSessionStore { dir: agent_home.into().join("sessions"), clock, lock: Mutex::new(()) }
-    }
-
-    fn path(&self, id: &str) -> CmdResult<PathBuf> {
-        validate_session_id(id)?;
-        Ok(self.dir.join(format!("{id}.json")))
-    }
-
-    /// The whole file. `Ok(None)` when it does not exist; a corrupt file is `EParse` and is not touched.
-    pub fn get(&self, id: &str) -> CmdResult<Option<SessionFile>> {
-        let path = self.path(id)?;
-        let Some(text) = read_text_opt(&path)? else { return Ok(None) };
-        let f: SessionFile = serde_json::from_str(&text).map_err(|e| err(ErrorCode::EParse, format!("session file {id} is corrupt: {e}")))?;
-        if f.id != id {
-            return Err(err(ErrorCode::EParse, format!("session file {id} has a different id inside")));
-        }
-        Ok(Some(f))
-    }
-
-    /// Summaries of every readable session (corrupt or foreign files are skipped), newest first.
-    pub fn list(&self) -> CmdResult<Vec<SessionSummary>> {
-        let rd = match std::fs::read_dir(&self.dir) {
-            Ok(r) => r,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(e) => return Err(crate::model::CommandError::io("list sessions", &e)),
-        };
-        let mut out: Vec<SessionSummary> = Vec::new();
-        for e in rd.flatten() {
-            let name = e.file_name().to_string_lossy().to_string();
-            let Some(id) = name.strip_suffix(".json") else { continue };
-            if validate_session_id(id).is_err() {
-                continue;
-            }
-            if let Ok(Some(f)) = self.get(id) {
-                if f.archived {
-                    continue;
-                }
-                out.push(SessionSummary {
-                    id: f.id,
-                    title: f.title,
-                    created_at: f.created_at,
-                    updated_at: f.updated_at,
-                    model: f.model,
-                    message_count: f.messages.len() as u32,
-                });
-            }
-        }
-        let key = |s: &SessionSummary| chrono::DateTime::parse_from_rfc3339(&s.updated_at).map(|d| d.timestamp_millis()).unwrap_or(i64::MIN);
-        out.sort_by(|a, b| key(b).cmp(&key(a)).then_with(|| b.updated_at.cmp(&a.updated_at)));
-        Ok(out)
-    }
-}
-
-impl SessionStore for FileSessionStore {
-    fn load(&self, id: &str) -> CmdResult<Option<Vec<Value>>> {
-        let _g = self.lock.lock().unwrap_or_else(|p| p.into_inner());
-        Ok(self.get(id)?.map(|f| f.messages))
-    }
-
-    fn save(&self, id: &str, title: &str, model: &str, messages: &[Value]) -> CmdResult<()> {
-        self.save_with_cli(id, title, model, messages, None)
-    }
-
-    fn load_todos(&self, id: &str) -> CmdResult<Vec<TodoItem>> {
-        let _g = self.lock.lock().unwrap_or_else(|p| p.into_inner());
-        Ok(self.get(id)?.map(|f| f.todos).unwrap_or_default())
-    }
-
-    fn save_todos(&self, id: &str, todos: &[TodoItem]) -> CmdResult<()> {
-        let path = self.path(id)?;
-        let _g = self.lock.lock().unwrap_or_else(|p| p.into_inner());
-        let Some(mut f) = self.get(id)? else {
-            return Err(err(ErrorCode::ENotFound, "session does not exist"));
-        };
-        f.todos = todos.to_vec();
-        f.updated_at = crate::util::rfc3339(&(self.clock)());
-        let bytes = serde_json::to_vec_pretty(&f).map_err(|e| err(ErrorCode::EIo, format!("serialize session: {e}")))?;
-        write_file(&path, &bytes, false, &self.clock)
-    }
-}
-
-impl FileSessionStore {
-    /// Like `SessionStore::save`, plus the CLI conversation id. `None` keeps the id already stored (if any),
-    /// so an API-backend save never drops it.
-    pub fn save_with_cli(&self, id: &str, title: &str, model: &str, messages: &[Value], cli_session_id: Option<&str>) -> CmdResult<()> {
-        self.save_cli_inner(id, title, model, messages, cli_session_id, true)
-    }
-
-    /// Forget the stored CLI conversation id (a failed `--resume`): the next CLI run starts a new conversation.
-    /// Messages stay untouched. No-op when the session does not exist or has no id.
-    pub fn clear_cli_session_id(&self, id: &str) -> CmdResult<()> {
-        let Some(f) = self.get(id)? else { return Ok(()) };
-        if f.cli_session_id.is_none() {
-            return Ok(());
-        }
-        self.save_cli_inner(id, &f.title, &f.model, &f.messages, None, false)
-    }
-
-    /// A title the user typed: trimmed, one line, 1..=TITLE_MAX characters, no control characters.
-    pub fn clean_title(raw: &str) -> CmdResult<String> {
-        let t = raw.trim();
-        if t.is_empty() || t.chars().count() > TITLE_MAX || t.chars().any(|c| c.is_control()) {
-            return Err(err(ErrorCode::EInvalidState, format!("the title must be 1 to {TITLE_MAX} characters on one line")));
-        }
-        Ok(t.to_string())
-    }
-
-    /// Rename a chat. The messages and `updated_at` stay as they are; later saves keep this title.
-    pub fn rename(&self, id: &str, title: &str) -> CmdResult<SessionSummary> {
-        let title = Self::clean_title(title)?;
-        self.edit_meta(id, |f| {
-            f.title = title.clone();
-            f.title_custom = true;
-        })
-    }
-
-    /// Take a chat out of the lists. The file is kept (the app never deletes files); `session_get` still opens it.
-    pub fn archive(&self, id: &str) -> CmdResult<()> {
-        self.edit_meta(id, |f| f.archived = true).map(|_| ())
-    }
-
-    fn edit_meta(&self, id: &str, change: impl FnOnce(&mut SessionFile)) -> CmdResult<SessionSummary> {
-        let path = self.path(id)?;
-        let _g = self.lock.lock().unwrap_or_else(|p| p.into_inner());
-        let Some(mut f) = self.get(id)? else {
-            return Err(err(ErrorCode::ENotFound, "session not found"));
-        };
-        change(&mut f);
-        let bytes = serde_json::to_vec_pretty(&f).map_err(|e| err(ErrorCode::EIo, format!("serialize session: {e}")))?;
-        write_file(&path, &bytes, false, &self.clock)?;
-        Ok(SessionSummary { id: f.id, title: f.title, created_at: f.created_at, updated_at: f.updated_at, model: f.model, message_count: f.messages.len() as u32 })
-    }
-
-    fn save_cli_inner(&self, id: &str, title: &str, model: &str, messages: &[Value], cli_session_id: Option<&str>, keep_existing: bool) -> CmdResult<()> {
-        let path = self.path(id)?;
-        let _g = self.lock.lock().unwrap_or_else(|p| p.into_inner());
-        let now = crate::util::rfc3339(&(self.clock)());
-        // An existing corrupt file stops the save (EParse) instead of being overwritten.
-        let existing = self.get(id)?;
-        let created_at = existing.as_ref().map(|f| f.created_at.clone()).unwrap_or_else(|| now.clone());
-        let todos = existing.as_ref().map(|f| f.todos.clone()).unwrap_or_default();
-        let (title_custom, archived) = existing.as_ref().map(|f| (f.title_custom, f.archived)).unwrap_or((false, false));
-        // After compaction the first message is the summary: the title keeps the one the chat already had.
-        let compacted = messages.first().map(|m| m.get("role").and_then(|r| r.as_str()) == Some("user") && is_summary_text(&user_text(&m["content"]))).unwrap_or(false);
-        let title_out = match (&existing, compacted) {
-            (Some(f), _) if f.title_custom && !f.title.trim().is_empty() => f.title.clone(),
-            (Some(f), true) if !f.title.trim().is_empty() => f.title.clone(),
-            _ => title_from(messages, title),
-        };
-        let cli = cli_session_id.map(|s| s.to_string()).or_else(|| if keep_existing { existing.and_then(|f| f.cli_session_id) } else { None });
-        let file = SessionFile {
-            id: id.to_string(),
-            title: title_out,
-            created_at,
-            updated_at: now,
-            model: model.to_string(),
-            messages: messages.to_vec(),
-            cli_session_id: cli,
-            todos,
-            title_custom,
-            archived,
-        };
-        let bytes = serde_json::to_vec_pretty(&file).map_err(|e| err(ErrorCode::EIo, format!("serialize session: {e}")))?;
-        ensure_dir(&self.dir)?;
-        // Sessions are rewritten after every round: atomic write without a backup copy per round.
-        write_file(&path, &bytes, false, &self.clock)
-    }
-}
 
 fn block_type(b: &Value) -> &str {
     b.get("type").and_then(|t| t.as_str()).unwrap_or("")

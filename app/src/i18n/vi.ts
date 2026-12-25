@@ -199,7 +199,7 @@ export const vi = {
   "chat.renameSave": "Lưu",
   "chat.renameCancel": "Hủy",
   "chat.delete": "Xóa cuộc trò chuyện",
-  "chat.deleteAsk": "Xóa \"{title}\" khỏi danh sách? Tệp vẫn được giữ trong thư mục dữ liệu của agent, ứng dụng không xoá tệp.",
+  "chat.deleteAsk": "Xóa \"{title}\" khỏi danh sách? Dữ liệu vẫn được giữ trong cơ sở dữ liệu của agent, ứng dụng không xóa dữ liệu.",
   "chat.deleteYes": "Xóa",
   "chat.editFailed": "Không thực hiện được: {message}",
   "chat.input": "Tin nhắn",
