@@ -1,12 +1,14 @@
-//! `tasks/<id>.json`, one `TaskRecord` per file, written atomically. Records are archived, never deleted.
+//! Tasks: one `TaskRecord` per row of `hermes.db`. Records are archived, never deleted.
 
 use super::model::*;
 use crate::agent::SkillStore;
 use crate::error::{err, CmdResult};
-use crate::model::{AppSettings, CommandError, ErrorCode};
-use crate::store::{read_text_opt, valid_uuid_like, write_file};
-use crate::util::{rfc3339, Clock};
-use std::path::PathBuf;
+use crate::model::{AppSettings, ErrorCode};
+use crate::store::db::{self, already_imported, db_err, mark_imported};
+use crate::store::valid_uuid_like;
+use crate::util::{rfc3339, sha256_hex, Clock};
+use rusqlite::{params, Connection, OptionalExtension};
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 pub fn validate_task_id(id: &str) -> CmdResult<()> {
@@ -17,16 +19,43 @@ pub fn validate_task_id(id: &str) -> CmdResult<()> {
     }
 }
 
+/// Tasks are rows of `<agent home>/hermes.db` (table `tasks`, one JSON record each). The old `tasks/<id>.json` files
+/// are imported once and left where they are. Records are archived, never deleted.
 pub struct TaskStore {
-    dir: PathBuf,
+    home: PathBuf,
     clock: Clock,
+    db: Mutex<Option<Connection>>,
     /// Held across every read-modify-write.
     lock: Mutex<()>,
 }
 
+/// Import `tasks/<id>.json` files that were not imported yet; a file that does not parse is skipped and left alone.
+fn import_legacy(conn: &mut Connection, home: &Path, now: &str) -> CmdResult<()> {
+    let Ok(rd) = std::fs::read_dir(home.join("tasks")) else { return Ok(()) };
+    for e in rd.flatten() {
+        let fname = e.file_name().to_string_lossy().to_string();
+        let Some(id) = fname.strip_suffix(".json") else { continue };
+        let name = format!("tasks/{fname}");
+        if validate_task_id(id).is_err() || already_imported(conn, &name)? {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(e.path()) else { continue };
+        let Ok(t) = serde_json::from_slice::<TaskRecord>(&bytes) else { continue };
+        if t.id != id {
+            continue;
+        }
+        let data = serde_json::to_string(&t).map_err(|e| err(ErrorCode::EIo, format!("serialize task: {e}")))?;
+        let tx = conn.transaction().map_err(|e| db_err("import tasks", e))?;
+        tx.execute("INSERT OR IGNORE INTO tasks (id, data) VALUES (?1, ?2)", params![id, data]).map_err(|e| db_err("import tasks", e))?;
+        mark_imported(&tx, &name, &sha256_hex(&bytes), now)?;
+        tx.commit().map_err(|e| db_err("import tasks", e))?;
+    }
+    Ok(())
+}
+
 impl TaskStore {
     pub fn new(agent_home: impl Into<PathBuf>, clock: Clock) -> Self {
-        TaskStore { dir: agent_home.into().join("tasks"), clock, lock: Mutex::new(()) }
+        TaskStore { home: agent_home.into(), clock, db: Mutex::new(None), lock: Mutex::new(()) }
     }
 
     fn guard(&self) -> MutexGuard<'_, ()> {
@@ -37,38 +66,48 @@ impl TaskStore {
         rfc3339(&(self.clock)())
     }
 
-    fn path(&self, id: &str) -> CmdResult<PathBuf> {
-        validate_task_id(id)?;
-        Ok(self.dir.join(format!("{id}.json")))
+    fn with<T>(&self, f: impl FnOnce(&mut Connection) -> CmdResult<T>) -> CmdResult<T> {
+        let mut g = self.db.lock().unwrap_or_else(|p| p.into_inner());
+        if g.is_none() {
+            let mut conn = db::open(&self.home.join(db::DB_FILE))?;
+            import_legacy(&mut conn, &self.home, &self.now())?;
+            *g = Some(conn);
+        }
+        f(g.as_mut().expect("opened above"))
     }
 
     fn write(&self, t: &TaskRecord) -> CmdResult<()> {
-        let bytes = serde_json::to_vec_pretty(t).map_err(|e| err(ErrorCode::EIo, format!("serialize task: {e}")))?;
-        write_file(&self.path(&t.id)?, &bytes, false, &self.clock)
+        validate_task_id(&t.id)?;
+        let data = serde_json::to_string(t).map_err(|e| err(ErrorCode::EIo, format!("serialize task: {e}")))?;
+        self.with(|conn| {
+            conn.execute("INSERT INTO tasks (id, data) VALUES (?1, ?2) ON CONFLICT(id) DO UPDATE SET data = excluded.data", params![t.id, data]).map_err(|e| db_err("save task", e))?;
+            Ok(())
+        })
     }
 
-    /// A corrupt file is `EParse` and is not touched.
-    pub fn get(&self, id: &str) -> CmdResult<TaskRecord> {
-        let text = read_text_opt(&self.path(id)?)?.ok_or_else(|| err(ErrorCode::ENotFound, "task not found"))?;
-        let t: TaskRecord = serde_json::from_str(&text).map_err(|e| err(ErrorCode::EParse, format!("task file {id} is corrupt: {e}")))?;
+    fn parse(id: &str, data: &str) -> CmdResult<TaskRecord> {
+        let t: TaskRecord = serde_json::from_str(data).map_err(|e| err(ErrorCode::EParse, format!("task {id} is corrupt: {e}")))?;
         if t.id != id {
-            return Err(err(ErrorCode::EParse, format!("task file {id} has a different id inside")));
+            return Err(err(ErrorCode::EParse, format!("task {id} has a different id inside")));
         }
         Ok(t)
     }
 
-    /// Every readable task (corrupt or foreign files are skipped), newest first by creation time.
+    /// A corrupt record is `EParse`.
+    pub fn get(&self, id: &str) -> CmdResult<TaskRecord> {
+        validate_task_id(id)?;
+        let data: Option<String> = self.with(|conn| conn.query_row("SELECT data FROM tasks WHERE id = ?1", [id], |r| r.get(0)).optional().map_err(|e| db_err("read task", e)))?;
+        Self::parse(id, &data.ok_or_else(|| err(ErrorCode::ENotFound, "task not found"))?)
+    }
+
+    /// Every readable task (corrupt records are skipped), newest first by creation time.
     pub fn list(&self, include_archived: bool) -> CmdResult<Vec<TaskRecord>> {
-        let rd = match std::fs::read_dir(&self.dir) {
-            Ok(r) => r,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(e) => return Err(CommandError::io("list tasks", &e)),
-        };
-        let mut out: Vec<TaskRecord> = rd
-            .flatten()
-            .filter_map(|e| self.get(e.file_name().to_string_lossy().strip_suffix(".json")?).ok())
-            .filter(|t| include_archived || !t.archived)
-            .collect();
+        let rows: Vec<(String, String)> = self.with(|conn| {
+            let mut q = conn.prepare("SELECT id, data FROM tasks").map_err(|e| db_err("list tasks", e))?;
+            let rows = q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map_err(|e| db_err("list tasks", e))?;
+            rows.collect::<Result<_, _>>().map_err(|e| db_err("list tasks", e))
+        })?;
+        let mut out: Vec<TaskRecord> = rows.iter().filter_map(|(id, d)| Self::parse(id, d).ok()).filter(|t| include_archived || !t.archived).collect();
         out.sort_by_cached_key(|t| std::cmp::Reverse((chrono::DateTime::parse_from_rfc3339(&t.created_at).ok(), t.id.clone())));
         Ok(out)
     }
