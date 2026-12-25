@@ -880,6 +880,119 @@ pub async fn publish(dir: &Path, rq: &PublishRequest<'_>, fingerprint: &str, api
     Ok(Some(format!("published branch {branch} to {}/{}/{} ({}); remote origin is set", rq.git_base.trim_end_matches('/'), owner, rq.name, if rq.private { "private" } else { "PUBLIC" })))
 }
 
+// ---------------------------------------------------------------- repositories of the working folders
+
+/// A repository the user can pick as a task's working folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoInfo {
+    pub path: String,
+    pub name: String,
+    pub branch: Option<String>,
+    pub detached: bool,
+    /// Changed and untracked files.
+    pub changes: u32,
+    /// The allowed folder it was found in (the folder itself when it is a repository).
+    pub root: String,
+}
+
+const MAX_REPOS: usize = 40;
+const MAX_SCAN_DIRS: usize = 600;
+const SKIPPED_DIRS: [&str; 6] = ["node_modules", "target", "dist", "build", "vendor", ".git"];
+
+/// Folders to look at: each allowed folder, and the folders up to two levels below it that hold a `.git`.
+/// Hidden folders and build output are skipped, and the scan is bounded.
+pub fn repo_candidates(roots: &[std::path::PathBuf]) -> Vec<(std::path::PathBuf, std::path::PathBuf)> {
+    let mut out: Vec<(std::path::PathBuf, std::path::PathBuf)> = Vec::new();
+    let mut scanned = 0usize;
+    for root in roots {
+        let mut found: Vec<std::path::PathBuf> = Vec::new();
+        let mut level = vec![root.clone()];
+        for depth in 0..=2 {
+            let mut next = Vec::new();
+            for d in &level {
+                if depth > 0 && d.join(".git").exists() {
+                    found.push(d.clone());
+                    continue; // the repository is the unit: its inner folders are not listed again
+                }
+                if depth == 2 {
+                    continue;
+                }
+                scanned += 1;
+                if scanned > MAX_SCAN_DIRS {
+                    break;
+                }
+                let Ok(rd) = std::fs::read_dir(d) else { continue };
+                for e in rd.flatten() {
+                    let name = e.file_name().to_string_lossy().into_owned();
+                    if name.starts_with('.') || SKIPPED_DIRS.contains(&name.as_str()) {
+                        continue;
+                    }
+                    if e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                        next.push(e.path());
+                    }
+                }
+            }
+            level = next;
+        }
+        found.sort();
+        // The folder itself first (it may be a repository, or sit inside one: asked of git, not guessed here).
+        out.push((root.clone(), root.clone()));
+        out.extend(found.into_iter().map(|f| (f, root.clone())));
+    }
+    out
+}
+
+/// The repositories among the allowed folders, with their branch and number of changes.
+pub async fn list_repos(roots: &[std::path::PathBuf]) -> Vec<RepoInfo> {
+    let mut out: Vec<RepoInfo> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    for (dir, root) in repo_candidates(roots) {
+        if out.len() >= MAX_REPOS {
+            break;
+        }
+        let Ok(o) = overview(&dir).await else { continue };
+        if !o.is_repo {
+            continue;
+        }
+        let path = display(&dir);
+        if seen.contains(&path) {
+            continue;
+        }
+        seen.push(path.clone());
+        let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.clone());
+        out.push(RepoInfo { path, name, branch: o.branch, detached: o.detached, changes: o.changes.len() as u32 + o.more_changes, root: display(&root) });
+    }
+    out
+}
+
+/// `hermes/<title>-<first 8 of the id>`: the title as ASCII words (anything else is dropped), so the name is
+/// always a valid branch name and two tasks never share one.
+pub fn task_branch_name(title: &str, id: &str) -> String {
+    let mut slug = String::new();
+    let mut dash = true;
+    for c in title.chars() {
+        if c.is_ascii_alphanumeric() {
+            slug.push(c.to_ascii_lowercase());
+            dash = false;
+        } else if !dash {
+            slug.push('-');
+            dash = true;
+        }
+    }
+    let slug: String = slug.trim_matches('-').chars().take(40).collect();
+    let slug = slug.trim_end_matches('-');
+    let id8: String = id.chars().filter(|c| c.is_ascii_alphanumeric()).take(8).collect();
+    format!("hermes/{}-{id8}", if slug.is_empty() { "task" } else { slug })
+}
+
+/// The first run of a task that asked for its own branch: make it and switch to it. Same checks as `git_branch`
+/// (a repository with a commit, not detached or half merged is fine to branch from only if it has a commit).
+pub async fn start_task_branch(dir: &Path, name: &str) -> CmdResult<String> {
+    create_branch(dir, name, true).await?;
+    Ok(name.to_string())
+}
+
 // ---------------------------------------------------------------- entry points
 
 /// Answer one query for the agent tool. `dir` is already checked against the allowed folders by the caller.

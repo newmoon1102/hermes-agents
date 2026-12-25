@@ -306,11 +306,76 @@ describe("Task form", () => {
     expect(ipc.last("task_save")?.args).toEqual({
       input: {
         id: null, title: "Rà lỗi", request: "Rà chính tả", doneWhen: null, workspace: "C:\\w", model: "claude-haiku-5-5",
-        skill: "demo", permission: "edit_and_run", limits: { maxRounds: 25, maxMinutes: 120, maxTokens: 10000 },
+        skill: "demo", permission: "edit_and_run", branchMode: "current", limits: { maxRounds: 25, maxMinutes: 120, maxTokens: 10000 },
       },
     });
     expect(ipc.last("task_submit")?.args).toEqual({ id: "new" });
     expect(column(/^Đang chạy/).getByText("Rà lỗi")).toBeInTheDocument();
+  });
+
+  describe("repository choice", () => {
+    const repos = [
+      { path: "C:\\w", name: "w", branch: "main", detached: false, changes: 0, root: "C:\\w" },
+      { path: "C:\\w\\app", name: "app", branch: "feature/x", detached: false, changes: 3, root: "C:\\w" },
+    ];
+    const withRepos = (extra: Over = () => undefined): Over => (cmd, args) => (cmd === "workspace_repos" ? repos : extra(cmd, args));
+
+    it("lists the repositories with branch and changes", async () => {
+      await openForm(defaultSettings(), withRepos());
+      const select = await screen.findByLabelText("Repo git (tùy chọn)");
+      expect(within(select).getAllByRole("option").map((o) => o.textContent)).toEqual([
+        "Không chọn repo: dùng thư mục ở trên", "w · main", "app · feature/x · 3 thay đổi",
+      ]);
+      // The only allowed folder is already chosen, and it is a repository.
+      expect(select).toHaveValue("C:\\w");
+      expect(screen.getByRole("group", { name: "Nhánh làm việc" })).toBeInTheDocument();
+    });
+
+    it("shows no repository choice when there are none", async () => {
+      await openForm(defaultSettings(), (cmd) => (cmd === "workspace_repos" ? [] : undefined));
+      await screen.findByLabelText("Tên việc");
+      expect(screen.queryByLabelText("Repo git (tùy chọn)")).toBeNull();
+    });
+
+    it("a repository below an allowed folder is added to the allowed folders, then chosen", async () => {
+      const ipc = await openForm(defaultSettings(), withRepos((cmd, args) => (cmd === "settings_save" ? (args as { settings: unknown }).settings : undefined)));
+      const select = await screen.findByLabelText("Repo git (tùy chọn)");
+      fireEvent.change(select, { target: { value: "C:\\w\\app" } });
+      await waitFor(() => expect(ipc.count("settings_save")).toBe(1));
+      const saved = (ipc.last("settings_save")?.args as { settings: AppSettings }).settings;
+      expect(saved.allowedRoots).toEqual(["C:\\w", "C:\\w\\app"]);
+      expect(await screen.findByRole("group", { name: "Nhánh làm việc" })).toBeInTheDocument();
+      expect(screen.getByText("Repo đang có 3 thay đổi chưa commit: agent sẽ làm chồng lên đó.")).toBeInTheDocument();
+    });
+
+    it("a repository that is already an allowed folder needs no settings change, and a new branch is sent with the task", async () => {
+      const ipc = await openForm(defaultSettings(), withRepos());
+      fireEvent.change(await screen.findByLabelText("Repo git (tùy chọn)"), { target: { value: "C:\\w" } });
+      expect(ipc.count("settings_save")).toBe(0);
+      const group = await screen.findByRole("group", { name: "Nhánh làm việc" });
+      expect(within(group).getByRole("radio", { name: /Nhánh hiện tại \(main\)/ })).toBeChecked();
+      fireEvent.click(within(group).getByRole("radio", { name: /Nhánh riêng cho việc này/ }));
+      type("Tên việc", "Sửa lỗi");
+      type("Yêu cầu cho agent", "Làm đi");
+      click("Lưu nháp");
+      await waitFor(() => expect(ipc.count("task_save")).toBe(1));
+      const input = (ipc.last("task_save")?.args as { input: TaskInput }).input;
+      expect([input.workspace, input.branchMode, input.permission]).toEqual(["C:\\w", "new", "edit"]);
+    });
+
+    it("a read-only task cannot have its own branch", async () => {
+      const ipc = await openForm(defaultSettings(), withRepos());
+      fireEvent.change(await screen.findByLabelText("Repo git (tùy chọn)"), { target: { value: "C:\\w" } });
+      const group = await screen.findByRole("group", { name: "Nhánh làm việc" });
+      fireEvent.click(within(group).getByRole("radio", { name: /Nhánh riêng cho việc này/ }));
+      fireEvent.click(screen.getByRole("radio", { name: /^Chỉ đọc/ }));
+      expect(within(group).getByRole("radio", { name: /Nhánh riêng cho việc này/ })).toBeDisabled();
+      type("Tên việc", "Xem");
+      type("Yêu cầu cho agent", "Đọc");
+      click("Lưu nháp");
+      await waitFor(() => expect(ipc.count("task_save")).toBe(1));
+      expect((ipc.last("task_save")?.args as { input: TaskInput }).input.branchMode).toBe("current");
+    });
   });
 
   it("saves a draft without submitting, and edits it later under the same id", async () => {

@@ -18,7 +18,7 @@ use hermes_companion_lib::commands::tasks::{archive_task, stop_all_tasks, stop_t
 use hermes_companion_lib::error::CmdResult;
 use hermes_companion_lib::model::*;
 use hermes_companion_lib::state::AppState;
-use hermes_companion_lib::tasks::{TaskHost, TaskInput, TaskLimits, TaskPermission, TaskRecord, TaskRunner, TaskStatus, TaskUpdate, TaskWaitingKind};
+use hermes_companion_lib::tasks::{BranchMode, TaskHost, TaskInput, TaskLimits, TaskPermission, TaskRecord, TaskRunner, TaskStatus, TaskUpdate, TaskWaitingKind};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -194,6 +194,7 @@ impl Fix {
 
     fn save(&self, title: &str, permission: TaskPermission, edit: impl FnOnce(&mut TaskInput)) -> String {
         let mut i = TaskInput {
+            branch_mode: Default::default(),
             id: None,
             title: title.into(),
             request: "Do it".into(),
@@ -784,4 +785,85 @@ fn a_task_session_can_be_stored_and_listed() {
     st.sessions.save(id, "x", "m", &[json!({"role":"user","content":"hi"})]).unwrap();
     assert_eq!(st.sessions.list().unwrap()[0].id, id);
     assert!(st.sessions.load("task-../../x").is_err());
+}
+
+// ------------------------------------------------------------------ a task's own branch
+
+fn git_in(dir: &str, args: &[&str]) -> String {
+    let o = std::process::Command::new("git").args(["-c", "commit.gpgsign=false"]).args(args).current_dir(dir).output().unwrap();
+    assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+    String::from_utf8_lossy(&o.stdout).trim().to_string()
+}
+
+fn git_present() -> bool {
+    std::process::Command::new("git").arg("--version").output().map(|o| o.status.success()).unwrap_or(false)
+}
+
+fn repo_in(f: &Fix) {
+    git_in(&f.ws, &["init", "-q", "-b", "main"]);
+    git_in(&f.ws, &["config", "user.name", "Tester"]);
+    git_in(&f.ws, &["config", "user.email", "t@example.invalid"]);
+    std::fs::write(f.file("a.txt"), "one\n").unwrap();
+    git_in(&f.ws, &["add", "."]);
+    git_in(&f.ws, &["commit", "-q", "-m", "first"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_with_its_own_branch_gets_it_on_the_first_run_only() {
+    if !git_present() {
+        return;
+    }
+    let f = fixture().await;
+    repo_in(&f);
+    std::fs::write(f.file("a.txt"), "work in progress\n").unwrap();
+    f.script("Fix the parser, now!", vec![say("done")]);
+    let id = f.save("Fix the parser, now!", Edit, |i| i.branch_mode = BranchMode::New);
+    f.submit(&id);
+    let t = f.reach(&id, Done).await;
+    let name = format!("hermes/fix-the-parser-now-{}", &id[..8]);
+    assert_eq!(t.branch.as_deref(), Some(name.as_str()));
+    assert_eq!(git_in(&f.ws, &["symbolic-ref", "--short", "HEAD"]), name);
+    assert_eq!(std::fs::read_to_string(f.file("a.txt")).unwrap(), "work in progress\n", "uncommitted work comes along");
+    let first = f.st.sessions.get(&format!("task-{id}")).unwrap().unwrap().messages[0]["content"].as_str().unwrap().to_string();
+    assert!(first.contains(&format!("You are working on the new git branch {name}")), "{first}");
+    // A second run does not make another branch.
+    git_in(&f.ws, &["checkout", "-q", "main"]);
+    f.script("Fix the parser, now!", vec![say("again")]);
+    f.submit(&id);
+    f.until("second run", || f.get(&id).rounds >= 1 && f.status(&id) == Done && f.updates.lock().unwrap().iter().filter(|(_, u)| u.id == id && u.status == Done).count() >= 2).await;
+    assert_eq!(git_in(&f.ws, &["branch", "--list", "hermes/*"]).lines().count(), 1);
+    assert_eq!(git_in(&f.ws, &["symbolic-ref", "--short", "HEAD"]), "main", "later runs use whatever is checked out");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_current_branch_mode_and_read_only_tasks_never_branch() {
+    if !git_present() {
+        return;
+    }
+    let f = fixture().await;
+    repo_in(&f);
+    let id = f.start("Plain", Edit, vec![say("ok")]);
+    let t = f.reach(&id, Done).await;
+    assert!(t.branch.is_none() && t.branch_mode == BranchMode::Current);
+    assert_eq!(git_in(&f.ws, &["symbolic-ref", "--short", "HEAD"]), "main");
+    // A read-only task cannot ask for a branch.
+    let mut i = TaskInput { branch_mode: BranchMode::New, id: None, title: "R".into(), request: "x".into(), done_when: None, workspace: f.ws.clone(), model: None, skill: None, permission: ReadOnly, limits: None };
+    let e = f.st.tasks.save_draft(&i, "user", &f.st.settings(), f.st.skills.as_ref()).err().unwrap();
+    assert!(e.message.contains("may edit files"), "{}", e.message);
+    i.permission = Edit;
+    assert!(f.st.tasks.save_draft(&i, "user", &f.st.settings(), f.st.skills.as_ref()).is_ok());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_that_cannot_get_its_branch_fails_before_the_agent_starts() {
+    if !git_present() {
+        return;
+    }
+    let f = fixture().await; // the folder is not a repository
+    f.script("No repo", vec![say("should not run")]);
+    let id = f.save("No repo", Edit, |i| i.branch_mode = BranchMode::New);
+    f.submit(&id);
+    let t = f.reach(&id, Failed).await;
+    assert!(t.branch.is_none());
+    assert!(f.bodies("No repo").is_empty(), "the model was never called");
 }

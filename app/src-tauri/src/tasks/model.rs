@@ -125,6 +125,22 @@ pub struct TaskRecord {
     pub archived: bool,
     /// `user` or `chat:<sessionId>`
     pub source: String,
+    #[serde(default)]
+    pub branch_mode: BranchMode,
+    /// The branch made for this task by its first run (`branch_mode` new); `None` until then.
+    #[serde(default)]
+    pub branch: Option<String>,
+}
+
+/// Which branch of its repository a task works on.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum BranchMode {
+    /// Whatever is checked out when the run starts.
+    #[default]
+    Current,
+    /// A new branch `hermes/<title>-<id>` from the current commit, made by the first run.
+    New,
 }
 
 /// Rounds and token totals of one run, as stored in the task record.
@@ -183,6 +199,9 @@ impl From<&TaskRecord> for TaskUpdate {
 #[serde(rename_all = "camelCase")]
 pub struct TaskInput {
     pub id: Option<String>,
+    /// Which branch of the working folder's repository the task works on (default: the current one).
+    #[serde(default)]
+    pub branch_mode: BranchMode,
     pub title: String,
     pub request: String,
     pub done_when: Option<String>,
@@ -248,6 +267,9 @@ pub fn validate_input(input: &TaskInput, settings: &AppSettings, skills: &dyn Sk
     in_range("maxTokens", limits.max_tokens, &TOKENS_RANGE)?;
     check_workspace(settings, &input.workspace)?;
     check_permission(settings, input.permission)?;
+    if input.branch_mode == BranchMode::New && input.permission == TaskPermission::ReadOnly {
+        return Err(err(ErrorCode::EParse, "a new branch needs a task that may edit files"));
+    }
     let model = non_blank(&input.model);
     if model.as_deref().is_some_and(|m| !model_ok_for(settings, m)) {
         return Err(err(ErrorCode::EConfig, "model name has invalid characters"));
@@ -258,6 +280,7 @@ pub fn validate_input(input: &TaskInput, settings: &AppSettings, skills: &dyn Sk
     }
     Ok(TaskInput {
         id: input.id.clone(),
+        branch_mode: input.branch_mode,
         title,
         request,
         done_when: non_blank(&Some(done_when)),

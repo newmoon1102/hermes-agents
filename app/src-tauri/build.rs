@@ -5,6 +5,7 @@ fn main() {
             "settings_get",
             "settings_save",
             "workspace_pick",
+            "workspace_repos",
             "secret_status",
             "secret_set",
             "secret_clear",

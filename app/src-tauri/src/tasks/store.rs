@@ -127,6 +127,8 @@ impl TaskStore {
             None => (uuid::Uuid::new_v4().to_string(), self.now(), source.to_string()),
         };
         let t = TaskRecord {
+            branch_mode: v.branch_mode,
+            branch: None,
             session_id: format!("task-{id}"),
             id,
             title: v.title,
@@ -208,6 +210,15 @@ impl TaskStore {
             return Err(err(ErrorCode::EInvalidState, "the task is not active"));
         }
         t.set_counters(counters);
+        self.write(&t)?;
+        Ok(t)
+    }
+
+    /// Remember the branch the first run made for the task (once).
+    pub fn set_branch(&self, id: &str, branch: &str) -> CmdResult<TaskRecord> {
+        let _g = self.guard();
+        let mut t = self.get(id)?;
+        t.branch = Some(branch.to_string());
         self.write(&t)?;
         Ok(t)
     }

@@ -6,7 +6,7 @@ use hermes_companion_lib::commands::tasks::{stop_all_tasks, stop_task, submit_ta
 use hermes_companion_lib::error::CmdResult;
 use hermes_companion_lib::model::{Backend, ErrorCode, Provider};
 use hermes_companion_lib::state::AppState;
-use hermes_companion_lib::tasks::{can_transition, TaskControl, TaskInput, TaskLimits, TaskPermission, TaskRecord, TaskStatus, TaskStore, TaskWaiting, TaskWaitingKind, TASK_CLI_NO_SHELL};
+use hermes_companion_lib::tasks::{can_transition, BranchMode, TaskControl, TaskInput, TaskLimits, TaskPermission, TaskRecord, TaskStatus, TaskStore, TaskWaiting, TaskWaitingKind, TASK_CLI_NO_SHELL};
 use serde_json::json;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -33,6 +33,7 @@ fn env() -> Env {
 impl Env {
     fn input(&self) -> TaskInput {
         TaskInput {
+            branch_mode: Default::default(),
             id: None,
             title: "Title".into(),
             request: "Do it".into(),
@@ -320,12 +321,25 @@ fn the_stored_json_has_exactly_the_contract_fields_so_no_secret_can_be_in_it() {
         "status": "draft", "waiting": null, "runId": null, "rounds": 0, "tokensIn": 0, "tokensOut": 0,
         "cacheRead": 0, "cacheCreated": 0,
         "createdAt": t.created_at, "startedAt": null, "finishedAt": null, "stopReason": null, "finalText": null,
-        "archived": false, "source": "user"
+        "archived": false, "source": "user", "branchMode": "current", "branch": null
     });
     assert_eq!(v, expected);
     assert_eq!(serde_json::to_value([TaskPermission::ReadOnly, TaskPermission::EditAndRun]).unwrap(), json!(["read_only", "edit_and_run"]));
     let i: TaskInput = serde_json::from_value(json!({"title":"t","request":"r","workspace":"/w","permission":"read_only","limits":{"maxRounds":5}})).unwrap();
     assert_eq!(i.limits, Some(TaskLimits { max_rounds: 5, ..Default::default() }));
+}
+
+#[test]
+fn a_record_stored_before_the_branch_setting_loads_as_the_current_branch() {
+    let e = env();
+    let t = e.save(&e.input()).unwrap();
+    let mut v: serde_json::Value = serde_json::from_str(&e.raw(&t.id)).unwrap();
+    for k in ["branchMode", "branch"] {
+        assert!(v.as_object_mut().unwrap().remove(k).is_some());
+    }
+    e.set_raw(&t.id, &v.to_string());
+    let old = e.st.tasks.get(&t.id).unwrap();
+    assert_eq!((old.branch_mode, old.branch), (BranchMode::Current, None));
 }
 
 #[test]

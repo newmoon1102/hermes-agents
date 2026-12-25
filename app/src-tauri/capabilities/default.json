@@ -10,6 +10,7 @@
     "allow-settings-get",
     "allow-settings-save",
     "allow-workspace-pick",
+    "allow-workspace-repos",
     "allow-secret-status",
     "allow-secret-set",
     "allow-secret-clear",
