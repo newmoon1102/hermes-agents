@@ -1,3 +1,4 @@
+import athenaMark from "../assets/athena-mark.png";
 import type { ReactNode } from "react";
 import { t, type ViKey } from "../i18n/vi";
 
@@ -27,6 +28,11 @@ export function ChatWelcome({ onPick, onOpenTasks, setup }: { onPick: (text: str
   ];
   return (
     <div className="chat-welcome">
+      <div className="welcome-brand">
+        <img className="welcome-mark" src={athenaMark} alt={t("app.logoAlt")} width={96} height={96} />
+        <p className="welcome-name">{t("app.title")}</p>
+        <p className="welcome-slogan">{t("app.slogan")}</p>
+      </div>
       {setup}
       <h2>{t("chat.welcome")}</h2>
       <p className="muted">{t("chat.empty")}</p>
