@@ -8,7 +8,7 @@ export type ScreenId = "chat" | "tasks" | "sessions" | "memory" | "skills" | "sc
 export const SCREENS: { id: ScreenId; key: ViKey; icon: string }[] = [
   { id: "chat", key: "nav.chat", icon: "💬" },
   { id: "tasks", key: "nav.tasks", icon: "📋" },
-  { id: "sessions", key: "nav.sessions", icon: "🗂" },
+  { id: "sessions", key: "nav.sessions", icon: "📚" },
   { id: "memory", key: "nav.memory", icon: "🧠" },
   { id: "skills", key: "nav.skills", icon: "🧩" },
   { id: "schedules", key: "nav.schedules", icon: "⏰" },

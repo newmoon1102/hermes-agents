@@ -35,7 +35,7 @@ describe("App scrolling", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cài đặt" }));
     await screen.findByLabelText("Mô hình");
     main.scrollTop = 500;
-    fireEvent.click(screen.getByRole("button", { name: "Phiên" }));
+    fireEvent.click(screen.getByRole("button", { name: "Phiên làm việc" }));
     expect(main.scrollTop).toBe(0);
   });
 
@@ -60,7 +60,7 @@ describe("App scrolling", () => {
   it("prefers a pane that can scroll over the main area", async () => {
     installIpc(shell);
     render(<App />);
-    const nav = screen.getByRole("button", { name: "Phiên" });
+    const nav = screen.getByRole("button", { name: "Phiên làm việc" });
     fireEvent.click(nav);
     const pane = await screen.findByRole("group", { name: "Khung danh sách" });
     size(pane, 2000, 400);
