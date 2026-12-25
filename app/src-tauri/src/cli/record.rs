@@ -205,7 +205,9 @@ pub async fn run_cli_recorded(
     let error = rec.lock().unwrap_or_else(|p| p.into_inner()).error.clone();
     // A resumed run that failed before `system/init` (no conversation id came back) means the stored CLI
     // conversation cannot be resumed: forget it so the next message starts a new one instead of failing forever.
-    let resume_failed = resume.is_some() && error.is_some() && cli_id.lock().unwrap_or_else(|p| p.into_inner()).is_none();
+    // The CLI also answers a resume of a conversation it does not know with a `result` that carries the old id.
+    let unknown = |e: &CommandError| e.message.to_ascii_lowercase().contains("no conversation found");
+    let resume_failed = resume.is_some() && error.as_ref().is_some_and(|e| unknown(e) || cli_id.lock().unwrap_or_else(|p| p.into_inner()).is_none());
     drop(guard);
     if resume_failed {
         let _ = env.sessions.clear_cli_session_id(session_id);

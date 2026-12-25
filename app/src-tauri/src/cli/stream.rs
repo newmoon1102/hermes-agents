@@ -20,6 +20,8 @@ pub struct CliParser {
     /// From the `result` event, successful or not.
     num_turns: Option<u32>,
     usage: Option<Value>,
+    /// An error `result` that said nothing itself: the reason is usually on stderr, which only `finish` has.
+    pending_error: Option<String>,
 }
 
 /// Mask anything that looks like an Anthropic key, and the userinfo of URLs
@@ -72,6 +74,27 @@ fn cap(s: &str, max: usize) -> String {
 fn looks_like_auth(text: &str) -> bool {
     let t = text.to_ascii_lowercase();
     ["authentication", "not logged in", "/login", "invalid api key", "oauth token", "unauthorized"].iter().any(|w| t.contains(w))
+}
+
+/// An error `result` without text: say what stderr said (the last lines), else what the `subtype` means.
+fn silent_error(subtype: &str, stderr: &str) -> CommandError {
+    if looks_like_auth(stderr) {
+        return CommandError::new(ErrorCode::EAuth, format!("Claude Code is not logged in: {LOGIN_HINT}")).with_detail(cap(stderr, 2000));
+    }
+    let lines: Vec<&str> = stderr.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let last: String = lines[lines.len().saturating_sub(4)..].join("\n");
+    let msg = if !last.is_empty() {
+        cap(&last, 800)
+    } else {
+        match subtype {
+            "error_max_turns" => "Claude Code stopped because it reached its limit of steps".to_string(),
+            "error_during_execution" => "Claude Code stopped with an error and gave no reason. Try again; if it repeats, run `claude` in a terminal to see the message".to_string(),
+            "" => "Claude Code reported an error".to_string(),
+            other => format!("Claude Code reported an error ({other})"),
+        }
+    };
+    let e = CommandError::new(ErrorCode::EHttp, msg);
+    if subtype.is_empty() { e } else { e.with_detail(format!("subtype: {subtype}")) }
 }
 
 fn content_text(c: &Value) -> String {
@@ -228,15 +251,26 @@ impl CliParser {
                 }
                 self.num_turns = v.get("num_turns").and_then(|n| n.as_u64()).and_then(|n| u32::try_from(n).ok());
                 self.usage = v.get("usage").cloned().filter(|u| !u.is_null());
-                let text = mask_secrets(v.get("result").and_then(|r| r.as_str()).unwrap_or(""));
+                let mut text = mask_secrets(v.get("result").and_then(|r| r.as_str()).unwrap_or(""));
                 if v.get("is_error").and_then(|e| e.as_bool()).unwrap_or(false) {
-                    let e = if looks_like_auth(&text) {
-                        CommandError::new(ErrorCode::EAuth, format!("Claude Code is not logged in: {LOGIN_HINT}")).with_detail(cap(&text, 2000))
+                    if text.is_empty() {
+                        // Newer CLIs list the reasons in `errors`.
+                        let listed: Vec<&str> = v.get("errors").and_then(|e| e.as_array()).map(|a| a.iter().filter_map(|x| x.as_str()).collect()).unwrap_or_default();
+                        text = mask_secrets(&listed.join("; "));
+                    }
+                    if text.is_empty() {
+                        // Nothing to say yet: the CLI prints the reason on stderr (for example "No conversation found
+                        // with session ID"), which `finish` has. Report it there.
+                        let subtype = v.get("subtype").and_then(|s| s.as_str()).unwrap_or("");
+                        self.pending_error = Some(subtype.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').take(60).collect());
                     } else {
-                        let msg = if text.is_empty() { "Claude Code reported an error".to_string() } else { cap(&text, 2000) };
-                        CommandError::new(ErrorCode::EHttp, msg)
-                    };
-                    out.push(AgentEvent::Error(e));
+                        let e = if looks_like_auth(&text) {
+                            CommandError::new(ErrorCode::EAuth, format!("Claude Code is not logged in: {LOGIN_HINT}")).with_detail(cap(&text, 2000))
+                        } else {
+                            CommandError::new(ErrorCode::EHttp, cap(&text, 2000))
+                        };
+                        out.push(AgentEvent::Error(e));
+                    }
                 } else {
                     if !text.is_empty() && self.final_text.is_empty() {
                         self.final_text = text;
@@ -252,7 +286,10 @@ impl CliParser {
     /// Call once stdout is closed: a process that ended without a `result` event is a protocol error.
     pub fn finish(&mut self, stderr_tail: &str) -> Vec<AgentEvent> {
         if self.saw_result {
-            return Vec::new();
+            return match self.pending_error.take() {
+                Some(subtype) => vec![AgentEvent::Error(silent_error(&subtype, &mask_secrets(stderr_tail.trim())))],
+                None => Vec::new(),
+            };
         }
         let tail = mask_secrets(stderr_tail.trim());
         let mut e = CommandError::new(ErrorCode::EProtocol, "Claude Code CLI ended without a result");

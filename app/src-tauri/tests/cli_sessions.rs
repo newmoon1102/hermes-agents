@@ -246,6 +246,47 @@ STREAM"#);
 }
 
 #[tokio::test]
+async fn an_empty_error_result_shows_what_stderr_said_and_an_unknown_conversation_is_forgotten() {
+    let _g = serial();
+    // What the real CLI prints for `--resume` of a conversation it does not know: the reason only on stderr, and a
+    // `result` with no text that carries the id it was given.
+    let f = fx(r#"cat > /dev/null
+n=$(ls "$OUT" | wc -l)
+printf '%s\n' "$@" > "$OUT/argv.$n"
+if [ "$n" = 0 ]; then
+  echo 'No conversation found with session ID: aaaaaaaa-1111-4222-8333-444444444444' >&2
+  echo '{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":0,"session_id":"aaaaaaaa-1111-4222-8333-444444444444"}'
+  exit 1
+fi
+cat <<'STREAM'
+{"type":"system","subtype":"init","session_id":"eeeeeeee-1111-4222-8333-444444444444"}
+{"type":"result","subtype":"success","is_error":false,"result":"fresh","session_id":"eeeeeeee-1111-4222-8333-444444444444"}
+STREAM"#);
+    f.env.sessions.save_with_cli(SID, "t", "m", &[], Some("aaaaaaaa-1111-4222-8333-444444444444")).unwrap();
+    let (sink, r) = go(&f, "q1").await;
+    let e = r.error.expect("an error");
+    assert!(e.message.contains("No conversation found with session ID"), "the reason is shown, not a generic text: {}", e.message);
+    assert_eq!(f.env.sessions.get(SID).unwrap().unwrap().cli_session_id, None, "the unknown conversation is forgotten");
+    let notes: Vec<String> = sink.events.lock().unwrap().iter().filter_map(|e| if let AgentEvent::Delta { text, .. } = e { Some(text.clone()) } else { None }).collect();
+    assert!(notes.iter().any(|t| t.contains("could not be resumed")), "{notes:?}");
+    let (_s, r2) = go(&f, "q2").await;
+    assert!(r2.outcome.ok, "the next message starts a new conversation");
+    assert!(!argv(&f, 1).iter().any(|x| x.starts_with("--resume")));
+}
+
+#[tokio::test]
+async fn an_empty_error_result_without_stderr_names_its_kind() {
+    let _g = serial();
+    let f = fx(r#"cat > /dev/null
+echo '{"type":"system","subtype":"init","session_id":"ffffffff-1111-4222-8333-444444444444"}'
+echo '{"type":"result","subtype":"error_max_turns","is_error":true,"session_id":"ffffffff-1111-4222-8333-444444444444"}'
+exit 1"#);
+    let (_s, r) = go(&f, "q").await;
+    let e = r.error.expect("an error");
+    assert!(e.message.contains("limit of steps") && e.detail.as_deref() == Some("subtype: error_max_turns"), "{e:?}");
+}
+
+#[tokio::test]
 async fn f1_error_after_init_keeps_the_new_id_and_non_resumed_failure_clears_nothing() {
     let _g = serial();
     // init arrived then an error: the conversation exists, keep its id
