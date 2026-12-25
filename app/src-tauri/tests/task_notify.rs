@@ -255,6 +255,7 @@ impl TaskHost for Host {
             protected: vec![],
             brave_key: None,
             brave_base: None,
+            github_key: None,
             proposals: Arc::new(NoProposals),
         })
     }

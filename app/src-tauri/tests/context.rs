@@ -171,6 +171,7 @@ async fn fixture_s(replies: Vec<Reply>, seed: Vec<Value>, summary: Option<Reply>
         protected: vec![],
         brave_key: None,
         brave_base: None,
+        github_key: None,
         proposals: std::sync::Arc::new(hermes_companion_lib::agent::NoProposals),
     };
     Fix { _tmp: tmp, home, env, sessions, sink: Arc::new(Rec::default()), mock, approvals: Arc::new(Approvals::new()) }

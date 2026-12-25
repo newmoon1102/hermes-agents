@@ -68,6 +68,7 @@ impl T {
             key: "sk-ant-FAKE",
             brave_key: None,
             brave_base: None,
+            github_key: None,
             proposals: &hermes_companion_lib::agent::NoProposals,
         }
     }
@@ -661,6 +662,7 @@ async fn loop_fix(scripts: Vec<String>, tweak: impl FnOnce(&mut AppSettings)) ->
         protected: vec![],
         brave_key: None,
         brave_base: None,
+        github_key: None,
         proposals: std::sync::Arc::new(hermes_companion_lib::agent::NoProposals),
     };
     L { _tmp: tmp, env, sink, approvals, audit, mock: mock_state }

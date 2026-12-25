@@ -10,6 +10,7 @@ pub mod approval;
 pub mod attachments;
 pub mod context;
 pub mod git;
+pub mod mcp;
 pub mod mem;
 pub mod prompt;
 pub mod sandbox;
@@ -227,6 +228,8 @@ pub struct AgentEnv {
     pub brave_key: Option<String>,
     /// Test seam for the Brave base URL; always `None` in production.
     pub brave_base: Option<String>,
+    /// GitHub token for the GitHub MCP tools (`None` when they are off or there is no token).
+    pub github_key: Option<String>,
     /// Inbox for `propose_change`, and the way to the task store for `assign_task`.
     pub proposals: Arc<dyn ProposalSink>,
 }
@@ -414,7 +417,7 @@ pub(crate) struct Rt<'a> {
 impl Rt<'_> {
     /// Remove the Anthropic key and the Brave key from text that leaves the loop.
     fn red(&self, s: &str) -> String {
-        redact(&redact(s, Some(&self.env.key)), self.env.brave_key.as_deref())
+        redact(&redact(&redact(s, Some(&self.env.key)), self.env.brave_key.as_deref()), self.env.github_key.as_deref())
     }
 
     fn tool_event(&self, id: &str, name: &str, phase: ToolPhase, input: &Value, output: Option<&str>, is_error: bool) {
@@ -538,6 +541,7 @@ impl Rt<'_> {
             key: &self.env.key,
             brave_key: self.env.brave_key.as_deref(),
             brave_base: self.env.brave_base.as_deref(),
+            github_key: self.env.github_key.as_deref(),
             proposals: self.env.proposals.as_ref(),
         };
         let prepared = match tools::prepare_call(&tenv, &name, &input).await {

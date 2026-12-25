@@ -682,6 +682,7 @@ impl Env {
             key: "sk-ant-FAKE",
             brave_key: None,
             brave_base: None,
+            github_key: None,
             proposals: &hermes_companion_lib::agent::NoProposals,
         }
     }

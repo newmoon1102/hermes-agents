@@ -73,6 +73,7 @@ async fn fixture() -> Fix {
         protected: vec![],
         brave_key: None,
         brave_base: None,
+        github_key: None,
         proposals: std::sync::Arc::new(hermes_companion_lib::agent::NoProposals),
     };
     Fix { _tmp: tmp, env, sessions, skills, mock }

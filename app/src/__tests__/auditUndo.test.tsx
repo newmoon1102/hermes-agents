@@ -30,12 +30,12 @@ describe("canUndoEntry", () => {
 
 describe("AuditScreen agent actions", () => {
   it("lists agent_* entries with Vietnamese labels and no undo", async () => {
-    const actions = ["agent_write", "agent_command", "agent_skill", "agent_memory", "agent_denied", "agent_git"] as const;
+    const actions = ["agent_write", "agent_command", "agent_skill", "agent_memory", "agent_denied", "agent_git", "agent_mcp"] as const;
     installIpc((cmd) => (cmd === "audit_list"
-      ? { items: actions.map((a, i) => e(`id${i}`, a, { blockRef: null })), total: 6, path: "p" }
+      ? { items: actions.map((a, i) => e(`id${i}`, a, { blockRef: null })), total: 7, path: "p" }
       : null));
     render(<AuditScreen />);
-    for (const label of ["Agent ghi tệp", "Agent chạy lệnh", "Agent lưu kỹ năng", "Agent ghi bộ nhớ", "Agent bị từ chối", "Agent dùng git"]) {
+    for (const label of ["Agent ghi tệp", "Agent chạy lệnh", "Agent lưu kỹ năng", "Agent ghi bộ nhớ", "Agent bị từ chối", "Agent dùng git", "Agent dùng GitHub"]) {
       expect(await screen.findByText(label)).toBeInTheDocument();
     }
     expect(screen.queryByRole("button", { name: "Hoàn tác" })).toBeNull();

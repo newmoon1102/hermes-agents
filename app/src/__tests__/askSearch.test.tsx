@@ -223,6 +223,49 @@ describe("Settings: Brave key and web search", () => {
   });
 });
 
+describe("Settings: GitHub MCP", () => {
+  function ipc() {
+    return installIpc((cmd, args) => {
+      switch (cmd) {
+        case "settings_get": return defaultSettings();
+        case "settings_save": return (args as { settings: unknown }).settings;
+        case "secret_status": return { anthropicKey: { present: true, storage: "env" }, braveKey: { present: false, storage: "none" } };
+        case "secret_set": return { anthropicKey: { present: true, storage: "env" }, braveKey: { present: false, storage: "none" }, githubKey: { present: true, storage: "keychain" } };
+        default: return null;
+      }
+    });
+  }
+
+  it("is off by default, shows its options only when on, and saves them", async () => {
+    const h = ipc();
+    render(<SettingsScreen onSaved={() => undefined} />);
+    const box = await screen.findByLabelText("Cho phép agent dùng GitHub (MCP)");
+    expect(box).not.toBeChecked();
+    expect(screen.queryByLabelText("Địa chỉ máy chủ MCP của GitHub")).toBeNull();
+    fireEvent.click(box);
+    const url = await screen.findByLabelText("Địa chỉ máy chủ MCP của GitHub");
+    expect(url).toHaveValue("https://api.githubcopilot.com/mcp/");
+    fireEvent.click(screen.getByLabelText("Cho phép công cụ có ghi (tạo issue, bình luận…)"));
+    fireEvent.click(screen.getByRole("button", { name: "Lưu cài đặt" }));
+    await waitFor(() => expect(h.count("settings_save")).toBe(1));
+    const saved = (h.last("settings_save")?.args as { settings: { githubMcpEnabled: boolean; githubMcpWrites: boolean; githubMcpUrl: string } }).settings;
+    expect([saved.githubMcpEnabled, saved.githubMcpWrites, saved.githubMcpUrl]).toEqual([true, true, "https://api.githubcopilot.com/mcp/"]);
+  });
+
+  it("the token field is write-only and goes to its own slot", async () => {
+    const h = ipc();
+    render(<SettingsScreen onSaved={() => undefined} />);
+    const input = await screen.findByLabelText("Token GitHub (chỉ ghi)");
+    expect(input).toHaveAttribute("type", "password");
+    fireEvent.change(input, { target: { value: "ghp_secret" } });
+    fireEvent.click(within(input.closest<HTMLElement>(".field")!).getByRole("button", { name: "Lưu khóa" }));
+    await waitFor(() => expect(h.count("secret_set")).toBe(1));
+    expect(h.last("secret_set")?.args).toEqual({ slot: "githubKey", value: "ghp_secret" });
+    await waitFor(() => expect(input).toHaveValue(""));
+    expect(document.body.textContent).not.toContain("ghp_secret");
+  });
+});
+
 describe("web_search cards", () => {
   it("reducer keeps a web_search tool item requested -> done with no approval", () => {
     const ev = (phase: "requested" | "done"): AgentAction => ({

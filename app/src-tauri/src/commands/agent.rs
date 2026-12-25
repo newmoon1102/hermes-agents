@@ -115,6 +115,7 @@ pub fn api_env(app: &AppHandle, settings: AppSettings, key: String, brave_key: O
         protected: state.protected_paths(),
         brave_key,
         brave_base: None,
+        github_key: None,
         proposals: Arc::new(InboxSink(app.clone())),
     }
 }
@@ -201,7 +202,11 @@ pub fn start_run(app: &AppHandle, kind: RunKind, req: AgentSendRequest) -> CmdRe
     // An unreadable keychain must not silently switch from Brave (approval) to Anthropic's search (none):
     // the run does not start and the message says what to fix.
     let brave_key = brave_key_for_run(settings_web_search, || secrets::get_checked(SecretSlotName::BraveKey))?;
-    let env = api_env(app, settings, key, brave_key);
+    // The GitHub token is read only for an interactive run that has the GitHub tools on; a missing or unreadable
+    // token is reported by the tool when it is used, not here.
+    let github_key = (settings.github_mcp_enabled && kind == RunKind::Interactive).then(|| secrets::get(SecretSlotName::GithubKey)).flatten();
+    let mut env = api_env(app, settings, key, brave_key);
+    env.github_key = github_key;
     let params = RunParams { attachments: req.attachments, run_id: run_id.clone(), session_id: session_id.clone(), kind, text: req.text, model, invoked_skill };
     let sink: Arc<dyn AgentSink> = Arc::new(TauriSink { app: app.clone(), run_id: run_id.clone() });
     let approvals = Arc::new(Approvals::new());

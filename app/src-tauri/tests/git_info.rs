@@ -91,6 +91,7 @@ impl F {
             key: "sk-ant-FAKE",
             brave_key: None,
             brave_base: None,
+            github_key: None,
             proposals: &NoProposals,
         };
         let p = tools::prepare(&env, "git_info", &input).map_err(|e| format!("{:?}: {}", e.code, e.message))?;

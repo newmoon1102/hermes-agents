@@ -11,6 +11,7 @@ pub fn account(slot: SecretSlotName) -> &'static str {
         SecretSlotName::AnthropicKey => "anthropic-key",
         SecretSlotName::BraveKey => "brave-key",
         SecretSlotName::FptKey => "fpt-key",
+        SecretSlotName::GithubKey => "github-key",
     }
 }
 
@@ -19,6 +20,7 @@ pub fn env_var(slot: SecretSlotName) -> &'static str {
         SecretSlotName::AnthropicKey => "ANTHROPIC_API_KEY",
         SecretSlotName::BraveKey => "BRAVE_API_KEY",
         SecretSlotName::FptKey => "FPT_API_KEY",
+        SecretSlotName::GithubKey => "GITHUB_PERSONAL_ACCESS_TOKEN",
     }
 }
 
@@ -49,7 +51,7 @@ fn keychain_get(slot: SecretSlotName) -> CmdResult<Option<String>> {
 pub fn legacy_env_var(slot: SecretSlotName) -> Option<&'static str> {
     match slot {
         SecretSlotName::AnthropicKey => Some("HERMES_COMPANION_ANTHROPIC_KEY"),
-        SecretSlotName::BraveKey | SecretSlotName::FptKey => None,
+        SecretSlotName::BraveKey | SecretSlotName::FptKey | SecretSlotName::GithubKey => None,
     }
 }
 
@@ -136,7 +138,7 @@ pub fn slot_status(slot: SecretSlotName) -> SecretSlot {
 }
 
 pub fn status() -> SecretStatus {
-    SecretStatus { anthropic_key: slot_status(SecretSlotName::AnthropicKey), brave_key: slot_status(SecretSlotName::BraveKey), fpt_key: slot_status(SecretSlotName::FptKey) }
+    SecretStatus { anthropic_key: slot_status(SecretSlotName::AnthropicKey), brave_key: slot_status(SecretSlotName::BraveKey), fpt_key: slot_status(SecretSlotName::FptKey), github_key: slot_status(SecretSlotName::GithubKey) }
 }
 
 pub fn set(slot: SecretSlotName, value: &str) -> CmdResult<()> {
