@@ -101,7 +101,6 @@ const FIELDS: { key: keyof AuditEntry; label: ViKey; mono: boolean }[] = [
 export function AuditScreen() {
   const [items, setItems] = useState<AuditEntry[]>([]);
   const [total, setTotal] = useState(0);
-  const [path, setPath] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<CommandError | null>(null);
   const [sel, setSel] = useState<AuditEntry | null>(null);
@@ -117,7 +116,6 @@ export function AuditScreen() {
       const page = await auditList(PAGE, before);
       setItems((cur) => (replace ? page.items : [...cur, ...page.items]));
       setTotal(page.total);
-      setPath(page.path);
     } catch (e) {
       setError(toCommandError(e));
     } finally {
@@ -188,7 +186,6 @@ export function AuditScreen() {
               <p className="audit-summary muted wrap-any">
                 {t("audit.total", { n: total })}
                 {failed > 0 && <> · <span className="audit-failed">{t("audit.failedCount", { n: failed })}</span></>}
-                {" · "}{t("audit.path", { v: path })}
               </p>
               <div className="audit-chips" role="group" aria-label={t("audit.filter.result")}>
                 {chip(resultFilter === "all", t("audit.filter.all"), () => setResultFilter("all"))}

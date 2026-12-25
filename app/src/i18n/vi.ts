@@ -746,7 +746,6 @@ export const vi = {
   "audit.detail": "Chi tiết",
   "audit.back": "Quay lại nhật ký",
   "audit.select": "Chọn một dòng để xem chi tiết.",
-  "audit.path": "Tệp nhật ký: {v}",
   "audit.total": "Tổng cộng {n} bản ghi",
   "audit.today": "Hôm nay",
   "audit.yesterday": "Hôm qua",
