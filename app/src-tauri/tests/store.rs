@@ -505,6 +505,7 @@ async fn agent_loop_on_file_stores_persists_reloads_and_injects() {
         brave_key: None,
         brave_base: None,
         github_key: None,
+        github_bases: None,
         proposals: std::sync::Arc::new(hermes_companion_lib::agent::NoProposals),
     };
     let approvals = Arc::new(Approvals::new());

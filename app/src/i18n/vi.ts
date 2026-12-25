@@ -178,7 +178,7 @@ export const vi = {
   "settings.githubKeyHint":
     "Tùy chọn, dùng cho kết nối GitHub (MCP). Nên dùng token chỉ-đọc, giới hạn các kho cần dùng. Token chỉ gửi tới máy chủ MCP đặt bên dưới. Có thể dùng biến môi trường GITHUB_PERSONAL_ACCESS_TOKEN thay thế.",
   "settings.githubMcpEnabled": "Cho phép agent dùng GitHub (MCP)",
-  "settings.githubMcpNote": "Mỗi lần gọi đều hỏi bạn duyệt, kèm công cụ và tham số. Không bao giờ xóa, đẩy (push) hay merge. Nội dung GitHub trả về được coi là dữ liệu, không phải chỉ thị.",
+  "settings.githubMcpNote": "Mỗi lần gọi đều hỏi bạn duyệt, kèm công cụ và tham số. Bật mục này cũng cho phép agent tạo repo MỚI trên GitHub (mặc định riêng tư) và đẩy nhánh hiện tại đúng một lần, dùng cùng token (cần quyền tạo repo). Không bao giờ xóa, push vào repo có sẵn, đẩy cưỡng bức hay merge. Nội dung GitHub trả về được coi là dữ liệu, không phải chỉ thị.",
   "settings.githubMcpUrl": "Địa chỉ máy chủ MCP của GitHub",
   "settings.githubMcpWrites": "Cho phép công cụ có ghi (tạo issue, bình luận…)",
   "settings.webSearchNote":
@@ -537,6 +537,8 @@ export const vi = {
   "tasks.git.s.other": "khác",
   "tool.label.git_info": "xem git",
   "tool.label.git_commit": "commit git",
+  "tool.label.git_init": "tạo repo git",
+  "tool.label.git_publish": "đăng repo lên GitHub",
   "tool.gitCommitCount": "{n} tệp: {message}",
   "tool.label.git_branch": "tạo nhánh git",
   "tasks.detail.filesPartial": "Phần đầu của phiên đã được tóm tắt nên danh sách có thể thiếu.",

@@ -231,6 +231,7 @@ async fn fixture(scripts: Vec<String>, brave: Option<(&str, &str)>, tweak: impl 
         brave_key: brave.map(|b| b.0.to_string()),
         brave_base: brave.map(|b| b.1.to_string()),
         github_key: None,
+        github_bases: None,
         proposals: std::sync::Arc::new(hermes_companion_lib::agent::NoProposals),
     };
     Fix { _tmp: tmp, env, sessions, approvals, sink, mock, audit }

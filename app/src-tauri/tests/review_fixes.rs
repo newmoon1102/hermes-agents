@@ -140,6 +140,7 @@ async fn fixture(scripts: Vec<(u16, String)>, tweak: impl FnOnce(&mut AppSetting
         brave_key: None,
         brave_base: None,
         github_key: None,
+        github_bases: None,
         proposals: std::sync::Arc::new(hermes_companion_lib::agent::NoProposals),
     };
     Fix { _tmp: tmp, env, sessions, sink: Arc::new(Rec { events: Mutex::new(vec![]) }), mock }

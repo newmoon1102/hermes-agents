@@ -113,6 +113,7 @@ impl T {
             brave_key: None,
             brave_base: None,
             github_key: None,
+            github_bases: None,
             proposals: &NoProposals,
         };
         let p = match tools::prepare(&env, "run_command", &input) {

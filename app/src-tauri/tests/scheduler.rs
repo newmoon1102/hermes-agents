@@ -347,6 +347,7 @@ async fn scheduled_run_can_never_write_or_run_commands() {
         brave_key: None,
         brave_base: None,
         github_key: None,
+        github_bases: None,
         proposals: std::sync::Arc::new(hermes_companion_lib::agent::NoProposals),
     });
     let sink = Arc::new(Rec::default());

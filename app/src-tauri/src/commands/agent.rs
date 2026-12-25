@@ -116,6 +116,7 @@ pub fn api_env(app: &AppHandle, settings: AppSettings, key: String, brave_key: O
         brave_key,
         brave_base: None,
         github_key: None,
+        github_bases: None,
         proposals: Arc::new(InboxSink(app.clone())),
     }
 }

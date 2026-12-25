@@ -10,6 +10,7 @@ pub mod approval;
 pub mod attachments;
 pub mod context;
 pub mod git;
+pub mod github;
 pub mod mcp;
 pub mod mem;
 pub mod prompt;
@@ -230,6 +231,8 @@ pub struct AgentEnv {
     pub brave_base: Option<String>,
     /// GitHub token for the GitHub MCP tools (`None` when they are off or there is no token).
     pub github_key: Option<String>,
+    /// Test seam: (GitHub API base, git remote base); always `None` in production.
+    pub github_bases: Option<(String, String)>,
     /// Inbox for `propose_change`, and the way to the task store for `assign_task`.
     pub proposals: Arc<dyn ProposalSink>,
 }
@@ -542,6 +545,7 @@ impl Rt<'_> {
             brave_key: self.env.brave_key.as_deref(),
             brave_base: self.env.brave_base.as_deref(),
             github_key: self.env.github_key.as_deref(),
+            github_bases: self.env.github_bases.as_ref().map(|(a, g)| (a.as_str(), g.as_str())),
             proposals: self.env.proposals.as_ref(),
         };
         let prepared = match tools::prepare_call(&tenv, &name, &input).await {

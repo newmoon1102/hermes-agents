@@ -122,6 +122,7 @@ impl F {
             brave_key: None,
             brave_base: None,
             github_key: token,
+            github_bases: None,
             proposals: &NoProposals,
         }
     }

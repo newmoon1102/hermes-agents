@@ -69,6 +69,7 @@ impl T {
             brave_key: None,
             brave_base: None,
             github_key: None,
+            github_bases: None,
             proposals: &hermes_companion_lib::agent::NoProposals,
         }
     }
@@ -663,6 +664,7 @@ async fn loop_fix(scripts: Vec<String>, tweak: impl FnOnce(&mut AppSettings)) ->
         brave_key: None,
         brave_base: None,
         github_key: None,
+        github_bases: None,
         proposals: std::sync::Arc::new(hermes_companion_lib::agent::NoProposals),
     };
     L { _tmp: tmp, env, sink, approvals, audit, mock: mock_state }
