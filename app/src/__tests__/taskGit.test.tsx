@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { GitOverview } from "../api/types";
-import { TaskGit, changeLabel } from "../components/TaskGit";
+import { TaskGit, changeKind, changeTitle } from "../components/TaskGit";
 import { installIpc } from "../test/ipc";
 
 const ov = (over: Partial<GitOverview> = {}): GitOverview => ({
@@ -29,9 +29,15 @@ describe("TaskGit", () => {
     expect(screen.getByText(/theo dõi origin\/main, đi trước 2/)).toBeInTheDocument();
     expect(screen.getByText("Thay đổi chưa commit (3)")).toBeInTheDocument();
     expect(screen.getByText("src/a.rs")).toBeInTheDocument();
-    expect(screen.getByText("sửa")).toBeInTheDocument();
-    expect(screen.getByText("mới")).toBeInTheDocument();
-    expect(screen.getByText("đổi tên")).toBeInTheDocument();
+    // One coloured letter per file, with the plain-words name for screen readers and the tooltip.
+    const letter = (name: string) => screen.getByRole("img", { name });
+    expect(letter("sửa (chưa stage)")).toHaveTextContent("M");
+    expect(letter("sửa (chưa stage)")).toHaveClass("gs-M");
+    expect(letter("mới")).toHaveTextContent("U");
+    expect(letter("mới")).toHaveClass("gs-U");
+    expect(letter("đổi tên (đã stage)")).toHaveTextContent("R");
+    expect(letter("đổi tên (đã stage)")).toHaveClass("gs-R");
+    expect(screen.getByText(/M sửa · A thêm · D xóa/)).toBeInTheDocument();
     expect(screen.getByText("old.rs -> new.rs")).toBeInTheDocument();
     expect(screen.getByText(/Sửa lỗi A/)).toBeInTheDocument();
     expect(screen.getByText(/Chỉ đọc: app không commit/)).toBeInTheDocument();
@@ -72,11 +78,14 @@ describe("TaskGit", () => {
     expect(await screen.findByText("Nhánh: main")).toBeInTheDocument();
   });
 
-  it("maps the status letters to words", () => {
-    const l = (status: string) => changeLabel({ status, path: "x" });
-    expect([l(" M"), l("M "), l("A "), l(" D"), l("??"), l("R "), l("UU"), l("AA"), l("!!")]).toEqual([
-      "tasks.git.s.modified", "tasks.git.s.modified", "tasks.git.s.added", "tasks.git.s.deleted", "tasks.git.s.untracked",
-      "tasks.git.s.renamed", "tasks.git.s.conflict", "tasks.git.s.conflict", "tasks.git.s.other",
+  it("maps the git status codes to a letter and a name, and says whether a change is staged", () => {
+    const k = (status: string) => { const { letter, label } = changeKind({ status, path: "x" }); return `${letter}:${label.replace("tasks.git.s.", "")}`; };
+    expect([" M", "M ", "A ", " D", "D ", "??", "R ", "UU", "AA", "DD", "T ", "!!"].map(k)).toEqual([
+      "M:modified", "M:modified", "A:added", "D:deleted", "D:deleted", "U:untracked", "R:renamed", "!:conflict", "!:conflict", "!:conflict", "T:other", "!:other",
+    ]);
+    const title = (status: string) => changeTitle({ status, path: "x" });
+    expect([title("M "), title(" M"), title("MM"), title("A "), title("??"), title("D ")]).toEqual([
+      "sửa (đã stage)", "sửa (chưa stage)", "sửa (đã stage, và sửa tiếp sau đó)", "thêm (đã stage)", "mới", "xóa (đã stage)",
     ]);
   });
 });

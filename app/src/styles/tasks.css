@@ -100,3 +100,14 @@
 .tgit-changes, .tgit-log { list-style: none; margin: 0.25rem 0 0.5rem; padding: 0; display: flex; flex-direction: column; gap: 0.2rem; }
 .tdetail-side .tgit-changes, .tdetail-side .tgit-log { padding-left: 0; }
 .tgit-changes li, .tgit-log li { overflow-wrap: anywhere; }
+
+/* One letter per changed file, coloured like git/editors: M brown, A and U green, D red, R blue, ! conflict. */
+.gs { display: inline-block; min-width: 1.35rem; padding: 0 0.25rem; margin-right: 0.3rem; border: 1px solid currentColor; border-radius: 4px; text-align: center; font: 700 0.8rem/1.25rem var(--mono); }
+.gs-M { color: var(--warn); background: var(--warn-bg); }
+.gs-A, .gs-U { color: var(--ok); background: var(--ok-bg); }
+.gs-U { border-style: dashed; }
+.gs-D { color: var(--danger); background: var(--danger-bg); }
+.gs-R { color: var(--accent); background: var(--surface-2); }
+.gs-conflict { color: var(--danger-bg); background: var(--danger); border-color: var(--danger); }
+.gs-other { color: var(--muted); background: var(--surface-2); }
+.tgit-legend { font-size: 0.8rem; }

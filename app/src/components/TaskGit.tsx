@@ -4,16 +4,35 @@ import type { CommandError, GitChange, GitOverview } from "../api/types";
 import { t, toCommandError, type ViKey } from "../i18n/vi";
 import { ErrorPanel } from "./ErrorPanel";
 
-/** Plain-words label of the two status letters of `git status --porcelain` (staged, not staged). */
-export function changeLabel(c: GitChange): ViKey {
+export type GitLetter = "M" | "A" | "D" | "R" | "U" | "!" | string;
+
+/** The letter git shows for a change (colour comes from `.gs-<letter>`) and its plain-words name. */
+export function changeKind(c: GitChange): { letter: GitLetter; label: ViKey } {
   const s = c.status;
-  if (s === "??") return "tasks.git.s.untracked";
-  if (s.includes("U") || s === "AA" || s === "DD") return "tasks.git.s.conflict";
-  if (s.includes("R") || s.includes("C")) return "tasks.git.s.renamed";
-  if (s.includes("D")) return "tasks.git.s.deleted";
-  if (s.includes("A")) return "tasks.git.s.added";
-  if (s.includes("M")) return "tasks.git.s.modified";
-  return "tasks.git.s.other";
+  if (s === "??") return { letter: "U", label: "tasks.git.s.untracked" };
+  if (s.includes("U") || s === "AA" || s === "DD") return { letter: "!", label: "tasks.git.s.conflict" };
+  if (s.includes("R") || s.includes("C")) return { letter: "R", label: "tasks.git.s.renamed" };
+  if (s.includes("D")) return { letter: "D", label: "tasks.git.s.deleted" };
+  if (s.includes("A")) return { letter: "A", label: "tasks.git.s.added" };
+  if (s.includes("M")) return { letter: "M", label: "tasks.git.s.modified" };
+  return { letter: s.trim().charAt(0) || "?", label: "tasks.git.s.other" };
+}
+
+/** Name for screen readers and the tooltip: the change, and whether it is staged. */
+export function changeTitle(c: GitChange): string {
+  const { label } = changeKind(c);
+  if (c.status === "??") return t(label);
+  const staged = c.status.charAt(0) !== " ";
+  const unstaged = c.status.charAt(1) !== " ";
+  const where = staged && unstaged ? "tasks.git.both" : staged ? "tasks.git.staged" : "tasks.git.unstaged";
+  return `${t(label)} (${t(where)})`;
+}
+
+function ChangeBadge({ change }: { change: GitChange }) {
+  const { letter } = changeKind(change);
+  const title = changeTitle(change);
+  const cls = letter.length === 1 && "MADRU!".includes(letter) ? (letter === "!" ? "conflict" : letter) : "other";
+  return <span className={`gs gs-${cls}`} role="img" aria-label={title} title={title}>{letter}</span>;
 }
 
 /**
@@ -67,11 +86,12 @@ export function TaskGit({ taskId, refreshKey }: { taskId: string; refreshKey: st
             <ul className="tgit-changes">
               {ov.changes.map((c) => (
                 <li key={`${c.status}${c.path}`}>
-                  <span className="badge" title={c.status.trim() || undefined}>{t(changeLabel(c))}</span> <span className="path">{c.path}</span>
+                  <ChangeBadge change={c} /> <span className="path">{c.path}</span>
                 </li>
               ))}
             </ul>
             {ov.moreChanges > 0 && <p className="muted">{t("tasks.git.more", { n: ov.moreChanges })}</p>}
+            <p className="muted tgit-legend">{t("tasks.git.legend")}</p>
           </>
         )}
         {ov.recent.length > 0 && (
