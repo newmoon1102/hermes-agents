@@ -70,7 +70,8 @@
 .msg-user { align-self: flex-end; max-width: 80%; padding: 0.5rem 0.9rem; border-radius: 16px; background: var(--bubble); }
 .msg-role { display: flex; align-items: center; gap: 0.45rem; margin: 0 0 0.25rem; font-size: 0.8rem; font-weight: 600; color: var(--muted); }
 .msg-role.visually-hidden { margin: -1px; }
-.msg-avatar { flex: none; width: 1.4rem; height: 1.4rem; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; font-size: 0.75rem; font-weight: 700; background: var(--accent); color: var(--accent-text); }
+/* The mark is drawn for a light background, so it sits on a light tile in every theme. */
+.msg-avatar { flex: none; width: 1.7rem; height: 1.7rem; padding: 2px; border-radius: 8px; background: #fff; border: 1px solid var(--border); object-fit: contain; }
 .msg-summary { border: 1px solid var(--border); border-radius: 8px; padding: 0.4rem 0.75rem; color: var(--muted); }
 .msg-summary summary { cursor: pointer; }
 .bubble-error { padding: 0.6rem 0.9rem; border: 1px solid var(--danger); border-radius: 10px; background: var(--danger-bg); overflow-wrap: anywhere; }

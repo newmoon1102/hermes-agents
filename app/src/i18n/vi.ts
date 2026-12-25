@@ -262,7 +262,7 @@ export const vi = {
   "chat.example.todo": "Tìm các ghi chú TODO trong mã nguồn và lập danh sách",
   "chat.example.readme": "Đọc README và đề xuất cách viết lại cho dễ hiểu hơn",
   "chat.role.user": "Bạn",
-  "chat.role.assistant": "Agent",
+  "chat.role.assistant": "Athena",
   "chat.messages": "Danh sách tin nhắn",
   "chat.errorBubble": "Lỗi: {message}",
   "chat.cliBanner":

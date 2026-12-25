@@ -45,7 +45,7 @@ describe("RunTimeline", () => {
     expect(screen.queryByRole("button", { name: /write_file/ })).toBeNull(); // folded
     fireEvent.click(screen.getByRole("button", { name: /Xem các bước xử lý/ }));
     expect(screen.getByRole("button", { name: /write_file/ })).toHaveAttribute("aria-expanded", "false");
-    // the visible "Agent" label appears once per turn
+    // the visible "Athena" label appears once per turn
     expect(container.querySelectorAll(".msg-assistant .msg-role:not(.visually-hidden)")).toHaveLength(1);
     expect(container.querySelectorAll(".msg-avatar")).toHaveLength(1); // the avatar goes with the visible label, and is decoration
     expect(container.querySelector(".msg-avatar")).toHaveAttribute("aria-hidden", "true");
