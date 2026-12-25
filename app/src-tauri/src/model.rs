@@ -234,7 +234,9 @@ pub enum AuditAction { Import, ApplyIntent, Apply, ApplyFailed, Reject, Acknowle
   /// web_search (Brave) intent/result: the query (clipped) and the result count, never the key.
   AgentSearch,
   /// Skill package (.skill / .md) installed by the user from the Skills screen (intent and result; never the content).
-  SkillImport }
+  SkillImport,
+  /// git_commit / git_branch (actor "agent"): intent, then the commit or branch that was made (the subject line, never the diff).
+  AgentGit }
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]
 pub enum AuditResult { Ok, Error }
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]

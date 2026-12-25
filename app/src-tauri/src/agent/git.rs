@@ -1,5 +1,7 @@
-//! Read-only git (`status`, `diff`, `log`, `branches`) through the `git` program, for the agent tool `git_info` and
-//! the task screen. Nothing here changes a repository: there is no commit, checkout, reset, clean or push.
+//! Git through the `git` program: the read-only queries (`status`, `diff`, `log`, `branches`) of the agent tool
+//! `git_info` and the task screen, and the two writes the agent may ask for with the user's approval: a commit of
+//! named files and a new branch (see "writing" below). There is no push, pull, fetch, reset, clean, stash, rebase,
+//! amend, forced or deleting command, and no checkout of an existing branch.
 //!
 //! Safety of running git inside a folder that may hold someone else's repository:
 //! - never through a shell: the program is started with an argument list;
@@ -138,15 +140,19 @@ async fn index_copy(dir: &Path) -> CmdResult<Option<IndexCopy>> {
 }
 
 async fn run_with_index(dir: &Path, args: &[&str], index: Option<&Path>) -> CmdResult<Option<Out>> {
+    run_timeout(dir, args, index, TIMEOUT).await
+}
+
+async fn run_timeout(dir: &Path, args: &[&str], index: Option<&Path>, timeout: Duration) -> CmdResult<Option<Out>> {
     let mut c = command(dir, args, index);
     let child = match spawn(&mut c) {
         Ok(ch) => ch,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(err(ErrorCode::EShell, format!("could not start git: {e}"))),
     };
-    let done = drive(child, TIMEOUT).await?;
+    let done = drive(child, timeout).await?;
     if done.end == End::TimedOut {
-        return Err(err(ErrorCode::EShell, format!("git took longer than {}s and was stopped", TIMEOUT.as_secs())));
+        return Err(err(ErrorCode::EShell, format!("git took longer than {}s and was stopped", timeout.as_secs())));
     }
     Ok(Some(Out {
         ok: done.end == End::Exit(0),
@@ -380,6 +386,333 @@ async fn diff_of(dir: &Path, staged: bool, file: Option<&str>) -> CmdResult<Stri
         text.push_str("\n...[truncated]");
     }
     Ok(cap(text))
+}
+
+// ---------------------------------------------------------------- writing: commit and new branch
+
+const WRITE_TIMEOUT: Duration = Duration::from_secs(60);
+pub const MAX_COMMIT_FILES: usize = 50;
+pub const MAX_MESSAGE_CHARS: usize = 2000;
+pub const MAX_BRANCH_CHARS: usize = 100;
+/// Longest text the approval card may hold (the caller's `MAX_DETAIL_CHARS`): what is committed must be readable.
+pub const MAX_REVIEW_CHARS: usize = 20_000;
+
+/// Where a repository stands: what `HEAD` is and whether another operation is half done.
+struct RepoState {
+    toplevel: String,
+    /// Full hash of `HEAD`; `None` before the first commit.
+    head: Option<String>,
+    /// Branch name; `None` on a detached `HEAD`.
+    branch: Option<String>,
+    /// "merge", "rebase", ... when one is in progress.
+    busy: Option<&'static str>,
+}
+
+async fn repo_state(dir: &Path) -> CmdResult<RepoState> {
+    match inside_repo(dir).await? {
+        None => return Err(not_installed()),
+        Some(false) => return Err(err(ErrorCode::EConfig, "this folder is not inside a git repository")),
+        Some(true) => {}
+    }
+    let top = run(dir, &["rev-parse", "--show-toplevel"]).await?.ok_or_else(not_installed)?;
+    if !top.ok {
+        return Err(git_failed(&top));
+    }
+    let head = run(dir, &["rev-parse", "--verify", "-q", "HEAD"]).await?.ok_or_else(not_installed)?;
+    let head = head.ok.then(|| head.stdout.trim().to_string()).filter(|h| !h.is_empty());
+    let br = run(dir, &["symbolic-ref", "-q", "--short", "HEAD"]).await?.ok_or_else(not_installed)?;
+    let branch = br.ok.then(|| br.stdout.trim().to_string()).filter(|b| !b.is_empty());
+    const MARKS: [(&str, &str); 6] = [
+        ("MERGE_HEAD", "merge"),
+        ("CHERRY_PICK_HEAD", "cherry-pick"),
+        ("REVERT_HEAD", "revert"),
+        ("rebase-merge", "rebase"),
+        ("rebase-apply", "rebase"),
+        ("BISECT_LOG", "bisect"),
+    ];
+    let mut args = vec!["rev-parse"];
+    for (m, _) in MARKS {
+        args.extend(["--git-path", m]);
+    }
+    let paths = run(dir, &args).await?.ok_or_else(not_installed)?;
+    let mut busy = None;
+    if paths.ok {
+        for ((_, what), line) in MARKS.iter().zip(paths.stdout.lines()) {
+            let p = std::path::PathBuf::from(line.trim());
+            if (if p.is_absolute() { p } else { dir.join(p) }).exists() {
+                busy = Some(*what);
+                break;
+            }
+        }
+    }
+    Ok(RepoState { toplevel: top.stdout.trim().to_string(), head, branch, busy })
+}
+
+fn short(hash: &str) -> &str {
+    &hash[..hash.len().min(7)]
+}
+
+/// Settings of the repository itself that would make `git add` start another program (clean filters). Those of
+/// the user's own global configuration (git-lfs, for example) are theirs and are not checked.
+async fn refuse_local_filters(dir: &Path) -> CmdResult<()> {
+    let o = run(dir, &["config", "--local", "--includes", "--name-only", "--get-regexp", r"^filter\..*\.(clean|smudge|process)$"]).await?.ok_or_else(not_installed)?;
+    if o.ok && !o.stdout.trim().is_empty() {
+        return Err(err(ErrorCode::EDenied, "this repository defines its own git filters, which would run a program when files are added; commit from your own terminal instead"));
+    }
+    Ok(())
+}
+
+fn identity_hint(o: &Out) -> crate::model::CommandError {
+    let e = o.stderr.to_ascii_lowercase();
+    if e.contains("ident") || e.contains("who you are") || e.contains("auto-detect") {
+        return err(ErrorCode::EConfig, "git has no author name or e-mail: set user.name and user.email with `git config`; the app never invents one");
+    }
+    git_failed(o)
+}
+
+/// Relative file names to commit: 1..=50, each checked like `file` of the read queries, no `.git` folder, no folder
+/// (every file is named), no duplicates.
+pub fn check_commit_files(dir: &Path, raw: &[String]) -> CmdResult<Vec<String>> {
+    if raw.is_empty() || raw.len() > MAX_COMMIT_FILES {
+        return Err(err(ErrorCode::EParse, format!("files must name 1..{MAX_COMMIT_FILES} files")));
+    }
+    let mut out: Vec<String> = Vec::new();
+    for r in raw {
+        let mut f = check_file_arg(r)?.replace('\\', "/");
+        while let Some(rest) = f.strip_prefix("./") {
+            f = rest.to_string();
+        }
+        if f.is_empty() || f == "." || f.ends_with('/') {
+            return Err(err(ErrorCode::EParse, format!("'{r}' is not a file name; name every file")));
+        }
+        if f.split('/').any(|c| c.eq_ignore_ascii_case(".git")) {
+            return Err(err(ErrorCode::EPathDenied, "files inside .git cannot be committed"));
+        }
+        if std::fs::symlink_metadata(dir.join(&f)).map(|m| m.is_dir()).unwrap_or(false) {
+            return Err(err(ErrorCode::EParse, format!("'{f}' is a folder; name every file in it")));
+        }
+        if !out.contains(&f) {
+            out.push(f);
+        }
+    }
+    Ok(out)
+}
+
+fn check_message(raw: &str) -> CmdResult<String> {
+    let m = raw.trim_end().trim_start_matches(['\n', '\r']).to_string();
+    if m.trim().is_empty() || m.chars().count() > MAX_MESSAGE_CHARS || m.contains('\0') {
+        return Err(err(ErrorCode::EParse, format!("message must be 1..{MAX_MESSAGE_CHARS} characters")));
+    }
+    Ok(m)
+}
+
+fn clean_checks(st: &RepoState) -> CmdResult<()> {
+    if let Some(what) = st.busy {
+        return Err(err(ErrorCode::EInvalidState, format!("a {what} is in progress in this repository; finish it before committing or branching")));
+    }
+    Ok(())
+}
+
+/// What the user is asked to approve for a commit, and a fingerprint that the commit must still match when it runs.
+#[derive(Debug, Clone)]
+pub struct CommitPlan {
+    pub branch: String,
+    /// Files that will be committed (changed ones only, the old name of a rename included).
+    pub files: Vec<String>,
+    pub summary: String,
+    pub card: String,
+    pub fingerprint: String,
+}
+
+/// A new file as a diff, so that the card shows everything that will be committed.
+fn new_file_diff(dir: &Path, name: &str) -> CmdResult<String> {
+    let p = dir.join(name);
+    let meta = std::fs::symlink_metadata(&p).map_err(|e| err(ErrorCode::EIo, format!("read {name}: {e}")))?;
+    if meta.file_type().is_symlink() {
+        let to = std::fs::read_link(&p).map(|t| t.display().to_string()).unwrap_or_default();
+        return Ok(format!("--- /dev/null\n+++ b/{name}\n(symbolic link to {to})\n"));
+    }
+    if meta.len() as usize > MAX_REVIEW_CHARS {
+        return Err(err(ErrorCode::ELimit, format!("{name} is too large to review ({} bytes); commit fewer or smaller files", meta.len())));
+    }
+    let bytes = std::fs::read(&p).map_err(|e| err(ErrorCode::EIo, format!("read {name}: {e}")))?;
+    if bytes.contains(&0) {
+        return Ok(format!("--- /dev/null\n+++ b/{name}\n(binary file, {} bytes, sha256 {})\n", bytes.len(), &crate::util::sha256_hex(&bytes)[..16]));
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    let mut out = format!("--- /dev/null\n+++ b/{name}\n");
+    for l in text.lines() {
+        out.push('+');
+        out.push_str(l);
+        out.push('\n');
+    }
+    if !text.ends_with('\n') && !text.is_empty() {
+        out.push_str("\\ No newline at end of file\n");
+    }
+    Ok(out)
+}
+
+/// Check everything and describe the commit. Changes nothing.
+pub async fn plan_commit(dir: &Path, raw_files: &[String], raw_message: &str) -> CmdResult<CommitPlan> {
+    let files = check_commit_files(dir, raw_files)?;
+    let message = check_message(raw_message)?;
+    let st = repo_state(dir).await?;
+    clean_checks(&st)?;
+    let Some(branch) = st.branch.clone() else {
+        return Err(err(ErrorCode::EInvalidState, "HEAD is detached: a commit would belong to no branch; create a branch first (git_branch)"));
+    };
+    refuse_local_filters(dir).await?;
+
+    let idx = index_copy(dir).await?.ok_or_else(not_installed)?;
+    let mut args = vec!["status", "--porcelain=v1", "-z", "-b", "--untracked-files=all", "--"];
+    args.extend(files.iter().map(String::as_str));
+    let o = run_with_index(dir, &args, Some(&idx.file)).await?.ok_or_else(not_installed)?;
+    if !o.ok {
+        return Err(git_failed(&o));
+    }
+    let status = parse_status(&o.stdout);
+    let (mut tracked, mut untracked): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
+    for c in &status.changes {
+        let names: Vec<&str> = c.path.split(" -> ").collect();
+        for n in names {
+            let list = if c.status == "??" || st.head.is_none() { &mut untracked } else { &mut tracked };
+            if !list.iter().any(|x| x == n) {
+                list.push(n.to_string());
+            }
+        }
+    }
+    let mut changed: Vec<String> = tracked.iter().chain(untracked.iter()).cloned().collect();
+    changed.sort();
+    if changed.is_empty() {
+        return Err(err(ErrorCode::EInvalidState, "none of these files has changes to commit"));
+    }
+    let unchanged: Vec<&String> = files.iter().filter(|f| !changed.contains(f)).collect();
+
+    let mut patch = String::new();
+    if !tracked.is_empty() {
+        let mut a = vec!["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--relative", "-U3", "HEAD", "--"];
+        a.extend(tracked.iter().map(String::as_str));
+        let d = run_with_index(dir, &a, Some(&idx.file)).await?.ok_or_else(not_installed)?;
+        if !d.ok {
+            return Err(git_failed(&d));
+        }
+        if d.cut {
+            return Err(err(ErrorCode::ELimit, "the changes are too large to review; commit fewer files"));
+        }
+        patch.push_str(&d.stdout);
+    }
+    untracked.sort();
+    for n in &untracked {
+        if !patch.is_empty() && !patch.ends_with('\n') {
+            patch.push('\n');
+        }
+        patch.push_str(&new_file_diff(dir, n)?);
+    }
+
+    let head_short = st.head.as_deref().map(short).unwrap_or("no commits yet");
+    let mut card = format!("repository: {}\nbranch: {branch} (HEAD {head_short})\nfiles ({}):\n", st.toplevel, changed.len());
+    for f in &changed {
+        card.push_str(&format!("  {f}\n"));
+    }
+    if !unchanged.is_empty() {
+        card.push_str(&format!("not included, nothing to commit: {}\n", unchanged.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")));
+    }
+    card.push_str(&format!("\nmessage:\n{message}\n\nHooks are skipped, the commit is not signed, nothing is pushed. Other staged files stay as they are.\n\n{patch}"));
+    if card.chars().count() > MAX_REVIEW_CHARS {
+        return Err(err(ErrorCode::ELimit, format!("too large to review ({} chars); commit fewer or smaller files", card.chars().count())));
+    }
+    let fingerprint = crate::util::sha256_hex(format!("{}\0{}\0{message}\0{card}", st.head.as_deref().unwrap_or(""), changed.join("\0")).as_bytes());
+    let first = message.lines().next().unwrap_or("").chars().take(80).collect::<String>();
+    Ok(CommitPlan { branch: branch.clone(), files: changed.clone(), summary: format!("Commit {} file(s) on branch {branch}: {first}", changed.len()), card, fingerprint })
+}
+
+/// Make the commit that `plan_commit` described. `Ok(None)` when the files changed since (nothing is done).
+pub async fn commit(dir: &Path, raw_files: &[String], raw_message: &str, fingerprint: &str) -> CmdResult<Option<String>> {
+    let plan = plan_commit(dir, raw_files, raw_message).await?;
+    if plan.fingerprint != fingerprint {
+        return Ok(None);
+    }
+    let message = check_message(raw_message)?;
+    // Stage exactly the named files (`--all` with a pathspec also stages a deletion), then commit only those paths.
+    let mut add = vec!["add", "--all", "--"];
+    add.extend(plan.files.iter().map(String::as_str));
+    let a = run_timeout(dir, &add, None, WRITE_TIMEOUT).await?.ok_or_else(not_installed)?;
+    if !a.ok {
+        return Err(git_failed(&a));
+    }
+    let hooks = tempfile::tempdir().map_err(|e| err(ErrorCode::EIo, format!("create a temporary folder: {e}")))?;
+    let hooks_arg = format!("core.hooksPath={}", hooks.path().display());
+    let mut args = vec!["-c", hooks_arg.as_str(), "-c", "commit.gpgsign=false", "commit", "--no-verify", "--no-gpg-sign", "-m", message.as_str(), "--only", "--"];
+    args.extend(plan.files.iter().map(String::as_str));
+    let c = run_timeout(dir, &args, None, WRITE_TIMEOUT).await?.ok_or_else(not_installed)?;
+    if !c.ok {
+        let mut e = identity_hint(&c);
+        e.message.push_str(" (the files stay staged)");
+        return Err(e);
+    }
+    let head = run(dir, &["rev-parse", "--short", "HEAD"]).await?.ok_or_else(not_installed)?;
+    let first = message.lines().next().unwrap_or("").chars().take(80).collect::<String>();
+    Ok(Some(format!("committed {} on {}: {} file(s), \"{first}\"", head.stdout.trim(), plan.branch, plan.files.len())))
+}
+
+/// What the user is asked to approve for a new branch.
+#[derive(Debug, Clone)]
+pub struct BranchPlan {
+    pub name: String,
+    pub switch: bool,
+    pub summary: String,
+    pub card: String,
+}
+
+/// Names git would accept, within the bounds of this app; never starts with `-`.
+async fn check_branch_name(dir: &Path, raw: &str) -> CmdResult<String> {
+    let n = raw.trim();
+    if n.is_empty() || n.chars().count() > MAX_BRANCH_CHARS || n.starts_with('-') || n.contains('\0') || n.chars().any(|c| c.is_control()) {
+        return Err(err(ErrorCode::EParse, format!("branch name must be 1..{MAX_BRANCH_CHARS} characters and not start with '-'")));
+    }
+    let o = run(dir, &["check-ref-format", "--branch", n]).await?.ok_or_else(not_installed)?;
+    if !o.ok || o.stdout.trim() != n {
+        return Err(err(ErrorCode::EParse, format!("'{n}' is not a valid git branch name")));
+    }
+    Ok(n.to_string())
+}
+
+pub async fn plan_branch(dir: &Path, raw_name: &str, switch: bool) -> CmdResult<BranchPlan> {
+    let name = check_branch_name(dir, raw_name).await?;
+    let st = repo_state(dir).await?;
+    clean_checks(&st)?;
+    let Some(head) = st.head.as_deref() else {
+        return Err(err(ErrorCode::EInvalidState, "the repository has no commits yet, so there is nothing to branch from"));
+    };
+    let exists = run(dir, &["rev-parse", "--verify", "-q", &format!("refs/heads/{name}")]).await?.ok_or_else(not_installed)?;
+    if exists.ok {
+        return Err(err(ErrorCode::EInvalidState, format!("a branch named '{name}' already exists")));
+    }
+    let from = st.branch.as_deref().map(|b| format!("branch {b}")).unwrap_or_else(|| "a detached HEAD".to_string());
+    let card = format!(
+        "repository: {}\nnew branch: {name}\nstarts at: {} ({from})\n{}\nNo file changes: only HEAD moves. Hooks are skipped. Nothing is pushed.",
+        st.toplevel,
+        short(head),
+        if switch { "then switches to it" } else { "stays on the current branch" },
+    );
+    Ok(BranchPlan { summary: format!("Create branch {name}{}", if switch { " and switch to it" } else { "" }), name, switch, card })
+}
+
+pub async fn create_branch(dir: &Path, raw_name: &str, switch: bool) -> CmdResult<String> {
+    let plan = plan_branch(dir, raw_name, switch).await?;
+    let hooks = tempfile::tempdir().map_err(|e| err(ErrorCode::EIo, format!("create a temporary folder: {e}")))?;
+    let hooks_arg = format!("core.hooksPath={}", hooks.path().display());
+    let mut args = vec!["-c", hooks_arg.as_str()];
+    if plan.switch {
+        args.extend(["checkout", "-q", "-b", plan.name.as_str()]);
+    } else {
+        args.extend(["branch", plan.name.as_str()]);
+    }
+    let o = run_timeout(dir, &args, None, WRITE_TIMEOUT).await?.ok_or_else(not_installed)?;
+    if !o.ok {
+        return Err(git_failed(&o));
+    }
+    Ok(format!("created branch {}{}", plan.name, if plan.switch { " and switched to it" } else { "" }))
 }
 
 // ---------------------------------------------------------------- entry points

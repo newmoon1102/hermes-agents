@@ -78,6 +78,9 @@ pub enum Call {
     Glob { base: PathBuf, pattern: String },
     /// Read-only git query in `dir` (already checked against the allowed folders).
     Git { dir: PathBuf, query: git::Query },
+    /// `fingerprint` is what the user approved (empty until `prepare_call` has planned it, which refuses to run).
+    GitCommit { dir: PathBuf, files: Vec<String>, message: String, fingerprint: String },
+    GitBranch { dir: PathBuf, name: String, switch: bool },
     /// `old_hash` is the file state the user approved.
     MultiEdit { path: String, edits: Vec<(String, String)>, old_hash: Option<String> },
     Fetch { url: String },
@@ -163,6 +166,8 @@ pub struct ToolOutput {
 
 const READ_ONLY: &[&str] = &["list_dir", "read_file", "search_files", "glob_files", "skill_view", "todo_write", "git_info"];
 const FILE_WRITE: &[&str] = &["write_file", "edit_file", "multi_edit"];
+/// Changes of a git repository (each asks every time; see `session_allowable`).
+const GIT_WRITE: &[&str] = &["git_commit", "git_branch"];
 
 /// Whether `name` may be offered and dispatched in this run (no Brave key).
 pub fn tool_available(kind: RunKind, settings: &AppSettings, name: &str) -> bool {
@@ -182,12 +187,12 @@ pub fn tool_available_with(kind: RunKind, settings: &AppSettings, brave: bool, n
             "web_search" => settings.web_search_enabled && brave,
             "ask_user" | "run_agents" | "propose_change" => true,
             "assign_task" => settings.backend == Backend::Api,
-            n => READ_ONLY.contains(&n) || FILE_WRITE.contains(&n) || matches!(n, "memory_add" | "skill_save"),
+            n => READ_ONLY.contains(&n) || FILE_WRITE.contains(&n) || GIT_WRITE.contains(&n) || matches!(n, "memory_add" | "skill_save"),
         },
         RunKind::Task(permission) => match name {
             "ask_user" | "propose_change" => true,
             "run_command" => permission == TaskPermission::EditAndRun && settings.shell_enabled,
-            n => READ_ONLY.contains(&n) || (permission != TaskPermission::ReadOnly && FILE_WRITE.contains(&n)),
+            n => READ_ONLY.contains(&n) || (permission != TaskPermission::ReadOnly && (FILE_WRITE.contains(&n) || GIT_WRITE.contains(&n))),
         },
     }
 }
@@ -212,9 +217,10 @@ pub fn session_key(name: &str, _input: &Value) -> String {
 }
 
 /// Tools whose card can never be settled with "allow for this session": a decision of that kind counts as "once".
-/// `run_command` (a command is not reviewed again) and `assign_task` (it creates background work) always ask.
+/// `run_command` (a command is not reviewed again), `assign_task` (it creates background work) and the git writes
+/// (every commit is its own decision about its own files) always ask.
 pub fn session_allowable(name: &str) -> bool {
-    !matches!(name, "run_command" | "assign_task")
+    !matches!(name, "run_command" | "assign_task" | "git_commit" | "git_branch")
 }
 
 fn schema(name: &str, description: &str, props: Value, required: &[&str]) -> Value {
@@ -336,6 +342,26 @@ pub fn tool_schemas_with(kind: RunKind, settings: &AppSettings, brave: bool) -> 
                 "limit": {"type": "integer", "description": "log only: number of commits, 1..50 (default 10)"}
             }),
             &["action"],
+        ),
+        schema(
+            "git_commit",
+            "Commit named files to the current branch of a git repository. Needs user approval every time: the card shows the branch, the message and every change that will be committed. Name each file (no folders); files that look like secrets are refused. Only those files are committed (other staged changes stay as they are). Hooks are skipped, the commit is not signed, nothing is pushed. Check the changes with git_info first.",
+            json!({
+                "files": {"type": "array", "minItems": 1, "maxItems": 50, "items": {"type": "string"}, "description": "Files relative to path"},
+                "message": {"type": "string", "description": "Commit message, 1..2000 characters"},
+                "path": {"type": "string", "description": "Folder inside the repository (default: the first workspace)"}
+            }),
+            &["files", "message"],
+        ),
+        schema(
+            "git_branch",
+            "Create a new branch at the current commit, and by default switch to it. Needs user approval. No files change; there is no way to switch to an existing branch, delete or push.",
+            json!({
+                "name": {"type": "string"},
+                "switch": {"type": "boolean", "description": "Switch to the new branch (default true)"},
+                "path": {"type": "string", "description": "Folder inside the repository (default: the first workspace)"}
+            }),
+            &["name"],
         ),
         schema(
             "web_fetch",
@@ -574,6 +600,41 @@ fn ts(env: &ToolEnv) -> String {
 
 // ---------------------------------------------------------------- prepare
 
+/// The folder of a git write: inside the allowed folders like the `run_command` cwd, never the app's own folders.
+fn git_write_dir(env: &ToolEnv, input: &Value) -> CmdResult<PathBuf> {
+    let cand = match input.get("path").and_then(|p| p.as_str()).filter(|p| !p.trim().is_empty()) {
+        Some(p) => candidate(env, p)?,
+        None => base_dir(env)?,
+    };
+    let dir = guard_read(&cand, &write_roots(env))?;
+    if is_protected(env, &dir) {
+        return Err(err(ErrorCode::EPathDenied, PROTECTED_MSG).with_detail(display_path(&dir)));
+    }
+    if !dir.is_dir() {
+        return Err(err(ErrorCode::EPathDenied, "path is not a directory").with_detail(display_path(&dir)));
+    }
+    Ok(dir)
+}
+
+/// `prepare`, plus the parts that need to run git: the plan (and so the approval card) of a commit or a new branch.
+/// A repository that cannot be committed to is refused here, before any card is shown.
+pub async fn prepare_call(env: &ToolEnv<'_>, name: &str, input: &Value) -> CmdResult<Prepared> {
+    let mut p = prepare(env, name, input)?;
+    match &mut p.call {
+        Call::GitCommit { dir, files, message, fingerprint } => {
+            let plan = git::plan_commit(dir, files, message).await?;
+            *fingerprint = plan.fingerprint.clone();
+            p.approval = Some(approval_info(plan.summary, Some(plan.card)));
+        }
+        Call::GitBranch { dir, name, switch } => {
+            let plan = git::plan_branch(dir, name, *switch).await?;
+            p.approval = Some(approval_info(plan.summary, Some(plan.card)));
+        }
+        _ => {}
+    }
+    Ok(p)
+}
+
 pub fn prepare(env: &ToolEnv, name: &str, input: &Value) -> CmdResult<Prepared> {
     if !tool_available_with(env.kind, env.settings, env.has_brave(), name) {
         let known = matches!(
@@ -591,6 +652,8 @@ pub fn prepare(env: &ToolEnv, name: &str, input: &Value) -> CmdResult<Prepared> 
                 | "skill_save"
                 | "todo_write"
                 | "git_info"
+                | "git_commit"
+                | "git_branch"
                 | "web_fetch"
                 | "web_search"
                 | "ask_user"
@@ -669,6 +732,22 @@ pub fn prepare(env: &ToolEnv, name: &str, input: &Value) -> CmdResult<Prepared> 
                 _ => return Err(err(ErrorCode::EParse, "action must be status, diff, log or branches")),
             };
             Ok(Prepared { call: Call::Git { dir, query }, approval: None })
+        }
+        "git_commit" | "git_branch" => {
+            let dir = git_write_dir(env, input)?;
+            if name == "git_branch" {
+                let branch = str_arg(input, "name")?;
+                let switch = opt_bool(input, "switch").unwrap_or(true);
+                let summary = format!("Create branch {}", branch.trim());
+                return Ok(Prepared { call: Call::GitBranch { dir, name: branch, switch }, approval: Some(approval_info(summary, None)) });
+            }
+            let files: Vec<String> = match input.get("files") {
+                Some(Value::Array(a)) => a.iter().map(|v| v.as_str().map(str::to_string).ok_or_else(|| err(ErrorCode::EParse, "files must be strings"))).collect::<CmdResult<_>>()?,
+                _ => return Err(err(ErrorCode::EParse, "argument 'files' is missing or not an array")),
+            };
+            let message = str_arg(input, "message")?;
+            let files = git::check_commit_files(&dir, &files)?;
+            Ok(Prepared { call: Call::GitCommit { dir, files, message, fingerprint: String::new() }, approval: Some(approval_info("Commit files".to_string(), None)) })
         }
         "multi_edit" => {
             let raw = str_arg(input, "path")?;
@@ -1191,6 +1270,55 @@ pub async fn execute(env: &ToolEnv<'_>, call: Call) -> CmdResult<ToolOutput> {
             let after = apply_edit(&read_utf8(&canon)?, &old, &new)?;
             let note = write_audited(env, "edit_file", &canon, true, after.as_bytes())?;
             ok(format!("Edited {}{note}", display_path(&canon)))
+        }
+        Call::GitCommit { dir, files, message, fingerprint } => {
+            let reason = format!("git_commit {} file(s) in {}", files.len(), display_path(&dir));
+            audit(env, AuditAction::AgentGit, |e| {
+                e.reason = Some(reason.clone());
+                e.message = Some(format!("intent (session {})", env.session_id));
+            })?;
+            match git::commit(&dir, &files, &message, &fingerprint).await {
+                Ok(Some(text)) => {
+                    audit(env, AuditAction::AgentGit, |e| {
+                        e.reason = Some(reason.clone());
+                        e.message = Some(text.clone());
+                    })?;
+                    ok(text)
+                }
+                Ok(None) => {
+                    let text = "the files changed since the commit was approved; nothing was committed".to_string();
+                    audit(env, AuditAction::AgentGit, |e| {
+                        e.reason = Some(reason.clone());
+                        e.result = AuditResult::Error;
+                        e.message = Some(text.clone());
+                    })?;
+                    Ok(ToolOutput { text, is_error: true })
+                }
+                Err(er) => {
+                    let _ = audit_failure(env, AuditAction::AgentGit, &er, |e| e.reason = Some(reason.clone()));
+                    Err(er)
+                }
+            }
+        }
+        Call::GitBranch { dir, name, switch } => {
+            let reason = format!("git_branch {} in {}", name.trim(), display_path(&dir));
+            audit(env, AuditAction::AgentGit, |e| {
+                e.reason = Some(reason.clone());
+                e.message = Some(format!("intent (session {})", env.session_id));
+            })?;
+            match git::create_branch(&dir, &name, switch).await {
+                Ok(text) => {
+                    audit(env, AuditAction::AgentGit, |e| {
+                        e.reason = Some(reason.clone());
+                        e.message = Some(text.clone());
+                    })?;
+                    ok(text)
+                }
+                Err(er) => {
+                    let _ = audit_failure(env, AuditAction::AgentGit, &er, |e| e.reason = Some(reason.clone()));
+                    Err(er)
+                }
+            }
         }
         Call::Run { command, cwd, timeout, sandbox } => {
             let first = sandbox.as_ref().map(|s| s.card_line() + "\n").unwrap_or_default();
