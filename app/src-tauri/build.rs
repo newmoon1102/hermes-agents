@@ -28,6 +28,8 @@ fn main() {
             "memory_save",
             "skills_list",
             "skill_get",
+            "skills_search",
+            "skill_archive",
             "skill_save",
             "skill_import",
             "schedules_list",

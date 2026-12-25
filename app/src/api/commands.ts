@@ -1,11 +1,11 @@
-// Typed invoke wrappers for the 41 Tauri commands (T1 contract section 3).
+// Typed invoke wrappers for the 45 Tauri commands (T1 contract section 3).
 // JS arg keys are camelCase; Tauri maps them to snake_case Rust parameters.
 import { invoke } from "@tauri-apps/api/core";
 import type {
   AgentSendRequest, AgentStarted, ApplyPreview, ApplyResult, ApprovalDecision, AppInfo,
   AppSettings, AuditPage, CliCheck, DecisionResult, MemoryDoc, ProposalDocSummary, ProposalDocument,
   Schedule, ScheduleInput, ScheduleRun, SecretSlotName, SecretStatus, SessionSummary,
-  SessionView, SkillDoc, SkillImportReport, SkillInfo,
+  SessionView, SkillDoc, SkillHit, SkillImportReport, SkillInfo,
   TaskInput, TaskNotifyCheck, TaskRecord,
 } from "./types";
 
@@ -46,6 +46,9 @@ export const memorySave = (name: string, content: string): Promise<MemoryDoc> =>
 
 export const skillsList = (): Promise<SkillInfo[]> => invoke<SkillInfo[]>("skills_list");
 export const skillGet = (name: string): Promise<SkillDoc> => invoke<SkillDoc>("skill_get", { name });
+export const skillsSearch = (query: string): Promise<SkillHit[]> => invoke<SkillHit[]>("skills_search", { query });
+/** "Delete": the folder moves to skills-archive/ and is kept on disk. */
+export const skillArchive = (name: string): Promise<null> => invoke<null>("skill_archive", { name });
 export const skillSave = (name: string, description: string, body: string): Promise<SkillDoc> =>
   invoke<SkillDoc>("skill_save", { name, description, body });
 export const skillImport = (fileName: string, dataBase64: string, overwrite: boolean, dryRun: boolean): Promise<SkillImportReport> =>

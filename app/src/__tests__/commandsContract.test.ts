@@ -47,6 +47,8 @@ const table: [string, () => Promise<unknown>, string, Record<string, unknown> | 
   ["cliCheck", () => api.cliCheck(), "cli_check", undefined],
   ["auditList", () => api.auditList(50, "b"), "audit_list", { limit: 50, beforeId: "b" }],
   ["taskList", () => api.taskList(true), "task_list", { includeArchived: true }],
+  ["skillsSearch", () => api.skillsSearch("abc"), "skills_search", { query: "abc" }],
+  ["skillArchive", () => api.skillArchive("a-b"), "skill_archive", { name: "a-b" }],
   ["taskGet", () => api.taskGet("t1"), "task_get", { id: "t1" }],
   ["taskSave", () => api.taskSave(task), "task_save", { input: task }],
   ["taskSubmit", () => api.taskSubmit("t1"), "task_submit", { id: "t1" }],
@@ -57,11 +59,11 @@ const table: [string, () => Promise<unknown>, string, Record<string, unknown> | 
 ];
 
 describe("commands contract", () => {
-  it("covers_all_43_wrappers", () => {
+  it("covers_all_45_wrappers", () => {
     const wrappers = Object.keys(api).sort();
-    expect(table).toHaveLength(43);
+    expect(table).toHaveLength(45);
     expect(table.map((r) => r[0]).sort()).toEqual(wrappers);
-    expect(new Set(table.map((r) => r[2])).size).toBe(43);
+    expect(new Set(table.map((r) => r[2])).size).toBe(45);
   });
 
   it.each(table)("every_wrapper_invokes_expected_command: %s", async (_name, call, cmd, args) => {
