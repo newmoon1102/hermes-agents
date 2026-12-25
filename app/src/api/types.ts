@@ -105,6 +105,8 @@ export interface SessionView { id: string; title: string; createdAt: string; upd
 export type MemoryName = "MEMORY" | "USER";
 export interface MemoryDoc { name: MemoryName; content: string; charCount: number; charLimit: number; exists: boolean; }
 export interface SkillInfo { name: string; description: string; sizeBytes: number; updatedAt: string | null; }
+/** A skill that matched a search; `snippet` is a piece of its text around the match (field "body"). */
+export interface SkillHit { name: string; field: "name" | "description" | "body"; snippet?: string; }
 export interface SkillImportFile { path: string; sizeBytes: number; }
 export interface SkillImportReport {
   name: string; description: string; files: SkillImportFile[]; totalBytes: number;

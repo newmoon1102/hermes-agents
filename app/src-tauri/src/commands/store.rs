@@ -93,6 +93,21 @@ pub async fn skill_save(state: State<'_, AppState>, name: String, description: S
     Ok(doc)
 }
 
+/// Skills whose name, description or SKILL.md text contains the query.
+#[tauri::command]
+pub async fn skills_search(state: State<'_, AppState>, query: String) -> Result<Vec<SkillHit>, CommandError> {
+    state.skills.search(&query)
+}
+
+/// "Delete" of a skill: the folder moves to `skills-archive/` (kept on disk); audit-logged.
+#[tauri::command]
+pub async fn skill_archive(state: State<'_, AppState>, name: String) -> Result<(), CommandError> {
+    let from = state.skills.skill_dir(&name)?;
+    let to = state.skills.archive(&name)?;
+    audit_user_edit(&state, &from, "archived", format!("skill '{name}' removed from the list; folder kept at {}", to.display()))?;
+    Ok(())
+}
+
 /// Install a skill package (.md / .skill / .zip, base64) from the Skills screen. `dry_run` only reports what it contains.
 /// Audited (intent then result) before and after the install; the app never deletes anything.
 #[tauri::command]

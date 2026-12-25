@@ -25,3 +25,9 @@
 .skill-preview { display: flex; flex-direction: column; gap: 0.6rem; }
 .skill-files { margin: 0; padding-left: 1.2rem; overflow-wrap: anywhere; }
 .skill-trust { border-left: 4px solid var(--warn); background: var(--warn-bg); color: var(--warn); padding: 0.4rem 0.75rem; margin: 0; border-radius: 4px; }
+
+.skill-hit { font-size: 0.85rem; overflow-wrap: anywhere; }
+.skill-hit em { font-style: normal; font-weight: 600; }
+.skill-delete { margin-top: 1rem; padding-top: 0.75rem; border-top: 1px solid var(--border); }
+.skill-delete-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.skill-delete-ask p { flex: 1 1 100%; margin: 0; }

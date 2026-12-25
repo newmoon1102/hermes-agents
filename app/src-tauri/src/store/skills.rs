@@ -440,6 +440,81 @@ impl FileSkillStore {
     }
 }
 
+/// Lower-cased one char for one char, so indices into the result are indices into the original.
+fn fold(s: &str) -> Vec<char> {
+    s.chars().map(|c| c.to_lowercase().next().unwrap_or(c)).collect()
+}
+
+fn find_at(hay: &[char], needle: &[char]) -> Option<usize> {
+    if needle.is_empty() || needle.len() > hay.len() {
+        return None;
+    }
+    hay.windows(needle.len()).position(|w| w == needle)
+}
+
+const SNIPPET_BEFORE: usize = 30;
+const SNIPPET_AFTER: usize = 70;
+pub const SEARCH_QUERY_MAX: usize = 200;
+
+impl FileSkillStore {
+    /// Skills whose name, description or body contains `query` (case-insensitive), by name. Where more than one
+    /// field matches, the name wins over the description over the body. Only SKILL.md is read.
+    pub fn search(&self, query: &str) -> CmdResult<Vec<crate::model::SkillHit>> {
+        let q = query.trim();
+        if q.chars().count() > SEARCH_QUERY_MAX {
+            return Err(err(ErrorCode::ELimit, format!("search text is longer than {SEARCH_QUERY_MAX} characters")));
+        }
+        let needle = fold(q);
+        if needle.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut out = Vec::new();
+        for info in self.infos()? {
+            if find_at(&fold(&info.name), &needle).is_some() {
+                out.push(crate::model::SkillHit { name: info.name, field: "name".into(), snippet: None });
+                continue;
+            }
+            let Some(text) = read_text_opt(&self.file(&info.name)?)? else { continue };
+            let (_, description, body) = parse(&text);
+            if find_at(&fold(&description), &needle).is_some() {
+                out.push(crate::model::SkillHit { name: info.name, field: "description".into(), snippet: None });
+                continue;
+            }
+            let chars: Vec<char> = body.chars().collect();
+            if let Some(i) = find_at(&fold(&body), &needle) {
+                let from = i.saturating_sub(SNIPPET_BEFORE);
+                let to = (i + needle.len() + SNIPPET_AFTER).min(chars.len());
+                let mid: String = chars[from..to].iter().collect();
+                let mid = collapse_ws(&mid);
+                let snippet = format!("{}{}{}", if from > 0 { "…" } else { "" }, mid, if to < chars.len() { "…" } else { "" });
+                out.push(crate::model::SkillHit { name: info.name, field: "body".into(), snippet: Some(snippet) });
+            }
+        }
+        Ok(out)
+    }
+
+    /// "Delete" of a skill: its folder moves to `skills-archive/<name>.<timestamp>` next to `skills/`, so it leaves the
+    /// list and the agent but nothing is removed from the disk (the app never deletes files). Returns the new place.
+    pub fn archive(&self, name: &str) -> CmdResult<PathBuf> {
+        let src = self.skill_dir(name)?;
+        let _g = self.lock.lock().unwrap_or_else(|p| p.into_inner());
+        if is_symlink(&src) || !src.join("SKILL.md").is_file() {
+            return Err(err(ErrorCode::ENotFound, format!("skill '{name}' not found")));
+        }
+        let root = self.dir.parent().unwrap_or(&self.dir).join("skills-archive");
+        std::fs::create_dir_all(&root).map_err(|e| CommandError::io("create the skills archive folder", &e))?;
+        let stamp = (self.clock)().format("%Y%m%dT%H%M%S").to_string();
+        let mut dest = root.join(format!("{name}.{stamp}"));
+        let mut n = 1;
+        while dest.exists() {
+            dest = root.join(format!("{name}.{stamp}-{n}"));
+            n += 1;
+        }
+        std::fs::rename(&src, &dest).map_err(|e| CommandError::io("move the skill to the archive", &e))?;
+        Ok(dest)
+    }
+}
+
 /// `<file>.bak.<YYYYMMDDThhmmss>` with an optional `-<n>`: the backups this app makes. A packaged file that
 /// merely has `.bak.` in its name does not match.
 pub fn is_app_backup(fname: &str) -> bool {

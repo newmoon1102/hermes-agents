@@ -153,6 +153,10 @@ pub struct TodoItem { pub id: String, pub content: String, pub status: TodoStatu
 pub struct MemoryDoc { pub name: String, pub content: String, pub char_count: u32, pub char_limit: u32, pub exists: bool }
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
 pub struct SkillInfo { pub name: String, pub description: String, pub size_bytes: u64, pub updated_at: Option<String> }
+/// One match of a skill search: `field` says where the text was found (`name`, `description` or `body`),
+/// `snippet` is a short piece of the body around the match.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]
+pub struct SkillHit { pub name: String, pub field: String, #[serde(default, skip_serializing_if = "Option::is_none")] pub snippet: Option<String> }
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
 pub struct SkillDoc { pub name: String, pub description: String, pub body: String, pub path: String }
 /// One file of an uploaded skill package (relative path inside the skill folder).

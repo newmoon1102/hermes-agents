@@ -1,6 +1,6 @@
-import { useId, useRef, useState } from "react";
-import { skillGet, skillSave, skillsList } from "../api/commands";
-import type { CommandError, SkillDoc } from "../api/types";
+import { useEffect, useId, useRef, useState } from "react";
+import { skillArchive, skillGet, skillSave, skillsList, skillsSearch } from "../api/commands";
+import type { CommandError, SkillDoc, SkillHit } from "../api/types";
 import { AsyncView } from "../components/AsyncView";
 import { EmptyState } from "../components/EmptyState";
 import { GrowingTextarea } from "../components/GrowingTextarea";
@@ -14,8 +14,40 @@ import "../styles/library.css";
 
 export const SKILL_NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
-function SkillForm({ initial, isNew, onSaved, onClean }: {
-  initial: SkillDoc | null; isNew: boolean; onSaved: (name: string) => void; onClean?: (clean: boolean) => void;
+/** Delete = the folder moves to skills-archive; the button asks first and says the files are kept. */
+function DeleteSkill({ name, onDeleted }: { name: string; onDeleted: (name: string) => void }) {
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<CommandError | null>(null);
+  const run = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await skillArchive(name);
+      onDeleted(name);
+    } catch (e) {
+      setError(toCommandError(e));
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="skill-delete">
+      {!asking ? (
+        <button type="button" className="btn btn-danger" onClick={() => setAsking(true)}>{t("skills.delete")}</button>
+      ) : (
+        <div role="group" aria-label={t("skills.delete")} className="skill-delete-ask">
+          <p>{t("skills.deleteAsk", { n: name })}</p>
+          <button type="button" className="btn btn-danger" disabled={busy} onClick={() => void run()}>{t("skills.deleteYes")}</button>
+          <button type="button" className="btn" disabled={busy} autoFocus onClick={() => { setAsking(false); setError(null); }}>{t("skills.deleteCancel")}</button>
+        </div>
+      )}
+      {error && <ErrorPanel error={error} />}
+    </div>
+  );
+}
+
+function SkillForm({ initial, isNew, onSaved, onClean, onDeleted }: {
+  initial: SkillDoc | null; isNew: boolean; onSaved: (name: string) => void; onClean?: (clean: boolean) => void; onDeleted?: (name: string) => void;
 }) {
   const ids = { n: useId(), d: useId(), b: useId() };
   const [name, setName] = useState(initial?.name ?? "");
@@ -73,21 +105,45 @@ function SkillForm({ initial, isNew, onSaved, onClean }: {
         {error && <ErrorPanel error={error} />}
         <button type="submit" className="btn btn-primary" disabled={busy}>{t("skills.save")}</button>
       </div>
+      {!isNew && initial && onDeleted && <DeleteSkill name={initial.name} onDeleted={onDeleted} />}
     </form>
   );
 }
 
-function SkillLoader({ name, onSaved }: { name: string; onSaved: (n: string) => void }) {
+function SkillLoader({ name, onSaved, onDeleted }: { name: string; onSaved: (n: string) => void; onDeleted: (n: string) => void }) {
   const load = useLoad(() => skillGet(name), [name]);
   return (
     <AsyncView load={load} isEmpty={() => false} empty={null}>
-      {(doc) => <SkillForm key={doc.name + doc.path} initial={doc} isNew={false} onSaved={onSaved} />}
+      {(doc) => <SkillForm key={doc.name + doc.path} initial={doc} isNew={false} onSaved={onSaved} onDeleted={onDeleted} />}
     </AsyncView>
   );
 }
 
+/** Search by name or text. Empty box: no search, `hits` is null. A newer query always wins over an older answer. */
+function useSkillSearch(query: string) {
+  const [state, setState] = useState<{ q: string; hits: SkillHit[] | null; failed: boolean }>({ q: "", hits: null, failed: false });
+  const q = query.trim();
+  useEffect(() => {
+    if (q === "") return;
+    let current = true;
+    const timer = setTimeout(() => {
+      skillsSearch(q).then(
+        (hits) => { if (current) setState({ q, hits, failed: false }); },
+        () => { if (current) setState({ q, hits: [], failed: true }); },
+      );
+    }, 250);
+    return () => { current = false; clearTimeout(timer); };
+  }, [q]);
+  if (q === "") return { q, hits: null, pending: false, failed: false };
+  return { q, hits: state.q === q ? state.hits : null, pending: state.q !== q, failed: state.q === q && state.failed };
+}
+
+const MATCH_KEY = { name: "skills.matchName", description: "skills.matchDescription", body: "skills.matchBody" } as const;
+
 export function SkillsScreen() {
   const list = useLoad(skillsList, []);
+  const [query, setQuery] = useState("");
+  const search = useSkillSearch(query);
   const [notice, setNotice] = useState<string | null>(null);
   const [selected, setSelectedState] = useState<string | "@new" | "@upload" | null>(null);
   const failures = useInstallFailures();
@@ -146,19 +202,45 @@ export function SkillsScreen() {
         }
         list={
           <AsyncView load={list} isEmpty={(d) => d.length === 0} empty={<EmptyState>{t("skills.empty")}</EmptyState>}>
-            {(items) => (
-              <ul className="list" aria-label={t("skills.list")}>
-                {items.map((s) => (
-                  <li key={s.name}>
-                    <button type="button" className="list-item" aria-current={selected === s.name} onClick={() => select(s.name)}>
-                      <strong>{s.name}</strong>
-                      <span className="muted">{s.description}</span>
-                      {s.updatedAt && <span className="muted">{t("skills.updated", { ts: s.updatedAt })}</span>}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
+            {(items) => {
+              const byName = new Map((search.hits ?? []).map((h) => [h.name, h]));
+              const shown = search.hits === null ? items : items.filter((s) => byName.has(s.name));
+              return (
+                <>
+                  <div className="lib-toolbar">
+                    <input
+                      type="search" value={query} aria-label={t("skills.search")} placeholder={t("skills.searchPlaceholder")} maxLength={200}
+                      onChange={(e) => setQuery(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === "Escape") setQuery(""); }}
+                    />
+                  </div>
+                  {search.q !== "" && search.pending && <p className="muted" role="status">{t("skills.searching")}</p>}
+                  {search.failed && <p className="field-error" role="alert">{t("skills.searchFailed")}</p>}
+                  {search.q !== "" && !search.pending && !search.failed && shown.length === 0 && (
+                    <p className="muted" role="status">{t("skills.noMatch", { q: search.q })}</p>
+                  )}
+                  {!(search.q !== "" && search.hits === null) && (
+                    <ul className="list" aria-label={t("skills.list")}>
+                      {shown.map((s) => {
+                        const hit = byName.get(s.name);
+                        return (
+                          <li key={s.name}>
+                            <button type="button" className="list-item" aria-current={selected === s.name} onClick={() => select(s.name)}>
+                              <strong>{s.name}</strong>
+                              <span className="muted">{s.description}</span>
+                              {hit && hit.field !== "name" && (
+                                <span className="skill-hit"><em>{t(MATCH_KEY[hit.field])}</em>{hit.snippet ? `: ${hit.snippet}` : ""}</span>
+                              )}
+                              {s.updatedAt && <span className="muted">{t("skills.updated", { ts: s.updatedAt })}</span>}
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </>
+              );
+            }}
           </AsyncView>
         }
         detail={
@@ -182,7 +264,11 @@ export function SkillsScreen() {
                 }} onFailed={(err, name) => { setNotice(null); recordInstallFailure(name, err); }} onClose={() => select(null)} />
               );
             })()}
-            {selected !== null && selected !== "@new" && selected !== "@upload" && <SkillLoader key={selected} name={selected} onSaved={() => list.reload()} />}
+            {selected !== null && selected !== "@new" && selected !== "@upload" && <SkillLoader key={selected} name={selected} onSaved={() => list.reload()} onDeleted={(n) => {
+              list.reload();
+              select(null);
+              setNotice(t("skills.deleted", { n }));
+            }} />}
           </>
         }
       />

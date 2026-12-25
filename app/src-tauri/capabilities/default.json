@@ -33,6 +33,8 @@
     "allow-memory-save",
     "allow-skills-list",
     "allow-skill-get",
+    "allow-skills-search",
+    "allow-skill-archive",
     "allow-skill-save",
     "allow-skill-import",
     "allow-schedules-list",
