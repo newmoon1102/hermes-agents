@@ -363,6 +363,19 @@ describe("Task form", () => {
       expect([input.workspace, input.branchMode, input.permission]).toEqual(["C:\\w", "new", "edit"]);
     });
 
+    it("a worktree of its own can be chosen and is sent with the task", async () => {
+      const ipc = await openForm(defaultSettings(), withRepos());
+      fireEvent.change(await screen.findByLabelText("Repo git (tùy chọn)"), { target: { value: "C:\\w" } });
+      const group = await screen.findByRole("group", { name: "Nhánh làm việc" });
+      fireEvent.click(within(group).getByRole("radio", { name: /Thư mục làm việc riêng/ }));
+      expect(within(group).getByRole("radio", { name: /Thư mục làm việc riêng/ })).toBeChecked();
+      type("Tên việc", "Song song");
+      type("Yêu cầu cho agent", "Làm đi");
+      click("Lưu nháp");
+      await waitFor(() => expect(ipc.count("task_save")).toBe(1));
+      expect((ipc.last("task_save")?.args as { input: TaskInput }).input.branchMode).toBe("worktree");
+    });
+
     it("a read-only task cannot have its own branch", async () => {
       const ipc = await openForm(defaultSettings(), withRepos());
       fireEvent.change(await screen.findByLabelText("Repo git (tùy chọn)"), { target: { value: "C:\\w" } });

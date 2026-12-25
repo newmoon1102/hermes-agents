@@ -203,14 +203,16 @@ export function TaskForm({ initial, settings, onSettings, run, onDone, onCancel 
                       onChange={() => set({ branchMode: "current" })} />
                     <span><strong>{t("tasks.branch.current", { branch: chosenRepo.branch ?? t("tasks.repo.detached") })}</strong></span>
                   </label>
-                  <label className={`tform-choice${d.permission === "read_only" ? " tform-choice-off" : ""}`}>
-                    <input type="radio" name={`${uid}-branch`} checked={d.branchMode === "new" && d.permission !== "read_only"}
-                      disabled={d.permission === "read_only"} onChange={() => set({ branchMode: "new" })} />
-                    <span>
-                      <strong>{t("tasks.branch.new")}</strong>
-                      <span className="muted">{t("tasks.branch.newNote")}</span>
-                    </span>
-                  </label>
+                  {(["new", "worktree"] as const).map((mode) => (
+                    <label key={mode} className={`tform-choice${d.permission === "read_only" ? " tform-choice-off" : ""}`}>
+                      <input type="radio" name={`${uid}-branch`} checked={d.branchMode === mode && d.permission !== "read_only"}
+                        disabled={d.permission === "read_only"} onChange={() => set({ branchMode: mode })} />
+                      <span>
+                        <strong>{t(mode === "new" ? "tasks.branch.new" : "tasks.branch.worktree")}</strong>
+                        <span className="muted">{t(mode === "new" ? "tasks.branch.newNote" : "tasks.branch.worktreeNote")}</span>
+                      </span>
+                    </label>
+                  ))}
                   {chosenRepo.changes > 0 && <p className="notice notice-warn">{t("tasks.repo.dirty", { n: chosenRepo.changes })}</p>}
                 </fieldset>
               )}

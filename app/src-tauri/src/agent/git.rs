@@ -993,6 +993,70 @@ pub async fn start_task_branch(dir: &Path, name: &str) -> CmdResult<String> {
     Ok(name.to_string())
 }
 
+/// Where the private working folder of a task lives: inside the repository, so it is within the folder the user
+/// already allowed, and out of the way of git (see `ensure_excluded`).
+pub fn task_worktree_path(workspace: &Path, branch: &str) -> std::path::PathBuf {
+    let leaf: String = branch.trim_start_matches("hermes/").chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '-' }).collect();
+    workspace.join(WORKTREE_DIR).join("worktrees").join(leaf)
+}
+
+/// The folder (relative to the repository) that holds everything Athena adds to a repository.
+pub const WORKTREE_DIR: &str = ".athena";
+
+/// Keep `.athena/` out of `git status` of the repository, through its private exclude file (never `.gitignore`,
+/// which is the user's and is committed). Only ever appends.
+async fn ensure_excluded(dir: &Path) -> CmdResult<()> {
+    let o = run(dir, &["rev-parse", "--git-path", "info/exclude"]).await?.ok_or_else(not_installed)?;
+    if !o.ok {
+        return Err(git_failed(&o));
+    }
+    let rel = std::path::PathBuf::from(o.stdout.trim());
+    let file = if rel.is_absolute() { rel } else { dir.join(rel) };
+    let line = format!("{WORKTREE_DIR}/");
+    let io = |e: std::io::Error| err(ErrorCode::EIo, format!("update the repository's exclude file: {e}"));
+    let old = std::fs::read_to_string(&file).unwrap_or_default();
+    if old.lines().any(|l| l.trim() == line) {
+        return Ok(());
+    }
+    if let Some(parent) = file.parent() {
+        std::fs::create_dir_all(parent).map_err(io)?;
+    }
+    use std::io::Write;
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&file).map_err(io)?;
+    let lead = if old.is_empty() || old.ends_with('\n') { "" } else { "\n" };
+    write!(f, "{lead}{line}\n").map_err(io)
+}
+
+/// The first run of a task that asked for a working folder of its own: a new branch from the current commit, in
+/// a new git worktree below the repository. Nothing in the user's own working folder changes (uncommitted changes
+/// stay where they are and are not part of the new folder). `workspace` must be the top of the repository.
+pub async fn start_task_worktree(workspace: &Path, name: &str) -> CmdResult<std::path::PathBuf> {
+    let plan = plan_branch(workspace, name, false).await?;
+    let st = repo_state(workspace).await?;
+    let same = |a: &Path, b: &Path| matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b);
+    if !same(Path::new(&st.toplevel), workspace) {
+        return Err(err(ErrorCode::EInvalidState, "the working folder must be the top folder of its git repository to give a task its own worktree"));
+    }
+    let path = task_worktree_path(workspace, &plan.name);
+    if path.exists() {
+        return Err(err(ErrorCode::EInvalidState, format!("the folder {} already exists", display(&path))));
+    }
+    ensure_excluded(workspace).await?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| err(ErrorCode::EIo, format!("create the worktree folder: {e}")))?;
+    }
+    let hooks = empty_dir().await?;
+    let hooks_arg = format!("core.hooksPath={}", hooks.path().display());
+    let target = path.to_string_lossy().into_owned();
+    let o = run_timeout(workspace, &["-c", hooks_arg.as_str(), "worktree", "add", "-q", "-b", plan.name.as_str(), target.as_str(), "HEAD"], None, WRITE_TIMEOUT)
+        .await?
+        .ok_or_else(not_installed)?;
+    if !o.ok {
+        return Err(git_failed(&o));
+    }
+    Ok(path)
+}
+
 // ---------------------------------------------------------------- entry points
 
 /// Answer one query for the agent tool. `dir` is already checked against the allowed folders by the caller.
