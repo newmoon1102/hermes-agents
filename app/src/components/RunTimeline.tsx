@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import athenaMark from "../assets/athena-mark.png";
 import type { ApprovalDecision, CommandError } from "../api/types";
 import { SentChips } from "./AttachmentChips";
 import { t } from "../i18n/vi";
@@ -84,7 +85,7 @@ export function RunTimeline({ run, onApprove, onAnswer, emptyContent, endContent
         return (
           <article key={it.id} className={`msg ${user ? "msg-user" : "msg-assistant"}`} aria-busy={!user && it.streaming}>
             <p className={labelled.has(it.id) ? "msg-role" : "msg-role visually-hidden"}>
-              {!user && labelled.has(it.id) && <span className="msg-avatar" aria-hidden="true">H</span>}
+              {!user && labelled.has(it.id) && <img className="msg-avatar" src={athenaMark} alt="" aria-hidden="true" width={22} height={22} />}
               {user ? t("chat.role.user") : t("chat.role.assistant")}
             </p>
             {user && it.kind === "user" && it.attachments && <SentChips files={it.attachments} />}
