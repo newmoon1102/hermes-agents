@@ -42,6 +42,9 @@ export function toolSummary(name: string, input: unknown): string {
     const path = typeof o.path === "string" ? summarizeInput({ path: o.path }) : "";
     return `${path} (${t("tool.editsCount", { n: o.edits.length })})`.trim();
   }
+  if (name === "git_commit" && o && Array.isArray(o.files) && typeof o.message === "string") {
+    return summarizeInput(t("tool.gitCommitCount", { n: o.files.length, message: o.message.split("\n")[0] ?? "" }));
+  }
   if (name === "todo_write" && o && Array.isArray(o.todos)) return t("tool.todoCount", { n: o.todos.length });
   return summarizeInput(input);
 }

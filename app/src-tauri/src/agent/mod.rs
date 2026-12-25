@@ -540,7 +540,7 @@ impl Rt<'_> {
             brave_base: self.env.brave_base.as_deref(),
             proposals: self.env.proposals.as_ref(),
         };
-        let prepared = match tools::prepare(&tenv, &name, &input) {
+        let prepared = match tools::prepare_call(&tenv, &name, &input).await {
             Ok(p) => p,
             Err(e) => {
                 let t = error_text(&e, &self.env.key);

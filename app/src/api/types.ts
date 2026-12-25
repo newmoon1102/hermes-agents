@@ -233,7 +233,7 @@ export interface ApplyResult { auditId: string; blockRef: string; status: BlockS
 export interface DecisionResult { auditId: string; blockRef: string; status: BlockStatus; }
 
 export type AuditAction = "import" | "apply_intent" | "apply" | "apply_failed" | "reject" | "acknowledge" | "undo" | "settings_change"
-  | "agent_write" | "agent_command" | "agent_skill" | "agent_memory" | "agent_denied" | "agent_fetch" | "agent_search"
+  | "agent_write" | "agent_command" | "agent_skill" | "agent_memory" | "agent_denied" | "agent_fetch" | "agent_search" | "agent_git"
   | "skill_import";
 export interface AuditEntry {
   id: string; ts: string; actor: string; action: AuditAction;

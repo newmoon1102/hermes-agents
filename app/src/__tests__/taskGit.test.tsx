@@ -89,3 +89,11 @@ describe("TaskGit", () => {
     ]);
   });
 });
+
+describe("approval card of a git write", () => {
+  it("offers no 'allow for this session' button: every commit and branch asks again", async () => {
+    const { ALWAYS_ASK } = await import("../components/ApprovalCard");
+    expect(ALWAYS_ASK.has("git_commit") && ALWAYS_ASK.has("git_branch") && ALWAYS_ASK.has("run_command")).toBe(true);
+    expect(ALWAYS_ASK.has("edit_file")).toBe(false);
+  });
+});

@@ -150,6 +150,10 @@ describe("ToolCard / ApprovalCard for new tools", () => {
     expect(screen.getByText("**/*.rs")).toBeInTheDocument();
     rerender(<ul><ToolCard tool={toolItem("git_info", { action: "diff" })} /></ul>);
     expect(screen.getByText("diff")).toBeInTheDocument();
+    rerender(<ul><ToolCard tool={toolItem("git_commit", { files: ["a.rs", "b.rs"], message: "Sửa lỗi A\n\nChi tiết" })} /></ul>);
+    expect(screen.getByText("2 tệp: Sửa lỗi A")).toBeInTheDocument();
+    rerender(<ul><ToolCard tool={toolItem("git_branch", { name: "feature/x" })} /></ul>);
+    expect(screen.getByText("feature/x")).toBeInTheDocument();
     rerender(<ul><ToolCard tool={toolItem("todo_write", { todos: [{}, {}] })} /></ul>);
     expect(screen.getByText("2 mục việc")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /todo_write/ })).toHaveAttribute("aria-expanded", "false");
