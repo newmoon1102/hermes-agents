@@ -415,3 +415,48 @@ fn atomic_write_failure_leaves_target() {
         Ok(_) => eprintln!("skip: this platform/user can write through the read-only flag; failure not simulated"),
     }
 }
+
+// ------------------------------------------------------------------ the app's own skills and memories
+
+/// The working folder is somewhere else; the skills and memories live in AGENT_HOME, as in the app.
+fn env_with_separate_agent_home() -> Env {
+    let mut env = Env::new();
+    let work = env.tmp.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    env.ctx.allowed_roots = vec![work];
+    env
+}
+
+#[test]
+fn a_proposal_can_patch_the_apps_own_skill_by_relative_or_absolute_path() {
+    for absolute in [false, true] {
+        let mut env = env_with_separate_agent_home();
+        let target = env.write("skills/orchestration/SKILL.md", ORIGINAL);
+        let path = if absolute { target.to_string_lossy().to_string() } else { "skills/orchestration/SKILL.md".to_string() };
+        let r = single(&mut env, &path, "patch", "`Keep answers short.`", "`Keep answers short and in Vietnamese.`");
+        let preview = env.svc.preview(&r, &env.ctx).unwrap();
+        assert!(preview.allowed, "absolute={absolute}: {preview:?}");
+        let res = approve(&mut env, &r).unwrap();
+        assert_eq!(res.status, BlockStatus::Applied);
+        assert!(std::fs::read_to_string(&target).unwrap().contains("and in Vietnamese"));
+        // And it can be undone.
+        let ctx = env.ctx.clone();
+        env.svc.undo(&res.audit_id, &ctx).unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), ORIGINAL);
+    }
+}
+
+#[test]
+fn only_skills_and_memories_of_the_agent_home_are_reachable_not_its_other_files() {
+    let mut env = env_with_separate_agent_home();
+    env.write("notes.md", ORIGINAL);
+    env.write("skills/synced/demo/SKILL.md", ORIGINAL);
+    // Next to the skills, inside AGENT_HOME but not a skill or a memory: not a target.
+    let r = single(&mut env, "notes.md", "patch", "`Keep answers short.`", "`x`");
+    let p = env.svc.preview(&r, &env.ctx).unwrap();
+    assert!(!p.allowed, "{p:?}");
+    // The read-only cache of synced skills stays read-only.
+    let r = single(&mut env, "skills/synced/demo/SKILL.md", "patch", "`Keep answers short.`", "`x`");
+    assert!(!env.svc.preview(&r, &env.ctx).unwrap().allowed);
+    assert_eq!(std::fs::read_to_string(env.root.join("notes.md")).unwrap(), ORIGINAL);
+}
