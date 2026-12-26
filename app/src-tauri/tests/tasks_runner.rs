@@ -622,7 +622,7 @@ async fn stopping_kills_a_running_command() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_permission_decides_the_tools() {
     let f = fixture().await;
-    let read = ["list_dir", "read_file", "search_files", "glob_files", "skill_view", "todo_write", "git_info", "doc_outline", "doc_read", "doc_search", "ask_user", "propose_change"];
+    let read = ["list_dir", "read_file", "search_files", "glob_files", "skill_view", "todo_write", "git_info", "doc_outline", "doc_read", "doc_search", "sheet_query", "ask_user", "propose_change"];
     let edit = ["write_file", "edit_file", "multi_edit", "git_commit", "git_init", "git_branch"];
     let cases: [(&str, TaskPermission, Vec<&str>); 3] =
         [("ro", ReadOnly, read.to_vec()), ("ed", Edit, [&read[..], &edit].concat()), ("er", EditAndRun, [&read[..], &edit, &["run_command"]].concat())];

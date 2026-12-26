@@ -631,7 +631,7 @@ fn find_unit<'a>(doc: &'a Document, unit: Option<&str>) -> CmdResult<&'a Unit> {
     let names = || doc.units.iter().map(|u| format!("\"{}\"", u.name)).collect::<Vec<_>>().join(", ");
     match unit.map(str::trim).filter(|u| !u.is_empty()) {
         None if doc.units.len() == 1 => Ok(&doc.units[0]),
-        None => Err(parse_err(format!("name the sheet with `unit`: {}", names()))),
+        None => Err(parse_err(format!("name the sheet (`unit` in doc_read, `sheet` in sheet_query): {}", names()))),
         Some(u) => doc
             .units
             .iter()
@@ -718,6 +718,354 @@ pub fn read(doc: &Document, unit: Option<&str>, from: Option<u32>, to: Option<u3
         }
     }
     Ok(out)
+}
+
+// ------------------------------------------------------------------ sheet_query: filter, count, sum, group in code
+
+pub const QUERY_DEFAULT_ROWS: usize = 20;
+pub const QUERY_MAX_ROWS: usize = 100;
+const QUERY_MAX_GROUPS: usize = 50;
+const MAX_CONDITIONS: usize = 10;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Op {
+    Eq,
+    Ne,
+    Contains,
+    Gt,
+    Ge,
+    Lt,
+    Le,
+    Empty,
+    NotEmpty,
+}
+
+#[derive(Debug, Clone)]
+pub struct Cond {
+    pub column: String,
+    pub op: Op,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Agg {
+    Count,
+    Sum,
+    Avg,
+    Min,
+    Max,
+}
+
+#[derive(Debug, Clone)]
+pub struct Query {
+    pub sheet: Option<String>,
+    pub header_row: Option<u32>,
+    pub conds: Vec<Cond>,
+    pub select: Vec<String>,
+    pub group_by: Option<String>,
+    pub agg: Agg,
+    pub agg_column: Option<String>,
+    pub limit: usize,
+}
+
+impl Query {
+    pub fn from_json(v: &serde_json::Value) -> CmdResult<Query> {
+        let text = |k: &str| v.get(k).and_then(|x| x.as_str()).map(str::trim).filter(|x| !x.is_empty()).map(str::to_string);
+        let mut conds = Vec::new();
+        if let Some(arr) = v.get("where") {
+            let arr = arr.as_array().ok_or_else(|| parse_err("`where` must be a list of {column, op, value}"))?;
+            if arr.len() > MAX_CONDITIONS {
+                return Err(parse_err(format!("at most {MAX_CONDITIONS} conditions")));
+            }
+            for c in arr {
+                let column = c.get("column").and_then(|x| x.as_str()).map(str::trim).filter(|x| !x.is_empty()).ok_or_else(|| parse_err("each condition needs a `column`"))?.to_string();
+                let op = match c.get("op").and_then(|x| x.as_str()).unwrap_or("eq") {
+                    "eq" | "=" | "==" => Op::Eq,
+                    "ne" | "!=" => Op::Ne,
+                    "contains" => Op::Contains,
+                    "gt" | ">" => Op::Gt,
+                    "ge" | ">=" => Op::Ge,
+                    "lt" | "<" => Op::Lt,
+                    "le" | "<=" => Op::Le,
+                    "empty" => Op::Empty,
+                    "not_empty" => Op::NotEmpty,
+                    o => return Err(parse_err(format!("unknown op '{o}' (eq, ne, contains, gt, ge, lt, le, empty, not_empty)"))),
+                };
+                let value = match c.get("value") {
+                    Some(serde_json::Value::String(s)) => s.clone(),
+                    Some(serde_json::Value::Number(n)) => n.to_string(),
+                    Some(serde_json::Value::Bool(b)) => b.to_string(),
+                    _ => String::new(),
+                };
+                if !matches!(op, Op::Empty | Op::NotEmpty) && c.get("value").is_none() {
+                    return Err(parse_err(format!("the condition on '{column}' needs a `value`")));
+                }
+                conds.push(Cond { column, op, value });
+            }
+        }
+        let select = match v.get("select") {
+            Some(a) => a.as_array().ok_or_else(|| parse_err("`select` must be a list of column names"))?.iter().filter_map(|x| x.as_str().map(|s| s.trim().to_string())).filter(|s| !s.is_empty()).collect(),
+            None => Vec::new(),
+        };
+        let agg = match text("aggregate").as_deref().unwrap_or("count") {
+            "count" => Agg::Count,
+            "sum" => Agg::Sum,
+            "avg" | "average" => Agg::Avg,
+            "min" => Agg::Min,
+            "max" => Agg::Max,
+            o => return Err(parse_err(format!("unknown aggregate '{o}' (count, sum, avg, min, max)"))),
+        };
+        let agg_column = text("aggregate_column");
+        if matches!(agg, Agg::Sum | Agg::Avg | Agg::Min | Agg::Max) && agg_column.is_none() {
+            return Err(parse_err("sum, avg, min and max need `aggregate_column`"));
+        }
+        let limit = v.get("limit").and_then(|x| x.as_u64()).map(|x| x as usize).unwrap_or(QUERY_DEFAULT_ROWS);
+        if !(1..=QUERY_MAX_ROWS).contains(&limit) {
+            return Err(parse_err(format!("limit must be 1..{QUERY_MAX_ROWS}")));
+        }
+        Ok(Query {
+            sheet: text("sheet").or_else(|| v.get("sheet").and_then(|x| x.as_u64()).map(|n| n.to_string())),
+            header_row: v.get("header_row").and_then(|x| x.as_u64()).map(|x| x as u32),
+            conds,
+            select,
+            group_by: text("group_by"),
+            agg,
+            agg_column,
+            limit,
+        })
+    }
+}
+
+/// The cell texts of a rendered spreadsheet line (`R5 | a | b |  | d`), from the sheet's first column.
+fn cells(line: &str) -> Vec<&str> {
+    line.split_once(" | ").map(|x| x.1.split(" | ").collect()).unwrap_or_default()
+}
+
+/// A number in a cell: plain `1234.5`, or with thousands separators and a currency or percent mark.
+fn num(s: &str) -> Option<f64> {
+    let t = s.trim();
+    if t.is_empty() {
+        return None;
+    }
+    if let Ok(n) = t.parse::<f64>() {
+        return n.is_finite().then_some(n);
+    }
+    let cleaned: String = t.chars().filter(|c| !matches!(c, ',' | '¥' | '$' | '€' | '£' | '%' | ' ' | '₫')).collect();
+    if cleaned.is_empty() || !cleaned.chars().any(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    cleaned.parse::<f64>().ok().filter(|n| n.is_finite())
+}
+
+fn fmt_num(n: f64) -> String {
+    if n.fract() == 0.0 && n.abs() < 1e15 {
+        format!("{}", n as i64)
+    } else {
+        let s = format!("{n:.6}");
+        s.trim_end_matches('0').trim_end_matches('.').to_string()
+    }
+}
+
+/// Column reference: a header name (exact, then unique prefix/substring, ignoring case) or column letters (`C`).
+fn find_col(header: &[&str], first_col: u32, r: &str) -> CmdResult<usize> {
+    let want = r.trim().to_lowercase();
+    if let Some(i) = header.iter().position(|h| h.trim().to_lowercase() == want) {
+        return Ok(i);
+    }
+    // Column letters win over a part of a header name ("D" is column D, not the one header that has a d in it).
+    if r.len() <= 3 && r.chars().all(|c| c.is_ascii_alphabetic()) {
+        let col = r.to_ascii_uppercase().bytes().fold(0u32, |a, b| a * 26 + (b - b'A') as u32 + 1);
+        if col >= first_col && ((col - first_col) as usize) < header.len() {
+            return Ok((col - first_col) as usize);
+        }
+    }
+    let part: Vec<usize> = header.iter().enumerate().filter(|(_, h)| h.trim().to_lowercase().contains(&want)).map(|x| x.0).collect();
+    if part.len() == 1 {
+        return Ok(part[0]);
+    }
+    let names = header.iter().enumerate().filter(|(_, h)| !h.is_empty()).map(|(i, h)| format!("{} = \"{}\"", col_letters(first_col + i as u32), h)).collect::<Vec<_>>().join(", ");
+    if part.len() > 1 {
+        return Err(parse_err(format!("column '{r}' matches several headers; use the exact name or the letter. Columns: {names}")));
+    }
+    Err(err(ErrorCode::ENotFound, format!("no column '{r}'. Columns: {names}")))
+}
+
+fn cond_matches(c: &Cond, cell: &str) -> bool {
+    let cell = cell.trim();
+    match c.op {
+        Op::Empty => cell.is_empty(),
+        Op::NotEmpty => !cell.is_empty(),
+        Op::Contains => cell.to_lowercase().contains(&c.value.trim().to_lowercase()),
+        Op::Eq | Op::Ne => {
+            let same = match (num(cell), num(&c.value)) {
+                (Some(a), Some(b)) => a == b,
+                _ => cell.to_lowercase() == c.value.trim().to_lowercase(),
+            };
+            same == (c.op == Op::Eq)
+        }
+        Op::Gt | Op::Ge | Op::Lt | Op::Le => {
+            let ord = match (num(cell), num(&c.value)) {
+                (Some(a), Some(b)) => a.partial_cmp(&b),
+                // A number is never compared with text ("n/a" is not above 4).
+                _ if num(&c.value).is_some() => None,
+                // Dates come as ISO text, which orders correctly as text; empty cells never satisfy a comparison.
+                _ if !cell.is_empty() => Some(cell.to_lowercase().cmp(&c.value.trim().to_lowercase())),
+                _ => None,
+            };
+            match ord {
+                None => false,
+                Some(o) => match c.op {
+                    Op::Gt => o.is_gt(),
+                    Op::Ge => o.is_ge(),
+                    Op::Lt => o.is_lt(),
+                    _ => o.is_le(),
+                },
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct Acc {
+    count: usize,
+    n: usize,
+    sum: f64,
+    min: Option<f64>,
+    max: Option<f64>,
+}
+
+impl Acc {
+    fn add(&mut self, v: Option<f64>) {
+        self.count += 1;
+        if let Some(v) = v {
+            self.n += 1;
+            self.sum += v;
+            self.min = Some(self.min.map_or(v, |m| m.min(v)));
+            self.max = Some(self.max.map_or(v, |m| m.max(v)));
+        }
+    }
+
+    fn value(&self, agg: Agg) -> String {
+        match agg {
+            Agg::Count => self.count.to_string(),
+            Agg::Sum => fmt_num(self.sum),
+            Agg::Avg if self.n > 0 => fmt_num(self.sum / self.n as f64),
+            Agg::Min => self.min.map(fmt_num).unwrap_or_else(|| "-".into()),
+            Agg::Max => self.max.map(fmt_num).unwrap_or_else(|| "-".into()),
+            Agg::Avg => "-".into(),
+        }
+    }
+}
+
+/// Filters rows, then lists them, or counts, sums, averages, finds the min or max, optionally per group. Everything is
+/// computed here, not by the model; the answer says how many rows matched and which rows could not be used.
+pub fn query(doc: &Document, q: &Query) -> CmdResult<String> {
+    if doc.kind != Kind::Xlsx {
+        return Err(parse_err("sheet_query works on spreadsheets; for a PDF use doc_search and doc_read"));
+    }
+    let u = find_unit(doc, q.sheet.as_deref())?;
+    let hdr_no = q.header_row.or_else(|| u.lines.first().map(|l| l.0)).ok_or_else(|| parse_err("the sheet is empty"))?;
+    let hdr_line = u.lines.iter().find(|l| l.0 == hdr_no).ok_or_else(|| parse_err(format!("row {hdr_no} is empty or missing; pick the header row with `header_row`")))?;
+    let header = cells(&hdr_line.1);
+    let first = u.first_col.max(1);
+    let col = |r: &str| find_col(&header, first, r);
+    let conds: Vec<(usize, &Cond)> = q.conds.iter().map(|c| col(&c.column).map(|i| (i, c))).collect::<CmdResult<_>>()?;
+    let select: Vec<usize> = q.select.iter().map(|c| col(c)).collect::<CmdResult<_>>()?;
+    let group = q.group_by.as_deref().map(col).transpose()?;
+    let agg_col = q.agg_column.as_deref().map(col).transpose()?;
+    let name_of = |i: usize| if header[i].is_empty() { col_letters(first + i as u32) } else { header[i].to_string() };
+
+    let data: Vec<&(u32, String)> = u.lines.iter().filter(|l| l.0 > hdr_no).collect();
+    let mut matched: Vec<&(u32, String)> = Vec::new();
+    for l in &data {
+        let c = cells(&l.1);
+        if conds.iter().all(|(i, cond)| cond_matches(cond, c.get(*i).copied().unwrap_or(""))) {
+            matched.push(l);
+        }
+    }
+    let mut out = format!("sheet \"{}\", header row {hdr_no}: {} of {} data rows match", u.name, matched.len(), data.len());
+    if !q.conds.is_empty() {
+        let d: Vec<String> = q
+            .conds
+            .iter()
+            .map(|c| format!("{} {} {}", c.column, format!("{:?}", c.op).to_lowercase(), c.value))
+            .collect();
+        out.push_str(&format!(" ({})", d.join(" AND ")));
+    }
+    out.push_str("\nCompletely empty rows are not in the file and not counted.\n");
+
+    let aggregate = q.agg != Agg::Count || q.agg_column.is_some() || group.is_some();
+    if !aggregate {
+        let cols: Vec<usize> = if select.is_empty() { (0..header.len()).collect() } else { select };
+        out.push_str(&format!("columns: {}\n", cols.iter().map(|i| name_of(*i)).collect::<Vec<_>>().join(" | ")));
+        for l in matched.iter().take(q.limit) {
+            let c = cells(&l.1);
+            out.push_str(&format!("R{} | {}\n", l.0, cols.iter().map(|i| c.get(*i).copied().unwrap_or("")).collect::<Vec<_>>().join(" | ")));
+        }
+        if matched.len() > q.limit {
+            out.push_str(&format!("... {} more matching rows (narrow the conditions, or raise `limit` up to {QUERY_MAX_ROWS})\n", matched.len() - q.limit));
+        }
+        return Ok(cap_text(out, READ_CHARS));
+    }
+
+    let mut groups: Vec<(String, Acc)> = Vec::new();
+    let mut total = Acc::default();
+    let mut unusable: Vec<u32> = Vec::new();
+    for l in &matched {
+        let c = cells(&l.1);
+        let v = match agg_col {
+            Some(i) => {
+                let t = c.get(i).copied().unwrap_or("");
+                let n = num(t);
+                if n.is_none() && q.agg != Agg::Count {
+                    unusable.push(l.0);
+                }
+                n
+            }
+            None => None,
+        };
+        total.add(v);
+        if let Some(g) = group {
+            let key = c.get(g).copied().unwrap_or("").trim().to_string();
+            let key = if key.is_empty() { "(empty)".to_string() } else { key };
+            match groups.iter_mut().find(|x| x.0.to_lowercase() == key.to_lowercase()) {
+                Some(x) => x.1.add(v),
+                None => {
+                    let mut a = Acc::default();
+                    a.add(v);
+                    groups.push((key, a));
+                }
+            }
+        }
+    }
+    let what = match (q.agg, agg_col) {
+        (Agg::Count, _) => "rows".to_string(),
+        (a, Some(i)) => format!("{} of {}", format!("{a:?}").to_lowercase(), name_of(i)),
+        _ => "rows".to_string(),
+    };
+    if group.is_some() {
+        groups.sort_by(|a, b| {
+            let (x, y) = (a.1.value(q.agg), b.1.value(q.agg));
+            y.parse::<f64>().unwrap_or(f64::MIN).partial_cmp(&x.parse::<f64>().unwrap_or(f64::MIN)).unwrap_or(std::cmp::Ordering::Equal).then(a.0.cmp(&b.0))
+        });
+        out.push_str(&format!("{what} per {} ({} groups, largest first):\n", name_of(group.unwrap_or(0)), groups.len()));
+        for (k, a) in groups.iter().take(QUERY_MAX_GROUPS) {
+            out.push_str(&format!("{k}: {}{}\n", a.value(q.agg), if q.agg == Agg::Count { String::new() } else { format!(" ({} rows)", a.count) }));
+        }
+        if groups.len() > QUERY_MAX_GROUPS {
+            out.push_str(&format!("... {} more groups\n", groups.len() - QUERY_MAX_GROUPS));
+        }
+    }
+    out.push_str(&format!("{} {}: {}", if group.is_some() { "total" } else { "result" }, what, total.value(q.agg)));
+    if q.agg != Agg::Count {
+        out.push_str(&format!(" (over {} numeric values of {} matching rows)", total.n, total.count));
+    }
+    out.push('\n');
+    if !unusable.is_empty() {
+        let shown: Vec<String> = unusable.iter().take(5).map(|r| format!("R{r}")).collect();
+        out.push_str(&format!("{} matching rows have no number in that column and were left out: {}{}\n", unusable.len(), shown.join(", "), if unusable.len() > 5 { ", ..." } else { "" }));
+    }
+    Ok(cap_text(out, READ_CHARS))
 }
 
 pub enum Matcher {
@@ -966,5 +1314,65 @@ mod tests {
         let fake = tmp.path().join("fake.pdf");
         std::fs::write(&fake, "hello").unwrap();
         assert!(load(&fake, &home).unwrap_err().message.contains("does not match"));
+    }
+
+    fn sales() -> Document {
+        let rows: [[&str; 5]; 6] = [
+            ["Region", "Item", "Qty", "Price", "Date"],
+            ["North", "Pen", "10", "1.5", "2023-01-05"],
+            ["South", "Pen", "5", "1.5", "2023-02-10"],
+            ["North", "Ink", "3", "1,200", "2023-02-11"],
+            ["South", "Ink", "n/a", "20", "2023-03-01"],
+            ["north", "Pad", "7", "", "2023-03-09"],
+        ];
+        let lines = rows.iter().enumerate().map(|(i, r)| (i as u32 + 1, format!("R{} | {}", i + 1, r.join(" | ")))).collect();
+        Document { version: CACHE_VERSION, kind: Kind::Xlsx, warnings: vec![], units: vec![Unit { name: "S".into(), hidden: false, lines, first_col: 1, last_col: 5, note: None }] }
+    }
+
+    fn q(json: serde_json::Value) -> String {
+        query(&sales(), &Query::from_json(&json).unwrap()).unwrap_or_else(|e| format!("ERR {}", e.message))
+    }
+
+    #[test]
+    fn sheet_query_filters_counts_sums_and_groups_in_code() {
+        let r = q(serde_json::json!({"where": [{"column": "region", "op": "eq", "value": "north"}]}));
+        assert!(r.contains("3 of 5 data rows match") && r.contains("R2 | North | Pen | 10") && r.contains("R6 | north | Pad | 7"), "{r}");
+        let r = q(serde_json::json!({"where": [{"column": "Qty", "op": "gt", "value": 4}], "select": ["Item", "Qty"]}));
+        assert!(r.contains("3 of 5") && r.contains("columns: Item | Qty") && r.contains("R6 | Pad | 7") && !r.contains("n/a"), "text is not above a number: {r}");
+        let r = q(serde_json::json!({"aggregate": "sum", "aggregate_column": "Qty"}));
+        assert!(r.contains("result sum of Qty: 25 (over 4 numeric values of 5 matching rows)") && r.contains("1 matching rows have no number") && r.contains("R5"), "{r}");
+        let r = q(serde_json::json!({"aggregate": "sum", "aggregate_column": "D", "where": [{"column": "Item", "op": "eq", "value": "Pen"}]}));
+        assert!(r.contains("sum of Price: 3"), "a column by its letter: {r}");
+        let r = q(serde_json::json!({"aggregate": "sum", "aggregate_column": "Price", "where": [{"column": "Item", "op": "eq", "value": "ink"}]}));
+        assert!(r.contains("sum of Price: 1220"), "thousands separators are read: {r}");
+        let r = q(serde_json::json!({"group_by": "Region", "aggregate": "sum", "aggregate_column": "Qty"}));
+        assert!(r.contains("North: 20 (3 rows)") && r.contains("South: 5 (2 rows)") && r.contains("total sum of Qty: 25"), "groups ignore case: {r}");
+        let r = q(serde_json::json!({"group_by": "Item"}));
+        assert!(r.contains("Pen: 2") && r.contains("Ink: 2") && r.contains("total rows: 5"), "{r}");
+        let r = q(serde_json::json!({"where": [{"column": "Date", "op": "ge", "value": "2023-02-10"}, {"column": "Date", "op": "lt", "value": "2023-03-01"}]}));
+        assert!(r.contains("2 of 5") && r.contains("R3") && r.contains("R4"), "ISO dates compare as dates: {r}");
+        let r = q(serde_json::json!({"where": [{"column": "Price", "op": "empty"}], "aggregate": "max", "aggregate_column": "Qty"}));
+        assert!(r.contains("1 of 5") && r.contains("max of Qty: 7"), "{r}");
+        let r = q(serde_json::json!({"where": [{"column": "Item", "op": "contains", "value": "n"}], "aggregate": "avg", "aggregate_column": "Qty"}));
+        assert!(r.contains("avg of Qty: 6") && r.contains("over 3 numeric values of 4"), "{r}");
+    }
+
+    #[test]
+    fn sheet_query_reports_bad_requests() {
+        assert!(q(serde_json::json!({"where": [{"column": "Nope", "op": "eq", "value": 1}]})).contains("no column 'Nope'. Columns: A = \"Region\""));
+        assert!(Query::from_json(&serde_json::json!({"where": [{"column": "x", "op": "eq"}]})).is_err());
+        assert!(Query::from_json(&serde_json::json!({"where": [{"column": "x", "op": "like", "value": 1}]})).is_err());
+        assert!(Query::from_json(&serde_json::json!({"aggregate": "sum"})).is_err());
+        assert!(Query::from_json(&serde_json::json!({"limit": 0})).is_err());
+        assert!(q(serde_json::json!({"header_row": 40})).starts_with("ERR"));
+        let pdf = Document { version: CACHE_VERSION, kind: Kind::Pdf, units: vec![], warnings: vec![] };
+        assert!(query(&pdf, &Query::from_json(&serde_json::json!({})).unwrap()).is_err());
+        let r = q(serde_json::json!({"limit": 2}));
+        assert!(r.contains("5 of 5") && r.contains("... 3 more matching rows"), "{r}");
+        assert_eq!(num("1,234.5"), Some(1234.5));
+        assert_eq!(num("¥5,000"), Some(5000.0));
+        assert_eq!(num("12%"), Some(12.0));
+        assert_eq!(num("n/a"), None);
+        assert_eq!(num("TRUE"), None);
     }
 }

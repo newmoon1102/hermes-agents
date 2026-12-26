@@ -193,3 +193,18 @@ async fn the_doc_tools_keep_to_the_rules_of_the_read_tools() {
     assert!(!f.root.join("doc_cache").exists());
     assert!(std::fs::read_dir(f.home.join("doc_cache")).unwrap().count() >= 1);
 }
+
+#[tokio::test]
+async fn sheet_query_computes_instead_of_the_model() {
+    let f = fixture();
+    f.put("orders.xlsx", &xlsx(500)); // rows 2..=501: even rows Acme, odd rows Globex; Amount = row * 10
+    let r = f.t("sheet_query", json!({"path": "orders.xlsx", "sheet": "Orders", "group_by": "Customer", "aggregate": "sum", "aggregate_column": "Amount"})).await.unwrap();
+    // Acme: even rows 2..=500 -> 10 * (2+4+...+500) = 10 * 62750; Globex: odd rows 3..=501 -> 10 * 63000
+    assert!(r.contains("Globex: 630000 (250 rows)") && r.contains("Acme Ltd: 627500 (250 rows)") && r.contains("total sum of Amount: 1257500"), "{r}");
+    let r = f.t("sheet_query", json!({"path": "orders.xlsx", "sheet": "Orders", "where": [{"column": "amount", "op": "gt", "value": 4990}, {"column": "Customer", "op": "contains", "value": "glob"}], "limit": 5})).await.unwrap();
+    assert!(r.contains("1 of 500 data rows match") && !r.contains("R499") && r.contains("R501 | Globex | 5010"), "{r}");
+    assert!(f.t("sheet_query", json!({"path": "orders.xlsx", "sheet": "Orders", "where": [{"column": "Nope", "op": "eq", "value": 1}]})).await.unwrap_err().contains("Columns: A = \"Customer\""));
+    assert!(f.t("sheet_query", json!({"path": "orders.xlsx", "sheet": 1, "aggregate": "sum"})).await.unwrap_err().contains("aggregate_column"));
+    f.put("c.pdf", &pdf(&["x"]));
+    assert!(f.t("sheet_query", json!({"path": "c.pdf"})).await.unwrap_err().contains("spreadsheets"));
+}

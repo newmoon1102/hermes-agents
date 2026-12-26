@@ -85,6 +85,7 @@ pub enum Call {
     DocOutline { path: PathBuf },
     DocRead { path: PathBuf, unit: Option<String>, from: Option<u32>, to: Option<u32> },
     DocSearch { path: PathBuf, query: String, regex: bool, max_results: usize },
+    SheetQuery { path: PathBuf, query: docs::Query },
     /// Read-only git query in `dir` (already checked against the allowed folders).
     Git { dir: PathBuf, query: git::Query },
     /// `fingerprint` is what the user approved (empty until `prepare_call` has planned it, which refuses to run).
@@ -180,7 +181,7 @@ pub struct ToolOutput {
     pub is_error: bool,
 }
 
-const READ_ONLY: &[&str] = &["list_dir", "read_file", "search_files", "glob_files", "skill_view", "todo_write", "git_info", "doc_outline", "doc_read", "doc_search"];
+const READ_ONLY: &[&str] = &["list_dir", "read_file", "search_files", "glob_files", "skill_view", "todo_write", "git_info", "doc_outline", "doc_read", "doc_search", "sheet_query"];
 const FILE_WRITE: &[&str] = &["write_file", "edit_file", "multi_edit"];
 /// Changes of a git repository (each asks every time; see `session_allowable`).
 const GIT_WRITE: &[&str] = &["git_init", "git_commit", "git_branch"];
@@ -306,6 +307,26 @@ pub fn tool_schemas_with(kind: RunKind, settings: &AppSettings, brave: bool) -> 
                 "max_results": {"type": "integer", "description": "1..50, default 20"}
             }),
             &["query"],
+        ),
+        schema(
+            "sheet_query",
+            "Filter, count, sum, average, min/max or group the rows of ONE sheet of a spreadsheet, computed in code (exact; never add up numbers yourself). Columns are named by their header text (case-insensitive; a part of it works when unique) or by letter (A, B...). Examples: rows where Region = North and Qty > 4: where=[{column:\"Region\",op:\"eq\",value:\"North\"},{column:\"Qty\",op:\"gt\",value:4}]; total per customer: group_by=\"Customer\", aggregate=\"sum\", aggregate_column=\"Amount\". The answer says how many rows matched and which rows had no number to add. Without aggregate it lists matching rows (default 20, max 100). Use doc_outline first to see the sheets and the header row; values are as in doc_read (dates are ISO text).",
+            json!({
+                "path": {"type": "string"},
+                "sheet": {"type": "string", "description": "Sheet name or number; optional when the workbook has one sheet"},
+                "header_row": {"type": "integer", "description": "Row number of the column names (default: the first row of the sheet)"},
+                "where": {"type": "array", "maxItems": 10, "description": "All conditions must hold", "items": {"type": "object", "properties": {
+                    "column": {"type": "string"},
+                    "op": {"type": "string", "enum": ["eq", "ne", "contains", "gt", "ge", "lt", "le", "empty", "not_empty"]},
+                    "value": {"type": ["string", "number"], "description": "Not needed for empty / not_empty"}
+                }, "required": ["column", "op"]}},
+                "select": {"type": "array", "items": {"type": "string"}, "description": "Columns to list (default: all)"},
+                "group_by": {"type": "string", "description": "Column to group by; gives one result per value"},
+                "aggregate": {"type": "string", "enum": ["count", "sum", "avg", "min", "max"], "description": "Default count"},
+                "aggregate_column": {"type": "string", "description": "Needed for sum, avg, min, max"},
+                "limit": {"type": "integer", "description": "Rows to list, 1..100 (default 20)"}
+            }),
+            &["path"],
         ),
         schema(
             "write_file",
@@ -755,6 +776,7 @@ pub fn prepare(env: &ToolEnv, name: &str, input: &Value) -> CmdResult<Prepared> 
                 | "doc_outline"
                 | "doc_read"
                 | "doc_search"
+                | "sheet_query"
                 | "write_file"
                 | "edit_file"
                 | "multi_edit"
@@ -855,6 +877,7 @@ pub fn prepare(env: &ToolEnv, name: &str, input: &Value) -> CmdResult<Prepared> 
             }
             Ok(Prepared { call: Call::DocSearch { path, query, regex: opt_bool(input, "regex").unwrap_or(false), max_results }, approval: None })
         }
+        "sheet_query" => Ok(Prepared { call: Call::SheetQuery { path: resolve_read(env, &str_arg(input, "path")?)?, query: docs::Query::from_json(input)? }, approval: None }),
         "git_info" => {
             let dir = match input.get("path").and_then(|p| p.as_str()).filter(|p| !p.trim().is_empty()) {
                 Some(p) => resolve_read(env, p)?,
@@ -1467,6 +1490,10 @@ pub async fn execute(env: &ToolEnv<'_>, call: Call) -> CmdResult<ToolOutput> {
         Call::DocRead { path, unit, from, to } => {
             let home = env.agent_home.to_path_buf();
             ok(blocking(move || docs::load(&path, &home).and_then(|d| docs::read(&d, unit.as_deref(), from, to))).await?)
+        }
+        Call::SheetQuery { path, query } => {
+            let home = env.agent_home.to_path_buf();
+            ok(blocking(move || docs::load(&path, &home).and_then(|d| docs::query(&d, &query))).await?)
         }
         Call::DocSearch { path, query, regex, max_results } => {
             let home = env.agent_home.to_path_buf();
