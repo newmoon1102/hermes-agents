@@ -128,7 +128,7 @@ Lệnh của bạn, chạy tự động quanh lệnh gọi công cụ, để vi�
 
 ## 10. Bảo mật
 
-* **Thư mục**: công cụ chỉ chạm các thư mục cho phép. Từ chối `..`, symlink/junction, đường dẫn UNC, luồng dữ liệu phụ NTFS. Tệp tên bí mật (`.env`, `*.pem`, `id_*`, `credentials*`, `.ssh`, `.aws`…) không đọc hay ghi được; dữ liệu của ứng dụng và `settings.json` agent không ghi được.
+* **Thư mục**: công cụ chỉ chạm các thư mục cho phép. Từ chối `..`, symlink/junction, đường dẫn UNC, luồng dữ liệu phụ NTFS. Tệp tên bí mật (`.env`, `*.pem`, `id_*`, `credentials*`, `.ssh`, `.aws`…) không đọc hay ghi được; dữ liệu của ứng dụng và `settings.json` agent không ghi được. Công cụ ghi tệp cũng từ chối mọi đường dẫn nằm trong thư mục `.git` (hook hay cấu hình đặt ở đó sẽ chạy ngoài ứng dụng khi bạn dùng git); hãy dùng công cụ git.
 * **Ghi tệp**: bản sao `.bak.<giờ>` trước, ghi nguyên tử, kiểm tra tệp chưa đổi kể từ lúc bạn duyệt. Không có công cụ, lệnh hay giao diện nào xóa tệp.
 * **Shell**: hiện lệnh và thư mục trước khi duyệt; môi trường lọc sạch (không `ANTHROPIC_*`, không biến chứa KEY/TOKEN/SECRET/PASSWORD); hết giờ thì dừng (mặc định 60 giây, tối đa 300), output tối đa 20000 ký tự. Có thể tắt shell.
 * **Sandbox (tùy chọn)**: chạy mỗi lệnh trong container Docker/Podman dùng một lần: không mạng (trừ khi bật), chỉ mount thư mục làm việc, giới hạn bộ nhớ và số tiến trình, bỏ mọi capability, hệ thống tệp gốc chỉ đọc. Không có engine thì lệnh thất bại, không quay về shell của máy.

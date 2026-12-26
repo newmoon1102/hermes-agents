@@ -1031,3 +1031,30 @@ async fn assign_task_is_refused_when_the_run_has_no_task_store() {
     let e = match tools::prepare(&t.env(RunKind::Interactive), "assign_task", &input) { Err(e) => e, Ok(_) => panic!("expected an error") };
     assert_eq!(e.code, ErrorCode::EDenied);
 }
+
+// ------------------------------------------------------------------ nothing inside .git
+
+#[tokio::test]
+async fn the_agent_cannot_write_inside_a_git_folder_but_can_write_git_like_names() {
+    let t = tfix();
+    std::fs::create_dir_all(t.root.join(".git/hooks")).unwrap();
+    std::fs::create_dir_all(t.root.join("sub/.git")).unwrap();
+    t.w(".git/config", "[core]\n");
+    t.w("sub/.git/config", "[core]\n");
+    for path in [".git/hooks/pre-commit", ".git/config", ".GIT/hooks/post-merge", "sub/.git/config", "sub/.git/hooks/x", "a/../.git/config", "GIT~1/config"] {
+        let r = t.call("write_file", json!({"path": path, "content": "#!/bin/sh\necho x\n"})).await;
+        let e = r.expect_err(path);
+        assert!(e.contains("EPathDenied"), "{path}: {e}");
+    }
+    let e = t.call("edit_file", json!({"path": ".git/config", "old": "core", "new": "x"})).await.unwrap_err();
+    assert!(e.contains("EPathDenied"), "{e}");
+    let e = t.call("multi_edit", json!({"path": "sub/.git/config", "edits": [{"old": "core", "new": "x"}]})).await.unwrap_err();
+    assert!(e.contains("EPathDenied"), "{e}");
+    assert_eq!(std::fs::read_to_string(t.root.join(".git/config")).unwrap(), "[core]\n");
+    assert!(!t.root.join(".git/hooks/pre-commit").exists());
+    // Names that only look like it are fine.
+    for path in [".gitignore", ".gitattributes", ".github/workflows/ci.yml", "docs/git/notes.md", "src/.gitkeep", "my.git/readme.md"] {
+        let (text, is_err) = t.call("write_file", json!({"path": path, "content": "ok\n"})).await.unwrap_or_else(|e| panic!("{path}: {e}"));
+        assert!(!is_err, "{path}: {text}");
+    }
+}
