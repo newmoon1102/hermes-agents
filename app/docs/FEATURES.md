@@ -40,6 +40,7 @@ Tài liệu này mô tả chức năng theo từng tab. Cài đặt: xem `INSTAL
 | Nhóm | Công cụ | Duyệt? |
 |---|---|---|
 | Đọc | `list_dir`, `read_file`, `search_files` (chuỗi hoặc regex), `glob_files`, `skill_view` | Không |
+| Tài liệu Excel, PDF | `doc_outline` (bản đồ), `doc_read` (đọc một đoạn), `doc_search` (tìm từ khóa trong một tệp hoặc cả thư mục) | Không |
 | Hỏi và lập kế hoạch | `ask_user` (tối đa 6 lựa chọn), `todo_write` | Không |
 | Đề xuất | `propose_change` (chỉ điền Hộp đề xuất, không sửa gì) | Không |
 | Ghi tệp | `write_file`, `edit_file`, `multi_edit` (tối đa 20 thay thế, tất cả hoặc không) | **Có**, hiện diff |
@@ -52,6 +53,21 @@ Tài liệu này mô tả chức năng theo từng tab. Cài đặt: xem `INSTAL
 | Song song | `run_agents` (tối đa 4 agent con), `assign_task` (tối đa 5 việc nền) | `assign_task` luôn hỏi |
 
 Tùy chọn của thẻ duyệt: cho phép **một lần**, cho phép công cụ đó **trong phiên này**, hoặc từ chối. `run_command`, `assign_task` và các công cụ git ghi/GitHub luôn hỏi lại mỗi lần. Chọn "trong phiên này" cho công cụ ghi tệp thì các lần ghi sau không hỏi nữa: hãy đọc đường dẫn kỹ trước khi chọn.
+
+### Đọc tài liệu Excel và PDF
+
+`read_file` chỉ đọc văn bản. Với `.xlsx`, `.xlsm` và `.pdf`, agent dùng ba công cụ riêng để không phải đưa cả tệp vào cuộc trò chuyện:
+
+1. `doc_outline`: bản đồ của tệp. Excel: từng sheet (số dòng, cột, dòng đầu là tiêu đề). PDF: từng trang (dòng đầu, trang không có chữ).
+2. `doc_search`: tìm một từ, cụm từ hoặc mẫu (regex) trong một tệp hoặc cả thư mục (tối đa 100 tệp). Mỗi kết quả ghi rõ tệp, sheet và dòng, hoặc trang và dòng.
+3. `doc_read`: đọc một đoạn nhỏ. Excel: một sheet và khoảng dòng (tối đa 300 dòng, tiêu đề được lặp lại). PDF: một trang hoặc khoảng trang (tối đa 5 trang).
+
+Cách trích xuất: mỗi tệp được đọc một lần và lưu vào `doc_cache` trong thư mục dữ liệu của agent (theo mã băm nội dung, nên tệp đổi thì đọc lại). Ứng dụng không xóa thư mục này.
+
+* Excel: giá trị là cái tệp lưu (công thức hiện kết quả đã lưu, hoặc `=công thức` khi chưa có), ngày được đổi sang dạng `2023-03-15` khi ô có định dạng ngày, sheet ẩn được ghi chú, ô quá 300 ký tự bị cắt. Chưa hỗ trợ `.xls` cũ.
+* PDF: chỉ lấy lớp chữ. Trang là ảnh quét thì báo "cần OCR" và không tìm được. Bảng trong PDF thành các dòng chữ, có thể mất cột.
+* Giới hạn: tệp tối đa 50 MiB, 1 triệu ô, 200 sheet, 2000 trang. PDF có mật khẩu bị từ chối.
+* Chỉ đọc: không cần duyệt, có cả trong lượt chạy theo lịch và việc nền chỉ đọc. Tệp tên bí mật và thư mục `node_modules`, `.git`... bị bỏ qua như các công cụ đọc khác.
 
 ## 4. Giao việc (việc nền)
 

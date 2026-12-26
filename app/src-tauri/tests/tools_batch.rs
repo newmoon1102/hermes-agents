@@ -395,7 +395,7 @@ fn tool_availability_by_kind_and_setting() {
         assert!(all.iter().any(|x| x == n), "{n} must be offered");
     }
     let sched = names(RunKind::Scheduled, &s);
-    assert_eq!(sched, ["list_dir", "read_file", "search_files", "glob_files", "skill_view", "todo_write", "git_info"]);
+    assert_eq!(sched, ["list_dir", "read_file", "search_files", "glob_files", "doc_outline", "doc_read", "doc_search", "skill_view", "todo_write", "git_info"]);
     let mut off = default_settings();
     off.web_fetch_enabled = false;
     assert!(!names(RunKind::Interactive, &off).iter().any(|n| n == "web_fetch"));
@@ -762,7 +762,7 @@ async fn web_fetch_absent_when_disabled_and_in_scheduled_runs() {
     let l = loop_fix(vec![sse(&[("f1", "web_fetch", json!({"url": "https://example.com/"})), ("f2", "multi_edit", json!({"path": "a", "edits": [{"old": "a", "new": "b"}]}))], "tool_use"), sse(&[("done", "", json!({}))], "end_turn")], |_| {}).await;
     run(&l, RunKind::Scheduled).await;
     let b = l.mock.bodies.lock().unwrap().clone();
-    assert_eq!(names(&b[0]), ["list_dir", "read_file", "search_files", "glob_files", "skill_view", "todo_write", "git_info"]);
+    assert_eq!(names(&b[0]), ["list_dir", "read_file", "search_files", "glob_files", "doc_outline", "doc_read", "doc_search", "skill_view", "todo_write", "git_info"]);
     for r in b[1]["messages"].as_array().unwrap().last().unwrap()["content"].as_array().unwrap() {
         assert_eq!(r["is_error"], true);
         assert!(r["content"].as_str().unwrap().contains("EDenied"));
