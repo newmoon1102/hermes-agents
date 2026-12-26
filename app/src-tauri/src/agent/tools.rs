@@ -560,6 +560,18 @@ fn is_protected(env: &ToolEnv, canon: &Path) -> bool {
 
 /// Write guard for any file type under the allowed roots (not AGENT_HOME, never a symlink, never a secret name).
 /// Returns the canonical target and whether it already exists.
+const GIT_DIR_MSG: &str = "the agent may not write inside a .git folder (hooks and config there run outside the app); use the git tools";
+
+/// A path part below the allowed folder that is a git directory (or file, in a worktree): `.git`, in any case, or its
+/// Windows short name `GIT~1`. Writing there could plant a hook or a config entry that runs when the user uses git.
+fn in_git_dir(canon: &Path, roots_c: &[PathBuf]) -> bool {
+    let Some(rel) = roots_c.iter().filter(|r| is_within(canon, r)).filter_map(|r| canon.strip_prefix(r).ok()).max_by_key(|r| std::cmp::Reverse(r.components().count())) else { return false };
+    rel.components().any(|c| {
+        let n = c.as_os_str().to_string_lossy().to_ascii_lowercase();
+        n == ".git" || (n.starts_with("git~") && n[4..].chars().all(|d| d.is_ascii_digit()) && n.len() > 4)
+    })
+}
+
 fn guard_agent_write(env: &ToolEnv, raw: &str) -> CmdResult<(PathBuf, bool)> {
     let c = candidate(env, raw)?;
     let roots = write_roots(env);
@@ -584,6 +596,9 @@ fn guard_agent_write(env: &ToolEnv, raw: &str) -> CmdResult<(PathBuf, bool)> {
             }
             if is_secret_path(&canon) {
                 return Err(secret_denied(&canon));
+            }
+            if in_git_dir(&canon, &roots_c) {
+                return denied(&canon, GIT_DIR_MSG);
             }
             if !meta.is_file() {
                 return denied(&canon, "target is not a regular file");
@@ -617,6 +632,9 @@ fn guard_agent_write(env: &ToolEnv, raw: &str) -> CmdResult<(PathBuf, bool)> {
             }
             if is_secret_path(&canon) {
                 return Err(secret_denied(&canon));
+            }
+            if in_git_dir(&canon, &roots_c) {
+                return denied(&canon, GIT_DIR_MSG);
             }
             Ok((canon, false))
         }
