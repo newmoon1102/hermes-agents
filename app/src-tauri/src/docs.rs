@@ -1,4 +1,4 @@
-//! Reading spreadsheets (`.xlsx`, `.xlsm`) and PDFs for the agent, without putting whole files into the conversation.
+//! Reading spreadsheets (`.xlsx`, `.xlsm`, `.csv`, `.tsv`), Word (`.docx`), PowerPoint (`.pptx`) and PDFs for the agent, without putting whole files into the conversation.
 //!
 //! A file is turned once into a [`Document`]: units (sheets or pages) made of numbered lines of plain text, kept in
 //! `<agent home>/doc_cache/<sha256 of the file>.json`, so a changed file is read again and an unchanged one never is.
@@ -8,6 +8,8 @@
 //! Spreadsheet values are what the file stores: a formula shows its stored result (or `=formula` when there is none),
 //! dates are converted from the serial number to ISO text when the cell's number format is a date format, other
 //! numbers are exactly as stored. PDFs give the text layer only: a scanned page has none and is reported as such.
+//! A CSV is one sheet. A Word file is cut into sections at its headings (headings, paragraphs and tables, not headers,
+//! footers, footnotes or comments); a PowerPoint file has one unit per slide (text, tables and speaker notes).
 
 use crate::error::{err, CmdResult};
 use crate::model::ErrorCode;
@@ -40,6 +42,16 @@ const HIT_CLIP: usize = 240;
 pub enum Kind {
     Xlsx,
     Pdf,
+    Csv,
+    Docx,
+    Pptx,
+}
+
+impl Kind {
+    /// Rows and columns (`R<row> | cell | cell`): the doc can be queried with sheet_query.
+    pub fn is_table(self) -> bool {
+        matches!(self, Kind::Xlsx | Kind::Csv)
+    }
 }
 
 /// One sheet or page. `lines` are `(number, text)`: the spreadsheet row number, or the line number within the page.
@@ -77,8 +89,12 @@ pub fn kind_of(path: &Path) -> CmdResult<Kind> {
     match ext.as_str() {
         "xlsx" | "xlsm" => Ok(Kind::Xlsx),
         "pdf" => Ok(Kind::Pdf),
+        "csv" | "tsv" => Ok(Kind::Csv),
+        "docx" | "docm" => Ok(Kind::Docx),
+        "pptx" | "pptm" => Ok(Kind::Pptx),
         "xls" => Err(parse_err("old .xls files are not supported; save the workbook as .xlsx first")),
-        _ => Err(parse_err("only .xlsx, .xlsm and .pdf files can be read with the doc tools; use read_file for text files")),
+        "doc" | "ppt" => Err(parse_err("old .doc and .ppt files are not supported; save the file as .docx or .pptx first")),
+        _ => Err(parse_err("only .xlsx, .xlsm, .csv, .tsv, .docx, .pptx and .pdf files can be read with the doc tools; use read_file for text files")),
     }
 }
 
@@ -95,11 +111,12 @@ pub fn load(path: &Path, agent_home: &Path) -> CmdResult<Document> {
     }
     let bytes = std::fs::read(path).map_err(|e| crate::model::CommandError::io("read file", &e))?;
     let magic_ok = match kind {
-        Kind::Xlsx => bytes.starts_with(b"PK"),
+        Kind::Xlsx | Kind::Docx | Kind::Pptx => bytes.starts_with(b"PK"),
         Kind::Pdf => bytes.windows(5).take(1024).any(|w| w == b"%PDF-"),
+        Kind::Csv => !bytes.iter().take(8192).any(|b| *b == 0) || bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]),
     };
     if !magic_ok {
-        return Err(parse_err("the content does not match the file extension (not a real .xlsx or .pdf)"));
+        return Err(parse_err("the content does not match the file extension (not a real Office, CSV or PDF file)"));
     }
     let hash = crate::util::sha256_hex(&bytes);
     let cache = agent_home.join("doc_cache").join(format!("{hash}.json"));
@@ -113,6 +130,9 @@ pub fn load(path: &Path, agent_home: &Path) -> CmdResult<Document> {
     let doc = match kind {
         Kind::Xlsx => parse_xlsx(&bytes)?,
         Kind::Pdf => parse_pdf(&bytes)?,
+        Kind::Csv => parse_csv(&bytes, path.extension().is_some_and(|e| e.eq_ignore_ascii_case("tsv")))?,
+        Kind::Docx => guarded(&bytes, parse_docx)?,
+        Kind::Pptx => guarded(&bytes, parse_pptx)?,
     };
     if let Ok(json) = serde_json::to_vec(&doc) {
         if json.len() <= MAX_CACHE_BYTES && std::fs::create_dir_all(cache.parent().unwrap_or(agent_home)).is_ok() {
@@ -253,6 +273,11 @@ fn read_entry(ar: &mut zip::ZipArchive<Cursor<&[u8]>>, name: &str) -> CmdResult<
 
 fn attr(e: &BytesStart, name: &str) -> Option<String> {
     e.attributes().flatten().find(|a| a.key.local_name().into_inner() == name).and_then(|a| a.normalized_value(quick_xml::XmlVersion::Implicit1_0).ok().map(|v| v.into_owned()))
+}
+
+/// The `r:id` (relationship id) attribute: unlike a plain `id`, it has a namespace prefix.
+fn prefixed_id(e: &BytesStart) -> Option<String> {
+    e.attributes().flatten().find(|a| a.key.prefix().is_some() && a.key.local_name().into_inner() == "id").and_then(|a| a.normalized_value(quick_xml::XmlVersion::Implicit1_0).ok().map(|v| v.into_owned()))
 }
 
 fn local(e: &BytesStart) -> String {
@@ -679,6 +704,473 @@ fn parse_pdf_inner(bytes: &[u8]) -> CmdResult<Document> {
     Ok(doc)
 }
 
+// ------------------------------------------------------------------ csv
+
+const MAX_CSV_ROWS: usize = 1_000_000;
+
+/// Text of a CSV/TSV file: UTF-8 (with or without a BOM), UTF-16 with a BOM, else Shift_JIS (Japanese exports from
+/// Excel are often that). Returns the text and a warning when a guess was made.
+fn decode_text(bytes: &[u8]) -> (String, Option<String>) {
+    if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
+        return (String::from_utf8_lossy(rest).into_owned(), None);
+    }
+    if bytes.starts_with(&[0xFF, 0xFE]) {
+        return (encoding_rs::UTF_16LE.decode_without_bom_handling(&bytes[2..]).0.into_owned(), None);
+    }
+    if bytes.starts_with(&[0xFE, 0xFF]) {
+        return (encoding_rs::UTF_16BE.decode_without_bom_handling(&bytes[2..]).0.into_owned(), None);
+    }
+    match std::str::from_utf8(bytes) {
+        Ok(t) => (t.to_string(), None),
+        Err(_) => (
+            encoding_rs::SHIFT_JIS.decode_without_bom_handling(bytes).0.into_owned(),
+            Some("the file is not valid UTF-8; it was decoded as Shift_JIS (common for Japanese files): if characters look wrong, say so".to_string()),
+        ),
+    }
+}
+
+/// The delimiter that appears most in the first lines outside quotes: comma, tab or semicolon.
+fn sniff_delimiter(text: &str) -> char {
+    let mut counts = [0usize; 3];
+    let (mut quoted, mut lines) = (false, 0);
+    for c in text.chars() {
+        match c {
+            '"' => quoted = !quoted,
+            '\n' if !quoted => {
+                lines += 1;
+                if lines >= 5 {
+                    break;
+                }
+            }
+            ',' if !quoted => counts[0] += 1,
+            '\t' if !quoted => counts[1] += 1,
+            ';' if !quoted => counts[2] += 1,
+            _ => {}
+        }
+    }
+    let best = (0..3).max_by_key(|i| (counts[*i], 2 - *i)).unwrap_or(0);
+    [',', '\t', ';'][best]
+}
+
+/// Records of a delimited text (RFC 4180: quoted fields, `""` for a quote, newlines inside quotes).
+fn csv_records(text: &str, delim: char) -> Vec<Vec<String>> {
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let (mut row, mut field) = (Vec::<String>::new(), String::new());
+    let (mut quoted, mut was_quoted) = (false, false);
+    let mut it = text.chars().peekable();
+    let end_row = |row: &mut Vec<String>, field: &mut String, rows: &mut Vec<Vec<String>>, was_quoted: &mut bool| {
+        row.push(std::mem::take(field));
+        *was_quoted = false;
+        rows.push(std::mem::take(row));
+    };
+    while let Some(c) = it.next() {
+        if rows.len() >= MAX_CSV_ROWS {
+            break;
+        }
+        if quoted {
+            if c == '"' {
+                if it.peek() == Some(&'"') {
+                    it.next();
+                    field.push('"');
+                } else {
+                    quoted = false;
+                }
+            } else {
+                field.push(c);
+            }
+            continue;
+        }
+        match c {
+            '"' if field.is_empty() && !was_quoted => {
+                quoted = true;
+                was_quoted = true;
+            }
+            c if c == delim => {
+                row.push(std::mem::take(&mut field));
+                was_quoted = false;
+            }
+            '\r' => {
+                if it.peek() == Some(&'\n') {
+                    it.next();
+                }
+                end_row(&mut row, &mut field, &mut rows, &mut was_quoted);
+            }
+            '\n' => end_row(&mut row, &mut field, &mut rows, &mut was_quoted),
+            c => field.push(c),
+        }
+    }
+    if !field.is_empty() || !row.is_empty() {
+        row.push(field);
+        rows.push(row);
+    }
+    rows
+}
+
+fn cell_text(s: &str) -> String {
+    let one: String = s.split_whitespace().collect::<Vec<_>>().join(" ").replace('|', "¦");
+    clip(&one, CELL_CLIP)
+}
+
+fn parse_csv(bytes: &[u8], tsv: bool) -> CmdResult<Document> {
+    let (text, warn) = decode_text(bytes);
+    let delim = if tsv { '\t' } else { sniff_delimiter(&text) };
+    let rows = csv_records(&text, delim);
+    let mut doc = Document { version: CACHE_VERSION, kind: Kind::Csv, units: Vec::new(), warnings: Vec::new() };
+    doc.warnings.extend(warn);
+    if rows.len() >= MAX_CSV_ROWS {
+        doc.warnings.push(format!("only the first {MAX_CSV_ROWS} rows were read"));
+    }
+    doc.warnings.push(format!("delimiter: {}; row numbers count records (a quoted field may span several text lines)", match delim { '\t' => "tab".to_string(), c => format!("'{c}'") }));
+    let mut cells_left = MAX_CELLS;
+    let mut lines = Vec::new();
+    let mut last_col = 1u32;
+    for (i, r) in rows.iter().enumerate() {
+        let mut cells: Vec<String> = r.iter().map(|c| cell_text(c)).collect();
+        while cells.last().is_some_and(|c| c.is_empty()) {
+            cells.pop();
+        }
+        if cells.is_empty() {
+            continue;
+        }
+        if cells.len() > cells_left {
+            doc.warnings.push(format!("stopped after {MAX_CELLS} cells"));
+            break;
+        }
+        cells_left -= cells.len();
+        last_col = last_col.max(cells.len() as u32);
+        lines.push((i as u32 + 1, format!("R{} | {}", i + 1, cells.join(" | "))));
+    }
+    doc.units.push(Unit { name: "csv".into(), hidden: false, lines, first_col: 1, last_col, note: None });
+    Ok(doc)
+}
+
+// ------------------------------------------------------------------ docx and pptx
+
+const MAX_UNIT_LINES: usize = 200;
+const MAX_OFFICE_LINES: usize = 300_000;
+const MAX_SLIDES: usize = 2000;
+pub const READ_MAX_SLIDES: usize = 10;
+
+fn guarded(bytes: &[u8], f: fn(&[u8]) -> CmdResult<Document>) -> CmdResult<Document> {
+    let owned = bytes.to_vec();
+    std::panic::catch_unwind(move || f(&owned)).unwrap_or_else(|_| Err(parse_err("the file could not be read (the parser failed on it)")))
+}
+
+/// A paragraph (with the heading level when it has one) or a table row (its cells), in document order.
+#[derive(Debug, PartialEq)]
+enum Block {
+    Para { text: String, heading: Option<u8> },
+    Row(Vec<String>),
+}
+
+struct Para {
+    text: String,
+    style: Option<String>,
+    outline: Option<u8>,
+}
+
+/// Paragraphs and table rows of a WordprocessingML or DrawingML part (`w:p`/`a:p`, `w:tbl`/`a:tbl`). Text of nested
+/// tables and of text boxes flows into the enclosing cell or paragraph list; alternative content (`mc:Fallback`) and
+/// deleted text are skipped.
+fn xml_blocks(xml: &[u8], heading_styles: &HashMap<String, u8>, skip_slide_numbers: bool) -> Vec<Block> {
+    let mut out = Vec::new();
+    let mut rd = Reader::from_reader(xml);
+    let mut stack: Vec<Para> = Vec::new();
+    let (mut in_t, mut in_ppr, mut fallback, mut tbl) = (false, false, 0u32, 0u32);
+    let (mut cell, mut row): (Option<String>, Vec<String>) = (None, Vec::new());
+    let mut field_skip = false;
+    loop {
+        let ev = rd.read_event();
+        match ev {
+            Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) => {
+                let name = local(e);
+                let empty = matches!(ev, Ok(Event::Empty(_)));
+                match name.as_str() {
+                    "Fallback" if !empty => fallback += 1,
+                    _ if fallback > 0 => {}
+                    "p" if !empty => stack.push(Para { text: String::new(), style: None, outline: None }),
+                    "pPr" if !empty => in_ppr = true,
+                    "pStyle" => {
+                        if let (Some(p), Some(v)) = (stack.last_mut(), attr(e, "val")) {
+                            p.style = Some(v);
+                        }
+                    }
+                    "outlineLvl" => {
+                        if let (Some(p), Some(v)) = (stack.last_mut(), attr(e, "val").and_then(|v| v.parse::<u8>().ok())) {
+                            p.outline = Some(v);
+                        }
+                    }
+                    "t" if !empty => in_t = true,
+                    "tab" if !in_ppr => {
+                        if let Some(p) = stack.last_mut() {
+                            p.text.push('\t');
+                        }
+                    }
+                    "br" | "cr" => {
+                        if let Some(p) = stack.last_mut() {
+                            p.text.push(' ');
+                        }
+                    }
+                    "fld" if skip_slide_numbers && !empty => field_skip = attr(e, "type").is_some_and(|t| t.starts_with("slidenum")),
+                    "tbl" if !empty => tbl += 1,
+                    "tc" if !empty && tbl == 1 => cell = Some(String::new()),
+                    _ => {}
+                }
+            }
+            Ok(Event::End(e)) => {
+                let name = e.local_name().into_inner();
+                match name {
+                    "Fallback" => fallback = fallback.saturating_sub(1),
+                    _ if fallback > 0 => {}
+                    "t" => in_t = false,
+                    "pPr" => in_ppr = false,
+                    "fld" => field_skip = false,
+                    "p" => {
+                        if let Some(p) = stack.pop() {
+                            let text = p.text.split_whitespace().collect::<Vec<_>>().join(" ");
+                            if !text.is_empty() {
+                                match (&mut cell, tbl) {
+                                    (Some(c), t) if t >= 1 => {
+                                        if !c.is_empty() {
+                                            c.push(' ');
+                                        }
+                                        c.push_str(&text);
+                                    }
+                                    _ => {
+                                        let heading = p.outline.map(|l| l.saturating_add(1).min(9)).or_else(|| p.style.as_ref().and_then(|s| heading_styles.get(s).copied()));
+                                        out.push(Block::Para { text, heading });
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    "tc" if tbl == 1 => row.push(cell.take().unwrap_or_default()),
+                    "tr" if tbl == 1 => {
+                        let cells: Vec<String> = std::mem::take(&mut row);
+                        if cells.iter().any(|c| !c.is_empty()) {
+                            out.push(Block::Row(cells));
+                        }
+                    }
+                    "tbl" => tbl = tbl.saturating_sub(1),
+                    _ => {}
+                }
+            }
+            Ok(Event::Text(t)) if in_t && fallback == 0 && !field_skip => {
+                if let Some(p) = stack.last_mut() {
+                    p.text.push_str(&t.xml10_content());
+                }
+            }
+            Ok(Event::CData(t)) if in_t && fallback == 0 && !field_skip => {
+                if let Some(p) = stack.last_mut() {
+                    p.text.push_str(&t);
+                }
+            }
+            Ok(Event::GeneralRef(r)) if in_t && fallback == 0 && !field_skip => {
+                if let Some(p) = stack.last_mut() {
+                    p.text.push_str(&ref_text(&r).unwrap_or_default());
+                }
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+    }
+    out
+}
+
+fn row_text(cells: &[String]) -> String {
+    format!("| {} |", cells.iter().map(|c| cell_text(c)).collect::<Vec<_>>().join(" | "))
+}
+
+/// Style id -> heading level, from `word/styles.xml` (style names such as "heading 2", "Title", "見出し 1").
+fn heading_styles(xml: &[u8]) -> HashMap<String, u8> {
+    let mut map = HashMap::new();
+    let mut rd = Reader::from_reader(xml);
+    let mut cur: Option<String> = None;
+    loop {
+        match rd.read_event() {
+            Ok(Event::Start(e)) if local(&e) == "style" => cur = attr(&e, "styleId"),
+            Ok(Event::End(e)) if e.local_name().into_inner() == "style" => cur = None,
+            Ok(Event::Start(e)) | Ok(Event::Empty(e)) if local(&e) == "name" => {
+                if let (Some(id), Some(n)) = (&cur, attr(&e, "val")) {
+                    let n = n.to_lowercase();
+                    let lvl = if n == "title" {
+                        Some(1)
+                    } else if n.starts_with("heading") || n.starts_with("見出し") {
+                        Some(n.chars().filter(|c| c.is_ascii_digit()).collect::<String>().parse::<u8>().unwrap_or(1).clamp(1, 9))
+                    } else {
+                        None
+                    };
+                    if let Some(l) = lvl {
+                        map.insert(id.clone(), l);
+                    }
+                }
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+    }
+    map
+}
+
+fn zip_of<'a>(bytes: &'a [u8], what: &str) -> CmdResult<zip::ZipArchive<Cursor<&'a [u8]>>> {
+    zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| parse_err(format!("not a readable {what} (zip): {e}")))
+}
+
+fn push_chunked(units: &mut Vec<Unit>, name: String, lines: Vec<String>, note: Option<String>) {
+    if lines.is_empty() {
+        return;
+    }
+    for (i, chunk) in lines.chunks(MAX_UNIT_LINES).enumerate() {
+        let n = if i == 0 { name.clone() } else { format!("{name} (cont. {})", i + 1) };
+        let numbered = chunk.iter().enumerate().map(|(j, l)| (j as u32 + 1, l.clone())).collect();
+        units.push(Unit { name: n, hidden: false, lines: numbered, first_col: 0, last_col: 0, note: if i == 0 { note.clone() } else { None } });
+    }
+}
+
+fn parse_docx(bytes: &[u8]) -> CmdResult<Document> {
+    let mut ar = zip_of(bytes, ".docx")?;
+    let body = read_entry(&mut ar, "word/document.xml")?.ok_or_else(|| parse_err("not a Word document: word/document.xml is missing"))?;
+    let styles = read_entry(&mut ar, "word/styles.xml")?.map(|x| heading_styles(&x)).unwrap_or_default();
+    let blocks = xml_blocks(&body, &styles, false);
+    let mut doc = Document { version: CACHE_VERSION, kind: Kind::Docx, units: Vec::new(), warnings: Vec::new() };
+    let mut name = "(start of document)".to_string();
+    let mut lines: Vec<String> = Vec::new();
+    let mut total = 0usize;
+    for b in blocks {
+        total += 1;
+        if total > MAX_OFFICE_LINES {
+            doc.warnings.push(format!("only the first {MAX_OFFICE_LINES} paragraphs and table rows were read"));
+            break;
+        }
+        match b {
+            Block::Para { text, heading: Some(l) } => {
+                push_chunked(&mut doc.units, std::mem::take(&mut name), std::mem::take(&mut lines), None);
+                name = clip(&text, 80);
+                lines.push(format!("{} {}", "#".repeat(l as usize), text));
+            }
+            Block::Para { text, heading: None } => lines.push(text),
+            Block::Row(cells) => lines.push(row_text(&cells)),
+        }
+    }
+    push_chunked(&mut doc.units, name, lines, None);
+    if doc.units.is_empty() {
+        doc.warnings.push("no text found in the document body".into());
+    }
+    doc.warnings.push("headers, footers, footnotes, comments and tracked deletions are not read; images and charts are not described".into());
+    Ok(doc)
+}
+
+fn slide_no(path: &str) -> u32 {
+    path.trim_end_matches(".xml").trim_start_matches("ppt/slides/slide").parse().unwrap_or(u32::MAX)
+}
+
+fn parse_pptx(bytes: &[u8]) -> CmdResult<Document> {
+    let mut ar = zip_of(bytes, ".pptx")?;
+    let pres = read_entry(&mut ar, "ppt/presentation.xml")?.ok_or_else(|| parse_err("not a PowerPoint file: ppt/presentation.xml is missing"))?;
+    let rels = read_entry(&mut ar, "ppt/_rels/presentation.xml.rels")?.unwrap_or_default();
+    let mut targets: HashMap<String, String> = HashMap::new();
+    let mut rd = Reader::from_reader(rels.as_slice());
+    loop {
+        match rd.read_event() {
+            Ok(Event::Start(e)) | Ok(Event::Empty(e)) if local(&e) == "Relationship" => {
+                if let (Some(id), Some(t)) = (attr(&e, "Id"), attr(&e, "Target")) {
+                    targets.insert(id, t);
+                }
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+    }
+    let mut order: Vec<String> = Vec::new();
+    let mut rd = Reader::from_reader(pres.as_slice());
+    loop {
+        match rd.read_event() {
+            Ok(Event::Start(e)) | Ok(Event::Empty(e)) if local(&e) == "sldId" => {
+                if let Some(t) = prefixed_id(&e).and_then(|id| targets.get(&id)) {
+                    order.push(format!("ppt/{}", t.trim_start_matches('/').trim_start_matches("ppt/")));
+                }
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+    }
+    if order.is_empty() {
+        let mut names: Vec<String> = ar.file_names().flatten().map(|n| n.into_owned()).filter(|n| n.starts_with("ppt/slides/slide") && n.ends_with(".xml")).collect();
+        names.sort_by_key(|n| slide_no(n));
+        order = names;
+    }
+    let mut doc = Document { version: CACHE_VERSION, kind: Kind::Pptx, units: Vec::new(), warnings: Vec::new() };
+    if order.len() > MAX_SLIDES {
+        doc.warnings.push(format!("the presentation has {} slides; only the first {MAX_SLIDES} were read", order.len()));
+        order.truncate(MAX_SLIDES);
+    }
+    for (i, path) in order.iter().enumerate() {
+        let Some(xml) = read_entry(&mut ar, path)? else {
+            doc.warnings.push(format!("slide {} ({path}) has no part in the file and was skipped", i + 1));
+            continue;
+        };
+        let hidden = {
+            let mut rd = Reader::from_reader(xml.as_slice());
+            let mut h = false;
+            loop {
+                match rd.read_event() {
+                    Ok(Event::Start(e)) if local(&e) == "sld" => {
+                        h = attr(&e, "show").is_some_and(|v| v == "0" || v == "false");
+                        break;
+                    }
+                    Ok(Event::Eof) | Err(_) => break,
+                    _ => {}
+                }
+            }
+            h
+        };
+        let mut lines: Vec<String> = xml_blocks(&xml, &HashMap::new(), true)
+            .into_iter()
+            .map(|b| match b {
+                Block::Para { text, .. } => text,
+                Block::Row(cells) => row_text(&cells),
+            })
+            .collect();
+        // Speaker notes: the slide's relationship file names the notes slide.
+        let rels_path = format!("ppt/slides/_rels/{}.rels", path.rsplit('/').next().unwrap_or(""));
+        let mut has_notes = false;
+        if let Some(r) = read_entry(&mut ar, &rels_path)? {
+            let mut rd = Reader::from_reader(r.as_slice());
+            let mut notes_target = None;
+            loop {
+                match rd.read_event() {
+                    Ok(Event::Start(e)) | Ok(Event::Empty(e)) if local(&e) == "Relationship" => {
+                        if attr(&e, "Type").is_some_and(|t| t.ends_with("/notesSlide")) {
+                            notes_target = attr(&e, "Target");
+                        }
+                    }
+                    Ok(Event::Eof) | Err(_) => break,
+                    _ => {}
+                }
+            }
+            if let Some(t) = notes_target {
+                let np = format!("ppt/notesSlides/{}", t.rsplit('/').next().unwrap_or(""));
+                if let Some(nx) = read_entry(&mut ar, &np)? {
+                    for b in xml_blocks(&nx, &HashMap::new(), true) {
+                        if let Block::Para { text, .. } = b {
+                            // The notes page repeats the slide's number and thumbnail text: keep only real notes.
+                            if !text.chars().all(|c| c.is_ascii_digit()) {
+                                lines.push(format!("[notes] {text}"));
+                                has_notes = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let numbered: Vec<(u32, String)> = lines.into_iter().take(MAX_UNIT_LINES).enumerate().map(|(j, l)| (j as u32 + 1, l)).collect();
+        let note = if numbered.is_empty() { Some("no text on this slide (pictures or shapes only)".to_string()) } else if has_notes { Some("includes speaker notes (lines starting [notes])".to_string()) } else { None };
+        doc.units.push(Unit { name: (i + 1).to_string(), hidden, lines: numbered, first_col: 0, last_col: 0, note });
+    }
+    doc.warnings.push("pictures, charts, SmartArt and slide masters are not described; only slide text, tables and notes are read".into());
+    Ok(doc)
+}
+
 // ------------------------------------------------------------------ what the tools show
 
 fn clip(s: &str, n: usize) -> String {
@@ -697,8 +1189,33 @@ fn cap_text(mut s: String, max: usize) -> String {
 pub fn outline(doc: &Document, shown: &str) -> String {
     let mut out = String::new();
     match doc.kind {
-        Kind::Xlsx => {
-            out.push_str(&format!("{shown}: spreadsheet, {} sheet(s)\n", doc.units.len()));
+        Kind::Docx => {
+            out.push_str(&format!("{shown}: Word document, {} section(s) (split at headings)\n\n", doc.units.len()));
+            for (i, u) in doc.units.iter().take(200).enumerate() {
+                out.push_str(&format!("{}. {}: {} lines\n", i + 1, clip(&u.name, 80), u.lines.len()));
+            }
+            if doc.units.len() > 200 {
+                out.push_str(&format!("... {} more sections\n", doc.units.len() - 200));
+            }
+            out.push_str("\nUse doc_read with a section number, name or range (2-4), or doc_search to find where something is. Lines starting with # are headings; `| a | b |` lines are table rows.\n");
+        }
+        Kind::Pptx => {
+            out.push_str(&format!("{shown}: PowerPoint, {} slide(s)\n\n", doc.units.len()));
+            for u in doc.units.iter().take(200) {
+                let first = u.lines.first().map(|l| clip(&l.1, 90)).unwrap_or_else(|| "(no text)".into());
+                out.push_str(&format!("slide {}{}: {} lines; {}\n", u.name, if u.hidden { " (hidden)" } else { "" }, u.lines.len(), first));
+            }
+            if doc.units.len() > 200 {
+                out.push_str(&format!("... {} more slides\n", doc.units.len() - 200));
+            }
+            out.push_str("\nUse doc_read with a slide number or a range (3-5), or doc_search to find where something is. Lines starting [notes] are speaker notes.\n");
+        }
+        Kind::Xlsx | Kind::Csv => {
+            if doc.kind == Kind::Csv {
+                out.push_str(&format!("{shown}: CSV table\n"));
+            } else {
+                out.push_str(&format!("{shown}: spreadsheet, {} sheet(s)\n", doc.units.len()));
+            }
             for (i, u) in doc.units.iter().enumerate() {
                 let (first, last) = (u.lines.first().map(|l| l.0), u.lines.last().map(|l| l.0));
                 out.push_str(&format!(
@@ -767,7 +1284,50 @@ fn find_unit<'a>(doc: &'a Document, unit: Option<&str>) -> CmdResult<&'a Unit> {
 pub fn read(doc: &Document, unit: Option<&str>, from: Option<u32>, to: Option<u32>) -> CmdResult<String> {
     let mut out = String::new();
     match doc.kind {
-        Kind::Xlsx => {
+        Kind::Docx | Kind::Pptx => {
+            let pptx = doc.kind == Kind::Pptx;
+            let (word, max) = if pptx { ("slide", READ_MAX_SLIDES) } else { ("section", READ_MAX_PAGES) };
+            let spec = unit.map(str::trim).filter(|u| !u.is_empty()).unwrap_or("1");
+            let range = spec.split_once('-').and_then(|(a, b)| Some((a.trim().parse::<usize>().ok()?, b.trim().parse::<usize>().ok()?)));
+            let (a, b) = match range {
+                Some(r) => r,
+                None => {
+                    let u = find_unit(doc, Some(spec))?;
+                    let i = doc.units.iter().position(|x| std::ptr::eq(x, u)).unwrap_or(0) + 1;
+                    (i, i)
+                }
+            };
+            if a == 0 || a > b {
+                return Err(parse_err(format!("{word}s start at 1 and the range must go forward")));
+            }
+            if a > doc.units.len() {
+                return Err(err(ErrorCode::ENotFound, format!("the file has {} {word}s", doc.units.len())));
+            }
+            let b = b.min(doc.units.len());
+            if b - a + 1 > max {
+                return Err(limit(format!("at most {max} {word}s per call; ask for {a}-{}", a + max - 1)));
+            }
+            for (k, u) in doc.units[a - 1..b].iter().enumerate() {
+                if pptx {
+                    out.push_str(&format!("--- slide {}{} ---\n", u.name, if u.hidden { " (hidden)" } else { "" }));
+                } else {
+                    out.push_str(&format!("--- section {}: {} ---\n", a + k, clip(&u.name, 80)));
+                }
+                for (_, l) in &u.lines {
+                    out.push_str(l);
+                    out.push('\n');
+                }
+                if let Some(n) = &u.note {
+                    out.push_str(&format!("note: {n}\n"));
+                }
+                if out.chars().count() > READ_CHARS {
+                    out = cap_text(out, READ_CHARS);
+                    out.push_str(&format!("\n(continue with {word} {})\n", a + k + 1));
+                    return Ok(out);
+                }
+            }
+        }
+        Kind::Xlsx | Kind::Csv => {
             let u = find_unit(doc, unit)?;
             let lo = from.unwrap_or(0);
             let hi = to.unwrap_or(u32::MAX);
@@ -1080,8 +1640,8 @@ impl Acc {
 /// Filters rows, then lists them, or counts, sums, averages, finds the min or max, optionally per group. Everything is
 /// computed here, not by the model; the answer says how many rows matched and which rows could not be used.
 pub fn query(doc: &Document, q: &Query) -> CmdResult<String> {
-    if doc.kind != Kind::Xlsx {
-        return Err(parse_err("sheet_query works on spreadsheets; for a PDF use doc_search and doc_read"));
+    if !doc.kind.is_table() {
+        return Err(parse_err("sheet_query works on spreadsheets and CSV files; for Word, PowerPoint or PDF use doc_search and doc_read"));
     }
     let u = find_unit(doc, q.sheet.as_deref())?;
     let hdr_no = q.header_row.or_else(|| u.lines.first().map(|l| l.0)).ok_or_else(|| parse_err("the sheet is empty"))?;
@@ -1218,14 +1778,11 @@ impl Matcher {
 /// Returns the number of matches found beyond `room` (counted, not listed).
 pub fn search_into(doc: &Document, shown: &str, m: &Matcher, hits: &mut Vec<String>, room: usize) -> usize {
     let mut extra = 0usize;
-    for u in &doc.units {
+    for (ui, u) in doc.units.iter().enumerate() {
         for (n, line) in &u.lines {
             // A spreadsheet line starts with its row label; the pattern is matched against the cells only, so that
             // `^` and `$` mean the start and the end of the row's values.
-            let text = match doc.kind {
-                Kind::Xlsx => line.split_once(" | ").map(|x| x.1).unwrap_or(line),
-                Kind::Pdf => line.as_str(),
-            };
+            let text = if doc.kind.is_table() { line.split_once(" | ").map(|x| x.1).unwrap_or(line) } else { line.as_str() };
             if !m.is_match(text) {
                 continue;
             }
@@ -1235,7 +1792,10 @@ pub fn search_into(doc: &Document, shown: &str, m: &Matcher, hits: &mut Vec<Stri
             }
             let at = match doc.kind {
                 Kind::Xlsx => format!("{shown} › \"{}\" › row {n}", u.name),
+                Kind::Csv => format!("{shown} › row {n}"),
                 Kind::Pdf => format!("{shown} › p.{} line {n}", u.name),
+                Kind::Pptx => format!("{shown} › slide {} line {n}", u.name),
+                Kind::Docx => format!("{shown} › section {} \"{}\" › line {n}", ui + 1, clip(&u.name, 40)),
             };
             hits.push(format!("{at}: {}", clip(text, HIT_CLIP)));
         }
@@ -1494,5 +2054,133 @@ mod tests {
         assert_eq!(num("12%"), Some(12.0));
         assert_eq!(num("n/a"), None);
         assert_eq!(num("TRUE"), None);
+    }
+
+    fn zip_parts(parts: &[(&str, &str)]) -> Vec<u8> {
+        xlsx(parts)
+    }
+
+    const W_NS: &str = r#"xmlns:w="w" xmlns:mc="mc""#;
+
+    fn docx_bytes() -> Vec<u8> {
+        let styles = r#"<w:styles xmlns:w="w"><w:style w:styleId="Heading1"><w:name w:val="heading 1"/></w:style><w:style w:styleId="2"><w:name w:val="見出し 2"/></w:style><w:style w:styleId="Body"><w:name w:val="Normal"/></w:style></w:styles>"#;
+        let doc = format!(
+            r#"<w:document {W_NS}><w:body>
+<w:p><w:r><w:t>Cover text before any heading</w:t></w:r></w:p>
+<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Overview</w:t></w:r></w:p>
+<w:p><w:pPr><w:tabs><w:tab w:val="left"/></w:tabs></w:pPr><w:r><w:t>Orders are</w:t></w:r><w:r><w:tab/><w:t xml:space="preserve"> kept for 30 days &amp; then archived.</w:t></w:r><w:del><w:r><w:delText>deleted text</w:delText></w:r></w:del></w:p>
+<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Status</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Meaning</w:t></w:r></w:p><w:p><w:r><w:t>of status</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>PAID</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>done | ok</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+<w:p><w:pPr><w:pStyle w:val="2"/></w:pPr><w:r><w:t>Refund rules</w:t></w:r></w:p>
+<mc:AlternateContent><mc:Choice><w:p><w:r><w:t>Refund within 14 days</w:t></w:r></w:p></mc:Choice><mc:Fallback><w:p><w:r><w:t>DUPLICATE FALLBACK</w:t></w:r></w:p></mc:Fallback></mc:AlternateContent>
+<w:p><w:pPr><w:outlineLvl w:val="0"/></w:pPr><w:r><w:t>Appendix</w:t></w:r></w:p>
+</w:body></w:document>"#
+        );
+        zip_parts(&[("word/document.xml", &doc), ("word/styles.xml", styles)])
+    }
+
+    #[test]
+    fn docx_is_cut_at_headings_with_tables_and_without_fallbacks_or_deleted_text() {
+        let d = parse_docx(&docx_bytes()).unwrap();
+        let names: Vec<&str> = d.units.iter().map(|u| u.name.as_str()).collect();
+        assert_eq!(names, ["(start of document)", "Overview", "Refund rules", "Appendix"]);
+        assert_eq!(d.units[0].lines[0].1, "Cover text before any heading");
+        let ov: Vec<&str> = d.units[1].lines.iter().map(|l| l.1.as_str()).collect();
+        assert_eq!(ov[0], "# Overview");
+        assert_eq!(ov[1], "Orders are kept for 30 days & then archived.", "tab inside a run is a space, pPr tabs are ignored, deleted text is dropped");
+        assert_eq!(ov[2], "| Status | Meaning of status |");
+        assert_eq!(ov[3], "| PAID | done ¦ ok |", "a pipe inside a cell is replaced");
+        let rr: Vec<&str> = d.units[2].lines.iter().map(|l| l.1.as_str()).collect();
+        assert_eq!(rr, ["## Refund rules", "Refund within 14 days"], "Japanese style name and no fallback duplicate");
+        assert_eq!(d.units[3].lines[0].1, "# Appendix", "outline level makes a heading");
+        let out = outline(&d, "spec.docx");
+        assert!(out.contains("4 section(s)") && out.contains("2. Overview: 4 lines"), "{out}");
+        let r = read(&d, Some("Refund rules"), None, None).unwrap();
+        assert!(r.contains("--- section 3: Refund rules ---") && r.contains("Refund within 14 days"), "{r}");
+        let r = read(&d, Some("2-3"), None, None).unwrap();
+        assert!(r.contains("PAID") && r.contains("Refund within"), "{r}");
+        assert!(read(&d, Some("9"), None, None).is_err() && read(&d, Some("1-9"), None, None).is_ok());
+        assert!(read(&d, Some("nope"), None, None).is_err());
+        let mut hits = vec![];
+        let m = Matcher::new("paid", false).unwrap();
+        search_into(&d, "spec.docx", &m, &mut hits, 10);
+        assert_eq!(hits, ["spec.docx › section 2 \"Overview\" › line 4: | PAID | done ¦ ok |"]);
+    }
+
+    #[test]
+    fn a_long_docx_section_is_split_in_parts() {
+        let mut body = String::from(r#"<w:document xmlns:w="w"><w:body>"#);
+        for i in 0..450 {
+            body.push_str(&format!("<w:p><w:r><w:t>line {i}</w:t></w:r></w:p>"));
+        }
+        body.push_str("</w:body></w:document>");
+        let d = parse_docx(&zip_parts(&[("word/document.xml", &body)])).unwrap();
+        let names: Vec<&str> = d.units.iter().map(|u| u.name.as_str()).collect();
+        assert_eq!(names, ["(start of document)", "(start of document) (cont. 2)", "(start of document) (cont. 3)"]);
+        assert_eq!(d.units[2].lines.len(), 50);
+        assert!(parse_docx(&zip_parts(&[("x", "y")])).is_err());
+    }
+
+    #[test]
+    fn pptx_gives_slides_in_presentation_order_with_tables_notes_and_hidden_flag() {
+        let pres = r#"<p:presentation xmlns:p="p" xmlns:r="r"><p:sldIdLst><p:sldId id="256" r:id="rId2"/><p:sldId id="257" r:id="rId1"/></p:sldIdLst></p:presentation>"#;
+        let rels = r#"<Relationships><Relationship Id="rId1" Target="slides/slide1.xml"/><Relationship Id="rId2" Target="slides/slide2.xml"/></Relationships>"#;
+        let s1 = r#"<p:sld xmlns:p="p" xmlns:a="a" show="0"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Second in order</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#;
+        let s2 = r#"<p:sld xmlns:p="p" xmlns:a="a"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Q3 </a:t></a:r><a:r><a:t>results</a:t></a:r></a:p><a:p><a:fld type="slidenum"><a:t>2</a:t></a:fld></a:p></p:txBody></p:sp>
+<p:graphicFrame><a:tbl><a:tr><a:tc><a:txBody><a:p><a:r><a:t>Region</a:t></a:r></a:p></a:txBody></a:tc><a:tc><a:txBody><a:p><a:r><a:t>Sales</a:t></a:r></a:p></a:txBody></a:tc></a:tr></a:tbl></p:graphicFrame></p:spTree></p:cSld></p:sld>"#;
+        let s2rels = r#"<Relationships><Relationship Id="r1" Type="http://x/relationships/notesSlide" Target="../notesSlides/notesSlide2.xml"/></Relationships>"#;
+        let notes = r#"<p:notes xmlns:p="p" xmlns:a="a"><a:p><a:r><a:t>Mention the refund policy</a:t></a:r></a:p><a:p><a:r><a:t>7</a:t></a:r></a:p></p:notes>"#;
+        let bytes = zip_parts(&[("ppt/presentation.xml", pres), ("ppt/_rels/presentation.xml.rels", rels), ("ppt/slides/slide1.xml", s1), ("ppt/slides/slide2.xml", s2), ("ppt/slides/_rels/slide2.xml.rels", s2rels), ("ppt/notesSlides/notesSlide2.xml", notes)]);
+        let d = parse_pptx(&bytes).unwrap();
+        assert_eq!(d.units.len(), 2);
+        let first: Vec<&str> = d.units[0].lines.iter().map(|l| l.1.as_str()).collect();
+        assert_eq!(first, ["Q3 results", "| Region | Sales |", "[notes] Mention the refund policy"], "presentation order, slide number field and a bare number in the notes skipped");
+        assert!(d.units[1].hidden && d.units[1].lines[0].1 == "Second in order");
+        let out = outline(&d, "deck.pptx");
+        assert!(out.contains("2 slide(s)") && out.contains("slide 2 (hidden)"), "{out}");
+        assert!(read(&d, Some("1"), None, None).unwrap().contains("--- slide 1 ---"));
+        let mut hits = vec![];
+        search_into(&d, "deck.pptx", &Matcher::new("refund", false).unwrap(), &mut hits, 5);
+        assert_eq!(hits, ["deck.pptx › slide 1 line 3: [notes] Mention the refund policy"]);
+        // Without a slide list in the presentation the slide files are taken by number.
+        let bare = parse_pptx(&zip_parts(&[("ppt/presentation.xml", "<p/>"), ("ppt/slides/slide10.xml", s1), ("ppt/slides/slide2.xml", s2)])).unwrap();
+        assert_eq!(bare.units[0].lines[0].1, "Q3 results");
+    }
+
+    #[test]
+    fn csv_handles_quotes_delimiters_and_encodings_and_can_be_queried() {
+        let text = "Name,Amount,Note\r\n\"Acme, Ltd\",\"1,200\",\"said \"\"hi\"\"\"\nGlobex,300,\"two\nlines\"\n\n,,\nlast,5,x|y\n";
+        let d = parse_csv(text.as_bytes(), false).unwrap();
+        let rows: Vec<&str> = d.units[0].lines.iter().map(|l| l.1.as_str()).collect();
+        assert_eq!(rows, ["R1 | Name | Amount | Note", "R2 | Acme, Ltd | 1,200 | said \"hi\"", "R3 | Globex | 300 | two lines", "R6 | last | 5 | x¦y"], "quotes, doubled quotes, a newline inside quotes, a blank record skipped (row numbers kept)");
+        assert!(outline(&d, "a.csv").contains("CSV table") && outline(&d, "a.csv").contains("columns A..C"));
+        let r = query(&d, &Query { sheet: None, header_row: None, conds: vec![], select: vec![], group_by: None, agg: Agg::Sum, agg_column: Some("Amount".into()), limit: 20 });
+        assert!(r.is_ok(), "{r:?}");
+        assert!(r.unwrap().contains("1505"), "sum of 1,200 + 300 + 5");
+        // semicolon and tab
+        assert_eq!(sniff_delimiter("a;b;c\n1;2;3\n"), ';');
+        assert_eq!(sniff_delimiter("a\tb\n1\t2\n"), '\t');
+        assert_eq!(sniff_delimiter("\"a;b\",c\n"), ',');
+        let t = parse_csv(b"a\tb\n1\t2\n", true).unwrap();
+        assert_eq!(t.units[0].lines[1].1, "R2 | 1 | 2");
+        // UTF-8 BOM, UTF-16 and Shift_JIS
+        let mut bom = vec![0xEF, 0xBB, 0xBF];
+        bom.extend_from_slice("名前,金額\n山田,100\n".as_bytes());
+        assert_eq!(parse_csv(&bom, false).unwrap().units[0].lines[1].1, "R2 | 山田 | 100");
+        let (sjis, _, _) = encoding_rs::SHIFT_JIS.encode("名前,金額\n山田,100\n");
+        let d = parse_csv(&sjis, false).unwrap();
+        assert_eq!(d.units[0].lines[1].1, "R2 | 山田 | 100");
+        assert!(d.warnings.iter().any(|w| w.contains("Shift_JIS")));
+        let u16: Vec<u8> = [0xFF, 0xFE].into_iter().chain("a,b\n1,2\n".encode_utf16().flat_map(|c| c.to_le_bytes())).collect();
+        assert_eq!(parse_csv(&u16, false).unwrap().units[0].lines[1].1, "R2 | 1 | 2");
+        assert!(parse_csv(b"", false).unwrap().units[0].lines.is_empty());
+    }
+
+    #[test]
+    fn office_and_csv_files_are_recognised_by_extension() {
+        for (f, k) in [("a.docx", Kind::Docx), ("a.PPTX", Kind::Pptx), ("a.csv", Kind::Csv), ("a.tsv", Kind::Csv), ("a.xlsx", Kind::Xlsx)] {
+            assert_eq!(kind_of(Path::new(f)).unwrap(), k, "{f}");
+        }
+        assert!(kind_of(Path::new("a.doc")).unwrap_err().message.contains(".docx"));
+        assert!(kind_of(Path::new("a.txt")).is_err());
     }
 }
