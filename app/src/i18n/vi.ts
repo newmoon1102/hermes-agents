@@ -384,6 +384,7 @@ export const vi = {
   "tool.label.doc_read": "đọc tài liệu",
   "tool.label.doc_search": "tìm trong tài liệu",
   "tool.label.sheet_query": "lọc và tính bảng Excel",
+  "tool.label.doc_ocr": "đọc chữ trong ảnh quét (OCR)",
   "tool.label.web_fetch": "tải trang web",
   "tool.label.github": "GitHub",
   "tool.label.github_tools": "danh sách công cụ GitHub",

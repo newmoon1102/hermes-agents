@@ -588,6 +588,7 @@ impl Rt<'_> {
             github_key: self.env.github_key.as_deref(),
             github_bases: self.env.github_bases.as_ref().map(|(a, g)| (a.as_str(), g.as_str())),
             proposals: self.env.proposals.as_ref(),
+            anthropic: Some(&self.env.cfg),
         };
         let prepared = match tools::prepare_call(&tenv, &name, &input).await {
             Ok(p) => p,

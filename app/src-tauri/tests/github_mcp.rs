@@ -124,6 +124,7 @@ impl F {
             github_key: token,
             github_bases: None,
             proposals: &NoProposals,
+            anthropic: None,
         }
     }
 

@@ -685,6 +685,7 @@ impl Env {
             github_key: None,
             github_bases: None,
             proposals: &hermes_companion_lib::agent::NoProposals,
+            anthropic: None,
         }
     }
 }

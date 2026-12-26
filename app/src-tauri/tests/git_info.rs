@@ -94,6 +94,7 @@ impl F {
             github_key: None,
             github_bases: None,
             proposals: &NoProposals,
+            anthropic: None,
         };
         let p = tools::prepare(&env, "git_info", &input).map_err(|e| format!("{:?}: {}", e.code, e.message))?;
         assert!(p.approval.is_none(), "reading git needs no approval");

@@ -56,6 +56,8 @@ pub struct ToolEnv<'a> {
     pub github_bases: Option<(&'a str, &'a str)>,
     /// Inbox for `propose_change`, and the way to the task store for `assign_task`.
     pub proposals: &'a dyn super::ProposalSink,
+    /// Anthropic connection for `doc_ocr`; `None` means the one built from the settings (a test seam otherwise).
+    pub anthropic: Option<&'a crate::anthropic::AnthropicConfig>,
 }
 
 impl ToolEnv<'_> {
@@ -86,6 +88,8 @@ pub enum Call {
     DocRead { path: PathBuf, unit: Option<String>, from: Option<u32>, to: Option<u32> },
     DocSearch { path: PathBuf, query: String, regex: bool, max_results: usize },
     SheetQuery { path: PathBuf, query: docs::Query },
+    /// OCR of scanned PDF pages through the Anthropic API (approved by the user each time).
+    DocOcr { path: PathBuf, pages: Vec<usize> },
     /// Read-only git query in `dir` (already checked against the allowed folders).
     Git { dir: PathBuf, query: git::Query },
     /// `fingerprint` is what the user approved (empty until `prepare_call` has planned it, which refuses to run).
@@ -203,6 +207,7 @@ pub fn tool_available_with(kind: RunKind, settings: &AppSettings, brave: bool, n
             "web_fetch" => settings.web_fetch_enabled,
             "web_search" => settings.web_search_enabled && brave,
             "github_tools" | "github" | "git_publish" => settings.github_mcp_enabled,
+            "doc_ocr" => settings.provider == Provider::Anthropic && settings.backend == Backend::Api,
             "ask_user" | "run_agents" | "propose_change" => true,
             "assign_task" => settings.backend == Backend::Api,
             n => READ_ONLY.contains(&n) || FILE_WRITE.contains(&n) || GIT_WRITE.contains(&n) || matches!(n, "memory_add" | "skill_save"),
@@ -238,7 +243,7 @@ pub fn session_key(name: &str, _input: &Value) -> String {
 /// `run_command` (a command is not reviewed again), `assign_task` (it creates background work) and the git writes
 /// (every commit is its own decision about its own files) always ask.
 pub fn session_allowable(name: &str) -> bool {
-    !matches!(name, "run_command" | "assign_task" | "git_init" | "git_commit" | "git_branch" | "git_publish" | "github")
+    !matches!(name, "run_command" | "assign_task" | "git_init" | "git_commit" | "git_branch" | "git_publish" | "github" | "doc_ocr")
 }
 
 fn schema(name: &str, description: &str, props: Value, required: &[&str]) -> Value {
@@ -325,6 +330,15 @@ pub fn tool_schemas_with(kind: RunKind, settings: &AppSettings, brave: bool) -> 
                 "aggregate": {"type": "string", "enum": ["count", "sum", "avg", "min", "max"], "description": "Default count"},
                 "aggregate_column": {"type": "string", "description": "Needed for sum, avg, min, max"},
                 "limit": {"type": "integer", "description": "Rows to list, 1..100 (default 20)"}
+            }),
+            &["path"],
+        ),
+        schema(
+            "doc_ocr",
+            "Read the text of SCANNED PDF pages (pages that doc_outline reports as having no text) by sending those pages to Anthropic. Needs user approval every time and uses tokens, so use it only for pages you need, at most 5 per call. The text is saved: afterwards doc_read and doc_search work on those pages. It is a model's reading of the scan, not exact: check numbers, amounts, dates and codes, and say that the figures came from OCR.",
+            json!({
+                "path": {"type": "string"},
+                "pages": {"type": "string", "description": "A page (3) or a range (2-4). Default: every page without text (at most 5)"}
             }),
             &["path"],
         ),
@@ -777,6 +791,7 @@ pub fn prepare(env: &ToolEnv, name: &str, input: &Value) -> CmdResult<Prepared> 
                 | "doc_read"
                 | "doc_search"
                 | "sheet_query"
+                | "doc_ocr"
                 | "write_file"
                 | "edit_file"
                 | "multi_edit"
@@ -878,6 +893,22 @@ pub fn prepare(env: &ToolEnv, name: &str, input: &Value) -> CmdResult<Prepared> 
             Ok(Prepared { call: Call::DocSearch { path, query, regex: opt_bool(input, "regex").unwrap_or(false), max_results }, approval: None })
         }
         "sheet_query" => Ok(Prepared { call: Call::SheetQuery { path: resolve_read(env, &str_arg(input, "path")?)?, query: docs::Query::from_json(input)? }, approval: None }),
+        "doc_ocr" => {
+            let path = resolve_read(env, &str_arg(input, "path")?)?;
+            if !matches!(docs::kind_of(&path), Ok(docs::Kind::Pdf)) {
+                return Err(err(ErrorCode::EParse, "doc_ocr works on PDF files"));
+            }
+            if env.key.trim().is_empty() {
+                return Err(err(ErrorCode::EConfig, "no Anthropic API key is configured; add one in Settings"));
+            }
+            let spec = input.get("pages").map(|v| v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string()));
+            let doc = docs::load(&path, env.agent_home)?;
+            let pages = docs::ocr_pages(&doc, spec.as_deref())?;
+            let list = pages.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(", ");
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let detail = format!("Page(s) {list} of {name} will be sent to Anthropic to be read as text. This uses tokens (one request per page) and the page content leaves this computer.");
+            Ok(Prepared { call: Call::DocOcr { path, pages }, approval: Some(approval_info(format!("OCR page(s) {list} of {name}"), Some(detail))) })
+        }
         "git_info" => {
             let dir = match input.get("path").and_then(|p| p.as_str()).filter(|p| !p.trim().is_empty()) {
                 Some(p) => resolve_read(env, p)?,
@@ -1494,6 +1525,50 @@ pub async fn execute(env: &ToolEnv<'_>, call: Call) -> CmdResult<ToolOutput> {
         Call::SheetQuery { path, query } => {
             let home = env.agent_home.to_path_buf();
             ok(blocking(move || docs::load(&path, &home).and_then(|d| docs::query(&d, &query))).await?)
+        }
+        Call::DocOcr { path, pages } => {
+            if env.key.trim().is_empty() {
+                return Err(err(ErrorCode::EConfig, "no Anthropic API key is configured; add one in Settings"));
+            }
+            let (home, p2, pg) = (env.agent_home.to_path_buf(), path.clone(), pages.clone());
+            let job = blocking(move || docs::ocr_job(&p2, &home, &pg)).await?;
+            let default_cfg;
+            let cfg = match env.anthropic {
+                Some(c) => c,
+                None => {
+                    default_cfg = crate::anthropic::AnthropicConfig::from_settings(env.settings);
+                    &default_cfg
+                }
+            };
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let mut out = String::new();
+            for note in &job.skipped {
+                out.push_str(&format!("{note}; not sent.\n"));
+            }
+            for (page, pdf) in &job.todo {
+                let reason = format!("doc_ocr {name} page {page}");
+                audit(env, AuditAction::AgentFetch, |e| {
+                    e.reason = Some(reason.clone());
+                    e.message = Some(format!("intent: send page {page} to Anthropic (session {})", env.session_id));
+                })?;
+                match crate::anthropic::ocr_pdf_page(cfg, env.key, &env.settings.anthropic_model, pdf).await {
+                    Ok(text) => {
+                        let (home, hash, t, pg) = (env.agent_home.to_path_buf(), job.hash.clone(), text.clone(), *page);
+                        blocking(move || docs::save_ocr(&home, &hash, pg, &t)).await?;
+                        audit(env, AuditAction::AgentFetch, |e| {
+                            e.reason = Some(reason.clone());
+                            e.message = Some(format!("read page {page}: {} characters", text.chars().count()));
+                        })?;
+                        out.push_str(&format!("--- page {page} ({}) ---\n{}\n", docs::OCR_NOTE, text.trim()));
+                    }
+                    Err(er) => {
+                        let _ = audit_failure(env, AuditAction::AgentFetch, &er, |e| e.reason = Some(reason.clone()));
+                        out.push_str(&format!("page {page}: OCR failed: {}\n", er.message));
+                    }
+                }
+            }
+            let failed = job.todo.len() > 0 && !out.contains("--- page");
+            Ok(ToolOutput { text: out, is_error: failed })
         }
         Call::DocSearch { path, query, regex, max_results } => {
             let home = env.agent_home.to_path_buf();

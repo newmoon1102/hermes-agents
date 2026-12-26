@@ -115,6 +115,7 @@ impl T {
             github_key: None,
             github_bases: None,
             proposals: &NoProposals,
+            anthropic: None,
         };
         let p = match tools::prepare(&env, "run_command", &input) {
             Ok(p) => p,
