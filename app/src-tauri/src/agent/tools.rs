@@ -5,6 +5,7 @@
 
 use super::{git, github, mcp, sandbox, search, shell, valid_skill_name, web, MemoryStore, RunKind, SkillStore};
 use crate::audit::AuditLog;
+use crate::docs;
 use crate::error::{err, redact, CmdResult};
 use crate::fs_guard::{self, atomic_write, backup_copy, canonical_roots, display_path, guard_read, is_within, precheck};
 use crate::model::{AppSettings, AuditAction, AuditEntry, AuditResult, Backend, CommandError, ErrorCode, Provider, TodoItem, TodoStatus};
@@ -80,6 +81,10 @@ pub enum Call {
     ReadFile { path: PathBuf, offset: usize, limit: Option<usize> },
     Search(SearchOpts),
     Glob { base: PathBuf, pattern: String },
+    /// Spreadsheet or PDF: the map, a slice, a keyword search (see `docs`).
+    DocOutline { path: PathBuf },
+    DocRead { path: PathBuf, unit: Option<String>, from: Option<u32>, to: Option<u32> },
+    DocSearch { path: PathBuf, query: String, regex: bool, max_results: usize },
     /// Read-only git query in `dir` (already checked against the allowed folders).
     Git { dir: PathBuf, query: git::Query },
     /// `fingerprint` is what the user approved (empty until `prepare_call` has planned it, which refuses to run).
@@ -175,7 +180,7 @@ pub struct ToolOutput {
     pub is_error: bool,
 }
 
-const READ_ONLY: &[&str] = &["list_dir", "read_file", "search_files", "glob_files", "skill_view", "todo_write", "git_info"];
+const READ_ONLY: &[&str] = &["list_dir", "read_file", "search_files", "glob_files", "skill_view", "todo_write", "git_info", "doc_outline", "doc_read", "doc_search"];
 const FILE_WRITE: &[&str] = &["write_file", "edit_file", "multi_edit"];
 /// Changes of a git repository (each asks every time; see `session_allowable`).
 const GIT_WRITE: &[&str] = &["git_init", "git_commit", "git_branch"];
@@ -273,6 +278,34 @@ pub fn tool_schemas_with(kind: RunKind, settings: &AppSettings, brave: bool) -> 
             "Find files by glob pattern (e.g. **/*.rs, src/**/test_*.py) relative to a folder. Newest first, max 200. Skips .git, node_modules, target and secret files.",
             json!({"pattern": {"type": "string"}, "path": {"type": "string", "description": "Folder to search; default is the first workspace folder"}}),
             &["pattern"],
+        ),
+        schema(
+            "doc_outline",
+            "Map of a spreadsheet (.xlsx, .xlsm) or a PDF without reading its content: sheets with row counts, columns and the first row (the header), or pages with their first line and the pages that have no text. ALWAYS call this first for such a file, then doc_search or doc_read. Other file types: use read_file.",
+            json!({"path": {"type": "string"}}),
+            &["path"],
+        ),
+        schema(
+            "doc_read",
+            "Read a slice of a spreadsheet or PDF. Spreadsheet: `unit` is the sheet name (or its number) and from/to are row numbers; rows come as `R<row> | col | col ...` from the first used column, with the sheet's header row repeated first. At most 300 rows per call: continue with from=<next row>. PDF: `unit` is a page or a range like 3-5 (at most 5 pages per call). Values are what the file stores: a formula shows its stored result. Quote the sheet, row or page when you answer.",
+            json!({
+                "path": {"type": "string"},
+                "unit": {"type": "string", "description": "Sheet name or number; PDF page or range (3-5). Optional when a workbook has one sheet"},
+                "from": {"type": "integer", "description": "Spreadsheet: first row number"},
+                "to": {"type": "integer", "description": "Spreadsheet: last row number"}
+            }),
+            &["path"],
+        ),
+        schema(
+            "doc_search",
+            "Search the text of spreadsheets and PDFs for a word or phrase (case-insensitive; `regex` for a pattern). `path` is one file or a folder (searched recursively, at most 100 .xlsx/.xlsm/.pdf files). Each hit gives the file, sheet and row or page and line, so you can open it with doc_read and quote it. Search for the exact terms the documents use (codes, names, numbers) and try variants before concluding that something is absent. A scanned PDF has no text and cannot be searched.",
+            json!({
+                "query": {"type": "string"},
+                "path": {"type": "string", "description": "A file or folder; default is the first workspace folder"},
+                "regex": {"type": "boolean"},
+                "max_results": {"type": "integer", "description": "1..50, default 20"}
+            }),
+            &["query"],
         ),
         schema(
             "write_file",
@@ -719,6 +752,9 @@ pub fn prepare(env: &ToolEnv, name: &str, input: &Value) -> CmdResult<Prepared> 
                 | "read_file"
                 | "search_files"
                 | "glob_files"
+                | "doc_outline"
+                | "doc_read"
+                | "doc_search"
                 | "write_file"
                 | "edit_file"
                 | "multi_edit"
@@ -793,6 +829,31 @@ pub fn prepare(env: &ToolEnv, name: &str, input: &Value) -> CmdResult<Prepared> 
                 None => guard_read(&base_dir(env)?, &read_roots(env))?,
             };
             Ok(Prepared { call: Call::Glob { base, pattern }, approval: None })
+        }
+        "doc_outline" => Ok(Prepared { call: Call::DocOutline { path: resolve_read(env, &str_arg(input, "path")?)? }, approval: None }),
+        "doc_read" => {
+            let u32_arg = |k: &str| opt_usize(input, k).map(|v| u32::try_from(v).unwrap_or(u32::MAX));
+            let unit = match input.get("unit") {
+                Some(Value::String(s)) => Some(s.clone()),
+                Some(Value::Number(n)) => Some(n.to_string()),
+                _ => None,
+            };
+            Ok(Prepared { call: Call::DocRead { path: resolve_read(env, &str_arg(input, "path")?)?, unit, from: u32_arg("from"), to: u32_arg("to") }, approval: None })
+        }
+        "doc_search" => {
+            let query = str_arg(input, "query")?;
+            if query.trim().is_empty() {
+                return Err(err(ErrorCode::EParse, "query must not be empty"));
+            }
+            let path = match input.get("path").and_then(|p| p.as_str()).filter(|p| !p.trim().is_empty()) {
+                Some(p) => resolve_read(env, p)?,
+                None => guard_read(&base_dir(env)?, &read_roots(env))?,
+            };
+            let max_results = opt_usize(input, "max_results").unwrap_or(docs::SEARCH_DEFAULT_HITS);
+            if !(1..=docs::SEARCH_MAX_HITS).contains(&max_results) {
+                return Err(err(ErrorCode::EParse, format!("max_results must be 1..{}", docs::SEARCH_MAX_HITS)));
+            }
+            Ok(Prepared { call: Call::DocSearch { path, query, regex: opt_bool(input, "regex").unwrap_or(false), max_results }, approval: None })
         }
         "git_info" => {
             let dir = match input.get("path").and_then(|p| p.as_str()).filter(|p| !p.trim().is_empty()) {
@@ -1304,6 +1365,93 @@ pub fn write_target(env: &ToolEnv, call: &Call) -> Option<CmdResult<(PathBuf, bo
     }
 }
 
+/// Runs a blocking read (parsing a large file) off the async threads.
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> CmdResult<T> + Send + 'static) -> CmdResult<T> {
+    tokio::task::spawn_blocking(f).await.map_err(|e| err(ErrorCode::EIo, format!("the read was interrupted: {e}")))?
+}
+
+const MAX_DOC_FILES: usize = 100;
+const MAX_DOC_DEPTH: usize = 8;
+
+/// Doc files (.xlsx, .xlsm, .pdf) under `base`, in name order; never through symlinks, never secret-named files.
+fn doc_files(base: &Path, out: &mut Vec<PathBuf>, depth: usize, over: &mut bool) {
+    let Ok(rd) = std::fs::read_dir(base) else { return };
+    let mut entries: Vec<_> = rd.flatten().collect();
+    entries.sort_by_key(|e| e.file_name());
+    for e in entries {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let Ok(ft) = e.file_type() else { continue };
+        if ft.is_symlink() || is_secret_name(&name) {
+            continue;
+        }
+        let p = e.path();
+        if ft.is_dir() {
+            if depth < MAX_DOC_DEPTH && !SKIP_DIRS.contains(&name.as_str()) && name != "target" && !name.starts_with('.') {
+                doc_files(&p, out, depth + 1, over);
+            }
+        } else if ft.is_file() && docs::kind_of(&p).is_ok() && !name.starts_with("~$") {
+            if out.len() >= MAX_DOC_FILES {
+                *over = true;
+            } else {
+                out.push(p);
+            }
+        }
+    }
+}
+
+fn doc_search(path: &Path, home: &Path, query: &str, regex: bool, max: usize) -> CmdResult<String> {
+    let matcher = docs::Matcher::new(query, regex)?;
+    let mut over = false;
+    let (files, base): (Vec<PathBuf>, PathBuf) = if path.is_dir() {
+        let mut v = Vec::new();
+        doc_files(path, &mut v, 0, &mut over);
+        if v.is_empty() {
+            return Ok("No .xlsx, .xlsm or .pdf files in that folder.".to_string());
+        }
+        (v, path.to_path_buf())
+    } else {
+        docs::kind_of(path)?;
+        (vec![path.to_path_buf()], path.parent().map(|p| p.to_path_buf()).unwrap_or_default())
+    };
+    let mut hits: Vec<String> = Vec::new();
+    let mut more = 0usize;
+    let mut skipped: Vec<String> = Vec::new();
+    let mut no_text = 0usize;
+    for f in &files {
+        let shown = f.strip_prefix(&base).map(|r| r.to_string_lossy().replace('\\', "/")).unwrap_or_else(|_| f.to_string_lossy().into_owned());
+        match docs::load(f, home) {
+            Ok(d) => {
+                if d.units.iter().all(|u| u.lines.is_empty()) {
+                    no_text += 1;
+                }
+                more += docs::search_into(&d, &shown, &matcher, &mut hits, max);
+            }
+            Err(e) => skipped.push(format!("{shown}: {}", e.message)),
+        }
+    }
+    let mut out = format!("{} file(s) searched for {:?}: {} hit(s){}\n", files.len(), query, hits.len() + more, if more > 0 { format!(", showing the first {}", hits.len()) } else { String::new() });
+    for h in &hits {
+        out.push_str(h);
+        out.push('\n');
+    }
+    if hits.is_empty() {
+        out.push_str("No match. Try other spellings, a shorter term or a pattern (regex); check doc_outline for the real header names.\n");
+    }
+    if no_text > 0 {
+        out.push_str(&format!("{no_text} file(s) have no searchable text (scans?).\n"));
+    }
+    if over {
+        out.push_str(&format!("Only the first {MAX_DOC_FILES} files (by name) were searched; search a subfolder for the rest.\n"));
+    }
+    for s in skipped.iter().take(10) {
+        out.push_str(&format!("skipped {s}\n"));
+    }
+    if skipped.len() > 10 {
+        out.push_str(&format!("... {} more files skipped\n", skipped.len() - 10));
+    }
+    Ok(out)
+}
+
 pub async fn execute(env: &ToolEnv<'_>, call: Call) -> CmdResult<ToolOutput> {
     let ok = |text: String| Ok(ToolOutput { text, is_error: false });
     match call {
@@ -1311,6 +1459,19 @@ pub async fn execute(env: &ToolEnv<'_>, call: Call) -> CmdResult<ToolOutput> {
         Call::ReadFile { path, offset, limit } => ok(read_file(&path, offset, limit)?),
         Call::Search(opts) => ok(run_search(opts, SEARCH_DEADLINE).await?),
         Call::Glob { base, pattern } => ok(glob_files(&base, &pattern)?),
+        Call::DocOutline { path } => {
+            let home = env.agent_home.to_path_buf();
+            let shown = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            ok(blocking(move || docs::load(&path, &home).map(|d| docs::outline(&d, &shown))).await?)
+        }
+        Call::DocRead { path, unit, from, to } => {
+            let home = env.agent_home.to_path_buf();
+            ok(blocking(move || docs::load(&path, &home).and_then(|d| docs::read(&d, unit.as_deref(), from, to))).await?)
+        }
+        Call::DocSearch { path, query, regex, max_results } => {
+            let home = env.agent_home.to_path_buf();
+            ok(blocking(move || doc_search(&path, &home, &query, regex, max_results)).await?)
+        }
         Call::Git { dir, query } => ok(git::query(&dir, &query).await?),
         Call::MultiEdit { path, edits, old_hash } => {
             let (canon, exists) = guard_agent_write(env, &path)?;
