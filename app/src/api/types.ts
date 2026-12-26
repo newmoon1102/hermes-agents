@@ -17,6 +17,24 @@ export type CliMode = "readOnly" | "acceptEdits";
 export type Provider = "anthropic" | "fpt";
 export type SandboxEngine = "docker" | "podman";
 export interface CliCheck { found: boolean; path: string | null; version: string | null; message: string | null; }
+export type HookEvent = "preToolUse" | "postToolUse";
+export interface HookRule {
+  name: string;
+  event: HookEvent;
+  matcher: string;               // tool names separated by "|", or "*"
+  command: string;
+  timeoutSecs: number;           // 1..=300
+  enabled: boolean;
+}
+
+export interface CheckpointFile {
+  path: string; existed: boolean; snapshot: string | null; hashBefore: string | null; hashAfter: string | null; rewound: string | null;
+}
+export interface Checkpoint { id: string; sessionId: string; ts: string; label: string; files: CheckpointFile[]; rewoundAt: string | null; }
+export type CheckpointFileState = "ready" | "changed" | "missing" | "done";
+export interface CheckpointView { checkpoint: Checkpoint; states: CheckpointFileState[]; }
+export interface RewindResult { restored: number; skipped: number; notes: string[]; }
+
 export interface AppSettings {
   anthropicModel: string;        // default "claude-opus-5-5"
   allowedRoots: string[];        // user workspace folders, default []
@@ -31,6 +49,7 @@ export interface AppSettings {
   backend: Backend;              // default "api"
   cliMode: CliMode;              // default "readOnly"
   cliPath: string;               // default "" (look up `claude` on PATH)
+  hooks: HookRule[];             // default [] (commands that run around the agent's tool calls; API backend only)
   contextBudgetTokens: number;   // default 150000, 20000..=900000
   webFetchEnabled: boolean;      // default true
   webSearchEnabled: boolean;     // default true
@@ -245,7 +264,7 @@ export interface DecisionResult { auditId: string; blockRef: string; status: Blo
 
 export type AuditAction = "import" | "apply_intent" | "apply" | "apply_failed" | "reject" | "acknowledge" | "undo" | "settings_change"
   | "agent_write" | "agent_command" | "agent_skill" | "agent_memory" | "agent_denied" | "agent_fetch" | "agent_search" | "agent_git" | "agent_mcp"
-  | "skill_import";
+  | "agent_hook" | "agent_rewind" | "skill_import";
 export interface AuditEntry {
   id: string; ts: string; actor: string; action: AuditAction;
   blockRef: string | null; sourcePath: string | null; sourceSha256: string | null;

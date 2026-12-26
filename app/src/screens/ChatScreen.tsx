@@ -3,6 +3,7 @@ import { secretStatus, sessionsList, skillsList } from "../api/commands";
 import { ChatSetup } from "../components/ChatSetup";
 import { ChatWelcome, EXAMPLE_KEYS } from "../components/ChatWelcome";
 import { ComposerOptions } from "../components/ComposerOptions";
+import { CheckpointPanel } from "../components/CheckpointPanel";
 import { ContextMeter } from "../components/ContextMeter";
 import { SessionBar } from "../components/SessionBar";
 import { RunStrips, RunTimeline } from "../components/RunTimeline";
@@ -360,6 +361,7 @@ export function ChatScreen(
           </span>
         )}
         {state.context && <ContextMeter context={state.context} />}
+        {backend !== "claudeCode" && <CheckpointPanel sessionId={state.sessionId} disabled={running} refreshKey={running} />}
         <button type="button" className="btn chat-new" disabled={running} onClick={() => void onSelect("")}>{t("chat.newChatButton")}</button>
       </header>
 

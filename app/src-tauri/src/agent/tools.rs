@@ -1278,6 +1278,14 @@ fn changed_since_approval(canon: &Path, exists_now: bool, existed: bool, old_has
     }
 }
 
+/// The file a write tool is about to change (canonical path and whether it exists), for checkpoints. `None` for other tools.
+pub fn write_target(env: &ToolEnv, call: &Call) -> Option<CmdResult<(PathBuf, bool)>> {
+    match call {
+        Call::Write { path, .. } | Call::Edit { path, .. } | Call::MultiEdit { path, .. } => Some(guard_agent_write(env, path)),
+        _ => None,
+    }
+}
+
 pub async fn execute(env: &ToolEnv<'_>, call: Call) -> CmdResult<ToolOutput> {
     let ok = |text: String| Ok(ToolOutput { text, is_error: false });
     match call {

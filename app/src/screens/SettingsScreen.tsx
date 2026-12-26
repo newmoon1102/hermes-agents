@@ -1,12 +1,12 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { cliCheck, secretClear, secretSet, secretStatus, settingsGet, settingsSave } from "../api/commands";
-import type { AppSettings, Backend, CliCheck, CliMode, CommandError, Provider, SandboxEngine, SecretSlotName, SecretStatus, Theme } from "../api/types";
+import type { AppSettings, Backend, CliCheck, CliMode, CommandError, HookEvent, HookRule, Provider, SandboxEngine, SecretSlotName, SecretStatus, Theme } from "../api/types";
 import { ErrorPanel } from "../components/ErrorPanel";
 import { Loading } from "../components/Loading";
 import { useNotifyDenied } from "../hooks/useTasks";
 import { t, toCommandError, type ViKey } from "../i18n/vi";
 import { FPT_MODELS, MODEL_PRESETS } from "../state/composerOptions";
-import { addRoot, LIMITS, removeRoot, validateSettings, type FieldErrors } from "../state/settings";
+import { addHook, addRoot, HOOK_COMMAND_MAX, HOOKS_MAX, LIMITS, validHook, removeRoot, validateSettings, type FieldErrors } from "../state/settings";
 
 interface Props {
   onSaved: (s: AppSettings) => void;
@@ -341,6 +341,48 @@ export function SettingsScreen({ onSaved }: Props) {
               aria-describedby={`${ids.ctx}-hint`} aria-invalid={fieldErrors.contextBudgetTokens ? true : undefined} />
             <p className="muted" id={`${ids.ctx}-hint`}>{t("settings.contextBudgetHint")}</p>
           </Field>
+        </fieldset>
+
+        <fieldset data-testid="hooks-section">
+          <legend>{t("settings.section.hooks")}</legend>
+          <p className="muted">{t("settings.hooks.note")}</p>
+          <p className="muted">{t("settings.hooks.how")}</p>
+          {draft.hooks.length === 0 && <p className="muted">{t("settings.hooks.empty")}</p>}
+          {draft.hooks.map((h, i) => {
+            const patch = (p: Partial<HookRule>) => set("hooks", draft.hooks.map((x, j) => (j === i ? { ...x, ...p } : x)));
+            return (
+              <div className="hook-item" key={i} role="group" aria-label={t("settings.hooks.item", { n: i + 1 })}>
+                <div className="hook-head">
+                  <strong>{t("settings.hooks.item", { n: i + 1 })}</strong>
+                  <label className="check">
+                    <input type="checkbox" checked={h.enabled} onChange={(e) => patch({ enabled: e.target.checked })} />
+                    {t("settings.hooks.enabled")}
+                  </label>
+                  <button type="button" className="btn" onClick={() => set("hooks", draft.hooks.filter((_, j) => j !== i))}>{t("settings.hooks.remove")}</button>
+                </div>
+                <label>{t("settings.hooks.name")}
+                  <input type="text" maxLength={60} autoComplete="off" value={h.name} onChange={(e) => patch({ name: e.target.value })} />
+                </label>
+                <label>{t("settings.hooks.event")}
+                  <select value={h.event} onChange={(e) => patch({ event: e.target.value as HookEvent })}>
+                    {(["preToolUse", "postToolUse"] as HookEvent[]).map((k) => <option key={k} value={k}>{t(`settings.hooks.event.${k}`)}</option>)}
+                  </select>
+                </label>
+                <label>{t("settings.hooks.matcher")}
+                  <input type="text" autoComplete="off" spellCheck={false} value={h.matcher} onChange={(e) => patch({ matcher: e.target.value })} />
+                </label>
+                <label>{t("settings.hooks.command")}
+                  <input type="text" autoComplete="off" spellCheck={false} maxLength={HOOK_COMMAND_MAX} value={h.command}
+                    onChange={(e) => patch({ command: e.target.value })} aria-invalid={validHook(h) ? undefined : true} />
+                </label>
+                <label>{t("settings.hooks.timeout")}
+                  <input type="number" min={1} max={300} value={numValue(h.timeoutSecs)} onChange={(e) => patch({ timeoutSecs: num(e.target.value) })} />
+                </label>
+              </div>
+            );
+          })}
+          {fieldErrors.hooks && <p className="field-error">{t(fieldErrors.hooks, { n: draft.hooks.findIndex((h) => !validHook(h)) + 1 })}</p>}
+          <button type="button" className="btn" disabled={draft.hooks.length >= HOOKS_MAX} onClick={() => setDraft(addHook(draft))}>{t("settings.hooks.add")}</button>
         </fieldset>
 
         <fieldset>

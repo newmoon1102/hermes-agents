@@ -6,7 +6,7 @@ import { installIpc } from "../test/ipc";
 const settings = {
   anthropicModel: "claude-opus-5-5", allowedRoots: ["C:\\w"], shellEnabled: true, shellTimeoutSecs: 60,
   maxToolRounds: 25, connectTimeoutSecs: 10, streamIdleTimeoutSecs: 120, injectMemory: true,
-  schedulesEnabled: true, theme: "system", backend: "api", cliMode: "readOnly", cliPath: "",
+  schedulesEnabled: true, theme: "system", backend: "api", cliMode: "readOnly", cliPath: "", hooks: [],
 };
 
 function handler(cmd: string) {

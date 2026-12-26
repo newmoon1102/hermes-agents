@@ -1,4 +1,4 @@
-// Typed invoke wrappers for the 45 Tauri commands (T1 contract section 3).
+// Typed invoke wrappers for the 49 Tauri commands (T1 contract section 3).
 // JS arg keys are camelCase; Tauri maps them to snake_case Rust parameters.
 import { invoke } from "@tauri-apps/api/core";
 import type {
@@ -6,7 +6,7 @@ import type {
   AppSettings, AuditPage, CliCheck, DecisionResult, MemoryDoc, ProposalDocSummary, ProposalDocument,
   Schedule, ScheduleInput, ScheduleRun, SecretSlotName, SecretStatus, SessionSummary,
   SessionView, SkillDoc, SkillHit, SkillImportReport, SkillInfo,
-  GitOverview, RepoInfo, TaskInput, TaskNotifyCheck, TaskRecord,
+  CheckpointView, GitOverview, RepoInfo, RewindResult, TaskInput, TaskNotifyCheck, TaskRecord,
 } from "./types";
 
 export const appInfo = (): Promise<AppInfo> => invoke<AppInfo>("app_info");
@@ -14,6 +14,8 @@ export const settingsGet = (): Promise<AppSettings> => invoke<AppSettings>("sett
 export const settingsSave = (settings: AppSettings): Promise<AppSettings> =>
   invoke<AppSettings>("settings_save", { settings });
 /** Native folder dialog; the folder is added to `allowedRoots`. Resolves to its stored path, null when cancelled. */
+export const checkpointList = (sessionId: string): Promise<CheckpointView[]> => invoke<CheckpointView[]>("checkpoint_list", { sessionId });
+export const checkpointRewind = (sessionId: string, checkpointId: string): Promise<RewindResult> => invoke<RewindResult>("checkpoint_rewind", { sessionId, checkpointId });
 export const workspaceRepos = (): Promise<RepoInfo[]> => invoke<RepoInfo[]>("workspace_repos");
 export const workspacePick = (): Promise<string | null> => invoke<string | null>("workspace_pick");
 export const secretStatus = (): Promise<SecretStatus> => invoke<SecretStatus>("secret_status");
