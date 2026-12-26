@@ -1671,6 +1671,7 @@ dependencies = [
  "axum",
  "chrono",
  "dirs",
+ "encoding_rs",
  "futures-util",
  "globset",
  "hex",

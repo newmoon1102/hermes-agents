@@ -371,3 +371,64 @@ async fn code_tools_map_find_trace_and_estimate_impact() {
     // Nothing was written.
     assert!(!f.root.join("app").join("code_index").exists());
 }
+
+// ------------------------------------------------------------------ csv, Word and PowerPoint
+
+fn office_zip(parts: &[(&str, &str)]) -> Vec<u8> {
+    let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (n, b) in parts {
+        z.start_file(*n, zip::write::SimpleFileOptions::default()).unwrap();
+        z.write_all(b.as_bytes()).unwrap();
+    }
+    z.finish().unwrap().into_inner()
+}
+
+#[tokio::test]
+async fn csv_word_and_powerpoint_files_are_read_searched_and_queried() {
+    let f = fixture();
+    f.put("in/sales.csv", "Customer,Amount\nAcme,100\nGlobex,250\nAcme,50\n".as_bytes());
+    let (sjis, _, _) = encoding_rs::SHIFT_JIS.encode("品名,金額\nりんご,120\nみかん,80\n");
+    f.put("in/jp.csv", &sjis);
+    f.put(
+        "in/spec.docx",
+        &office_zip(&[(
+            "word/document.xml",
+            r#"<w:document xmlns:w="w"><w:body><w:p><w:pPr><w:outlineLvl w:val="0"/></w:pPr><w:r><w:t>Refund rules</w:t></w:r></w:p><w:p><w:r><w:t>Refunds are paid within 14 days.</w:t></w:r></w:p></w:body></w:document>"#,
+        )]),
+    );
+    f.put(
+        "in/deck.pptx",
+        &office_zip(&[
+            ("ppt/presentation.xml", "<p/>"),
+            ("ppt/slides/slide1.xml", r#"<p:sld xmlns:p="p" xmlns:a="a"><p:txBody><a:p><a:r><a:t>Refund policy overview</a:t></a:r></a:p></p:txBody></p:sld>"#),
+        ]),
+    );
+    f.put("in/old.doc", b"binary");
+
+    let o = f.t("doc_outline", json!({"path": "in/spec.docx"})).await.unwrap();
+    assert!(o.contains("Word document, 1 section(s)") && o.contains("1. Refund rules: 2 lines"), "{o}");
+    let r = f.t("doc_read", json!({"path": "in/spec.docx", "unit": "Refund rules"})).await.unwrap();
+    assert!(r.contains("# Refund rules") && r.contains("paid within 14 days"), "{r}");
+    let o = f.t("doc_outline", json!({"path": "in/deck.pptx"})).await.unwrap();
+    assert!(o.contains("1 slide(s)") && o.contains("Refund policy overview"), "{o}");
+    assert!(f.t("doc_read", json!({"path": "in/deck.pptx"})).await.unwrap().contains("--- slide 1 ---"));
+
+    // CSV: header row, query in code, Shift_JIS.
+    let q = f.t("sheet_query", json!({"path": "in/sales.csv", "group_by": "Customer", "aggregate": "sum", "aggregate_column": "Amount"})).await.unwrap();
+    assert!(q.contains("Acme") && q.contains("150") && q.contains("Globex") && q.contains("250"), "{q}");
+    let jp = f.t("doc_read", json!({"path": "in/jp.csv"})).await.unwrap();
+    assert!(jp.contains("R2 | りんご | 120"), "{jp}");
+    let q = f.t("sheet_query", json!({"path": "in/jp.csv", "aggregate": "sum", "aggregate_column": "金額"})).await.unwrap();
+    assert!(q.contains("200"), "{q}");
+
+    // One search across all kinds in a folder.
+    let s = f.t("doc_search", json!({"path": "in", "query": "refund"})).await.unwrap();
+    assert!(s.contains("deck.pptx › slide 1 line 1") && s.contains("spec.docx › section 1 \"Refund rules\"") && !s.contains("old.doc"), "{s}");
+
+    // Limits and errors.
+    assert!(f.t("sheet_query", json!({"path": "in/spec.docx"})).await.unwrap_err().contains("sheet_query works on spreadsheets and CSV"));
+    assert!(f.t("doc_outline", json!({"path": "in/old.doc"})).await.unwrap_err().contains(".docx"));
+    f.put("in/fake.docx", b"not a zip");
+    assert!(f.t("doc_outline", json!({"path": "in/fake.docx"})).await.unwrap_err().contains("does not match"));
+    assert!(f.run(RunKind::Scheduled, "doc_read", json!({"path": "in/spec.docx"})).await.is_ok(), "read-only: also in scheduled runs");
+}

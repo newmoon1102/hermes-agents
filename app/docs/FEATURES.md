@@ -40,7 +40,7 @@ Tài liệu này mô tả chức năng theo từng tab. Cài đặt: xem `INSTAL
 | Nhóm | Công cụ | Duyệt? |
 |---|---|---|
 | Đọc | `list_dir`, `read_file`, `search_files` (chuỗi hoặc regex), `glob_files`, `skill_view` | Không |
-| Tài liệu Excel, PDF | `doc_outline` (bản đồ), `doc_read` (đọc một đoạn), `doc_search` (tìm từ khóa trong một tệp hoặc cả thư mục), `sheet_query` (lọc, đếm, cộng, trung bình, nhóm theo cột) | Không |
+| Tài liệu Excel, CSV, Word, PowerPoint, PDF | `doc_outline` (bản đồ), `doc_read` (đọc một đoạn), `doc_search` (tìm từ khóa trong một tệp hoặc cả thư mục), `sheet_query` (lọc, đếm, cộng, trung bình, nhóm theo cột) | Không |
 | OCR PDF quét | `doc_ocr` (đọc chữ của trang PDF là ảnh, gửi trang đó cho Anthropic) | **Có, mỗi lần** |
 | Hiểu mã nguồn lớn | `code_map`, `code_symbols`, `code_refs`, `code_impact`, `code_trace` | Không |
 | Hỏi và lập kế hoạch | `ask_user` (tối đa 6 lựa chọn), `todo_write` | Không |
@@ -56,13 +56,15 @@ Tài liệu này mô tả chức năng theo từng tab. Cài đặt: xem `INSTAL
 
 Tùy chọn của thẻ duyệt: cho phép **một lần**, cho phép công cụ đó **trong phiên này**, hoặc từ chối. `run_command`, `assign_task` và các công cụ git ghi/GitHub luôn hỏi lại mỗi lần. Chọn "trong phiên này" cho công cụ ghi tệp thì các lần ghi sau không hỏi nữa: hãy đọc đường dẫn kỹ trước khi chọn.
 
-### Đọc tài liệu Excel và PDF
+### Đọc tài liệu Excel, CSV, Word, PowerPoint và PDF
 
-`read_file` chỉ đọc văn bản. Với `.xlsx`, `.xlsm` và `.pdf`, agent dùng ba công cụ riêng để không phải đưa cả tệp vào cuộc trò chuyện:
+`read_file` chỉ đọc văn bản. Với `.xlsx`, `.xlsm`, `.csv`, `.tsv`, `.docx`, `.pptx` và `.pdf`, agent dùng ba công cụ riêng để không phải đưa cả tệp vào cuộc trò chuyện:
 
-1. `doc_outline`: bản đồ của tệp. Excel: từng sheet (số dòng, cột, dòng đầu là tiêu đề). PDF: từng trang (dòng đầu, trang không có chữ).
+1. `doc_outline`: bản đồ của tệp. Excel: từng sheet (số dòng, cột, dòng đầu là tiêu đề). PDF: từng trang (dòng đầu, trang không có chữ). CSV: một bảng (dấu phân cách tự nhận ra: phẩy, tab, chấm phẩy; mã hóa UTF-8, UTF-16 hoặc Shift_JIS). Word: các mục cắt theo tiêu đề. PowerPoint: từng slide.
 2. `doc_search`: tìm một từ, cụm từ hoặc mẫu (regex) trong một tệp hoặc cả thư mục (tối đa 100 tệp). Mỗi kết quả ghi rõ tệp, sheet và dòng, hoặc trang và dòng.
-3. `doc_read`: đọc một đoạn nhỏ. Excel: một sheet và khoảng dòng (tối đa 300 dòng, tiêu đề được lặp lại). PDF: một trang hoặc khoảng trang (tối đa 5 trang).
+3. `doc_read`: đọc một đoạn nhỏ. Excel: một sheet và khoảng dòng (tối đa 300 dòng, tiêu đề được lặp lại). PDF: một trang hoặc khoảng trang (tối đa 5 trang). CSV đọc như một sheet. Word: một mục (theo số hoặc tên) hoặc khoảng mục (tối đa 5); dòng bắt đầu bằng `#` là tiêu đề, dòng `| a | b |` là hàng của bảng. PowerPoint: một slide hoặc khoảng slide (tối đa 10), kèm bảng và ghi chú người trình bày (dòng `[notes]`).
+
+Giới hạn: `.xls`, `.doc`, `.ppt` cũ không đọc được (lưu sang định dạng mới trước). Word không đọc đầu trang, chân trang, chú thích cuối trang, bình luận và nội dung đã xóa khi theo dõi thay đổi; ảnh, biểu đồ và SmartArt không được mô tả. `sheet_query` dùng được cho CSV nhưng không dùng cho Word và PowerPoint.
 
 Cách trích xuất: mỗi tệp được đọc một lần và lưu vào `doc_cache` trong thư mục dữ liệu của agent (theo mã băm nội dung, nên tệp đổi thì đọc lại). Ứng dụng không xóa thư mục này.
 
