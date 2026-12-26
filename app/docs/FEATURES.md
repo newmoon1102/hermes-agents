@@ -66,7 +66,7 @@ Tùy chọn của thẻ duyệt: cho phép **một lần**, cho phép công cụ
 
 Giới hạn: `.xls`, `.doc`, `.ppt` cũ không đọc được (lưu sang định dạng mới trước). Word không đọc đầu trang, chân trang, chú thích cuối trang, bình luận và nội dung đã xóa khi theo dõi thay đổi; ảnh, biểu đồ và SmartArt không được mô tả. `sheet_query` dùng được cho CSV nhưng không dùng cho Word và PowerPoint.
 
-Cách trích xuất: mỗi tệp được đọc một lần và lưu vào `doc_cache` trong thư mục dữ liệu của agent (theo mã băm nội dung, nên tệp đổi thì đọc lại). Ứng dụng không xóa thư mục này.
+Cách trích xuất: mỗi tệp được đọc một lần và lưu vào `doc_cache` trong thư mục dữ liệu của agent (theo mã băm nội dung, nên tệp đổi thì đọc lại). Ứng dụng không xóa thư mục này. Dung lượng của `doc_cache`, `code_cache`, điểm quay lại, phiên trò chuyện và việc nền hiện trong Cài đặt, mục "Dung lượng lưu trữ" (kèm đường dẫn); muốn giải phóng chỗ thì bạn tự xóa thư mục bằng trình quản lý tệp khi ứng dụng đang đóng, ứng dụng không có nút xóa.
 
 4. `sheet_query`: lọc, đếm, cộng, trung bình, nhỏ nhất/lớn nhất, hoặc nhóm theo một cột trong MỘT sheet, tính bằng code chứ không phải model tự cộng. Cột gọi theo tên tiêu đề (không phân biệt hoa thường) hoặc theo chữ cột (A, B...). Điều kiện: `eq`, `ne`, `contains`, `gt`, `ge`, `lt`, `le`, `empty`, `not_empty` (tối đa 10, tất cả phải đúng). Kết quả luôn nói bao nhiêu dòng khớp và dòng nào không có số nên bị bỏ qua khi cộng. Số đọc được dạng `1,200`, `¥5,000`, `12%`; chữ không bao giờ lớn hơn số; ngày so sánh theo dạng `2023-03-15`.
 

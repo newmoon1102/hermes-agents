@@ -15,6 +15,10 @@ pub enum ErrorCode { EConfig, EUnreachable, ETimeout, EAuth, EBusy, EHttp, EProt
 #[serde(rename_all = "camelCase")]
 pub struct CommandError { pub code: ErrorCode, pub message: String, pub detail: Option<String> }
 
+/// One folder of the agent's own data and how much disk it uses (shown in Settings; the app never deletes any of it).
+#[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
+pub struct StorageArea { pub key: String, pub path: String, pub files: u64, pub bytes: u64, pub truncated: bool }
+
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
 pub struct AppInfo { pub version: String, pub config_dir: String, pub data_dir: String, pub agent_home: String, pub audit_path: String, pub inbox_path: String }
 
