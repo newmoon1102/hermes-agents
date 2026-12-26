@@ -10,6 +10,9 @@ export interface AppInfo {
   version: string; configDir: string; dataDir: string; agentHome: string; auditPath: string; inboxPath: string;
 }
 
+/** A folder of the agent's own data and the disk it uses. */
+export interface StorageArea { key: string; path: string; files: number; bytes: number; truncated: boolean }
+
 export type Theme = "system" | "light" | "dark";
 export type Backend = "api" | "claudeCode";
 export type CliMode = "readOnly" | "acceptEdits";

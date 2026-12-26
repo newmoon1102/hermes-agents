@@ -88,6 +88,14 @@ export function release(f: PendingFile): void {
 export const toInputs = (files: PendingFile[]): AttachmentInput[] => files.map((f) => ({ name: f.name, dataBase64: f.dataBase64 }));
 export const toShown = (files: PendingFile[]): ViewAttachment[] => files.map((f) => ({ name: f.name, kind: f.kind }));
 
+/** Disk sizes in the storage section: bytes up to GB, one decimal from MB. */
+export function storageSizeText(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
+  return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`;
+}
+
 export function sizeText(n: number): string {
   return n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`;
 }

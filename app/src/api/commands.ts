@@ -1,4 +1,4 @@
-// Typed invoke wrappers for the 49 Tauri commands (T1 contract section 3).
+// Typed invoke wrappers for the 50 Tauri commands (T1 contract section 3).
 // JS arg keys are camelCase; Tauri maps them to snake_case Rust parameters.
 import { invoke } from "@tauri-apps/api/core";
 import type {
@@ -6,9 +6,10 @@ import type {
   AppSettings, AuditPage, CliCheck, DecisionResult, MemoryDoc, ProposalDocSummary, ProposalDocument,
   Schedule, ScheduleInput, ScheduleRun, SecretSlotName, SecretStatus, SessionSummary,
   SessionView, SkillDoc, SkillHit, SkillImportReport, SkillInfo,
-  CheckpointView, GitOverview, RepoInfo, RewindResult, TaskInput, TaskNotifyCheck, TaskRecord,
+  CheckpointView, GitOverview, RepoInfo, RewindResult, StorageArea, TaskInput, TaskNotifyCheck, TaskRecord,
 } from "./types";
 
+export const storageInfo = (): Promise<StorageArea[]> => invoke<StorageArea[]>("storage_info");
 export const appInfo = (): Promise<AppInfo> => invoke<AppInfo>("app_info");
 export const settingsGet = (): Promise<AppSettings> => invoke<AppSettings>("settings_get");
 export const settingsSave = (settings: AppSettings): Promise<AppSettings> =>

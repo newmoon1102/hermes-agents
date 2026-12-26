@@ -1,11 +1,12 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { cliCheck, secretClear, secretSet, secretStatus, settingsGet, settingsSave } from "../api/commands";
-import type { AppSettings, Backend, CliCheck, CliMode, CommandError, HookEvent, HookRule, Provider, SandboxEngine, SecretSlotName, SecretStatus, Theme } from "../api/types";
+import { cliCheck, secretClear, secretSet, secretStatus, settingsGet, settingsSave, storageInfo } from "../api/commands";
+import type { StorageArea, AppSettings, Backend, CliCheck, CliMode, CommandError, HookEvent, HookRule, Provider, SandboxEngine, SecretSlotName, SecretStatus, Theme } from "../api/types";
 import { ErrorPanel } from "../components/ErrorPanel";
 import { Loading } from "../components/Loading";
 import { useNotifyDenied } from "../hooks/useTasks";
 import { t, toCommandError, type ViKey } from "../i18n/vi";
 import { FPT_MODELS, MODEL_PRESETS } from "../state/composerOptions";
+import { storageSizeText } from "../state/attachments";
 import { addHook, addRoot, HOOK_COMMAND_MAX, HOOKS_MAX, LIMITS, validHook, removeRoot, validateSettings, type FieldErrors } from "../state/settings";
 
 interface Props {
@@ -86,6 +87,7 @@ export function SettingsScreen({ onSaved }: Props) {
   const [rootError, setRootError] = useState(false);
   const [check, setCheck] = useState<CliCheck | null>(null);
   const [checking, setChecking] = useState(false);
+  const [storage, setStorage] = useState<StorageArea[] | null>(null);
   const [savedCliPath, setSavedCliPath] = useState("");
   const ids = {
     model: useId(), root: useId(), shellTimeout: useId(), rounds: useId(),
@@ -104,6 +106,10 @@ export function SettingsScreen({ onSaved }: Props) {
     setLoadError(null);
     settingsGet().then((s) => { setDraft(s); setSavedCliPath(s.cliPath); }, (e: unknown) => setLoadError(toCommandError(e)));
     secretStatus().then(setSecrets, () => undefined);
+    loadStorage();
+  };
+  const loadStorage = () => {
+    storageInfo().then((a) => setStorage(Array.isArray(a) ? a : null), () => undefined);
   };
   useEffect(load, []);
 
@@ -429,6 +435,24 @@ export function SettingsScreen({ onSaved }: Props) {
             <p className="muted" id={`${ids.sandboxNet}-hint`}>{t("settings.sandboxNetworkHint")}</p>
           </div>
         </fieldset>
+
+        {storage && (
+          <fieldset>
+            <legend>{t("settings.section.storage")}</legend>
+            <p className="muted">{t("settings.storage.hint")}</p>
+            <ul className="storage-list">
+              {storage.map((a) => (
+                <li key={a.key}>
+                  <strong>{t(`settings.storage.${a.key}` as ViKey)}</strong>: {storageSizeText(a.bytes)}, {a.files} {t("settings.storage.files")}
+                  {a.truncated && <> {t("settings.storage.truncated")}</>}
+                  <br /><code className="muted">{a.path}</code>
+                </li>
+              ))}
+              <li><strong>{t("settings.storage.total")}</strong>: {storageSizeText(storage.reduce((n, a) => n + a.bytes, 0))}</li>
+            </ul>
+            <button type="button" className="btn" onClick={loadStorage}>{t("settings.storage.refresh")}</button>
+          </fieldset>
+        )}
 
         <fieldset>
           <legend>{t("settings.section.memory")}</legend>

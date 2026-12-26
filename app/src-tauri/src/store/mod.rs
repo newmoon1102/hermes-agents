@@ -7,6 +7,7 @@ pub mod schedules;
 pub mod sessions;
 pub mod skill_import;
 pub mod skills;
+pub mod usage;
 
 use crate::error::{err, CmdResult};
 use crate::fs_guard::{atomic_write, backup_copy};
