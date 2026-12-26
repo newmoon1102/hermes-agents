@@ -332,3 +332,42 @@ async fn a_failed_ocr_call_is_reported_and_saves_nothing() {
     assert!(!std::fs::read_dir(f.home.join("doc_cache")).unwrap().flatten().any(|e| e.file_name().to_string_lossy().ends_with(".ocr.json")));
     assert!(f.t("doc_read", json!({"path": "scan.pdf", "unit": "1"})).await.unwrap().contains("needs OCR"));
 }
+
+// ------------------------------------------------------------------ code intelligence tools
+
+#[tokio::test]
+async fn code_tools_map_find_trace_and_estimate_impact() {
+    let f = fixture();
+    f.put("app/src/orders/service.ts", b"import { fmt } from '../util/format';\nexport class OrderService {\n  updateStatus(id: string) { return fmt(id); }\n}\n");
+    f.put("app/src/util/format.ts", b"export function fmt(x: string) { return x; }\n");
+    f.put("app/src/api/routes.ts", b"import { OrderService } from '../orders/service';\nnew OrderService().updateStatus('1');\n");
+    f.put("app/src/api/routes.test.ts", b"import { OrderService } from '../orders/service';\n");
+    f.put("app/node_modules/dep/index.js", b"function OrderService() {}\n");
+    f.put("app/.env", b"OrderService=secret");
+    f.put("app/README.md", b"# App\n");
+
+    let m = f.t("code_map", json!({"path": "app"})).await.unwrap();
+    assert!(m.contains("TypeScript: 4 files") && m.contains("Test files (by name/folder): 1") && m.contains("README.md"), "{m}");
+    let s = f.t("code_symbols", json!({"path": "app", "query": "orderservice", "exact": true})).await.unwrap();
+    assert!(s.contains("src/orders/service.ts:2 class OrderService") && !s.contains("node_modules"), "{s}");
+    let s = f.t("code_symbols", json!({"path": "app", "file": "src/orders/service.ts"})).await.unwrap();
+    assert!(s.contains("method updateStatus"), "{s}");
+    let r = f.t("code_refs", json!({"path": "app", "symbol": "OrderService"})).await.unwrap();
+    assert!(r.contains("Defined at: src/orders/service.ts:2") && r.contains("src/api/routes.ts (") && r.contains("(1 in test files)") && !r.contains("secret"), "{r}");
+    let i = f.t("code_impact", json!({"path": "app", "target": "src/util/format.ts"})).await.unwrap();
+    assert!(i.contains("step 1: src/orders/service.ts") && i.contains("step 2: src/api/routes.test.ts, src/api/routes.ts") && i.contains("Tests that touch it (1)"), "{i}");
+    let t = f.t("code_trace", json!({"path": "app", "terms": ["update status", "refund policy"]})).await.unwrap();
+    assert!(t.contains("[DEFINED] update status") && t.contains("[NOT FOUND] refund policy"), "{t}");
+
+    // Rules shared with the other read tools.
+    let outside = f._tmp.path().join("elsewhere");
+    std::fs::create_dir_all(&outside).unwrap();
+    assert!(f.t("code_map", json!({"path": outside.to_string_lossy()})).await.unwrap_err().contains("EPathDenied"));
+    assert!(f.t("code_map", json!({"path": "app/src/util/format.ts"})).await.unwrap_err().contains("must be a folder"));
+    assert!(f.t("code_impact", json!({"path": "app", "target": "missing.rs"})).await.unwrap_err().contains("neither a source file"));
+    assert!(f.t("code_trace", json!({"terms": []})).await.unwrap_err().contains("1..30"));
+    assert!(f.t("code_symbols", json!({"limit": 0})).await.unwrap_err().contains("limit must be"));
+    assert!(f.run(RunKind::Scheduled, "code_map", json!({"path": "app"})).await.is_ok(), "read-only: also in scheduled runs");
+    // Nothing was written.
+    assert!(!f.root.join("app").join("code_index").exists());
+}

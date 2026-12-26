@@ -42,6 +42,7 @@ Tài liệu này mô tả chức năng theo từng tab. Cài đặt: xem `INSTAL
 | Đọc | `list_dir`, `read_file`, `search_files` (chuỗi hoặc regex), `glob_files`, `skill_view` | Không |
 | Tài liệu Excel, PDF | `doc_outline` (bản đồ), `doc_read` (đọc một đoạn), `doc_search` (tìm từ khóa trong một tệp hoặc cả thư mục), `sheet_query` (lọc, đếm, cộng, trung bình, nhóm theo cột) | Không |
 | OCR PDF quét | `doc_ocr` (đọc chữ của trang PDF là ảnh, gửi trang đó cho Anthropic) | **Có, mỗi lần** |
+| Hiểu mã nguồn lớn | `code_map`, `code_symbols`, `code_refs`, `code_impact`, `code_trace` | Không |
 | Hỏi và lập kế hoạch | `ask_user` (tối đa 6 lựa chọn), `todo_write` | Không |
 | Đề xuất | `propose_change` (chỉ điền Hộp đề xuất, không sửa gì) | Không |
 | Ghi tệp | `write_file`, `edit_file`, `multi_edit` (tối đa 20 thay thế, tất cả hoặc không) | **Có**, hiện diff |
@@ -73,6 +74,20 @@ Cách trích xuất: mỗi tệp được đọc một lần và lưu vào `doc_
 * PDF: chỉ lấy lớp chữ. Trang là ảnh quét thì báo "cần OCR"; dùng `doc_ocr` để đọc. Bảng trong PDF thành các dòng chữ, có thể mất cột.
 * Giới hạn: tệp tối đa 50 MiB, 1 triệu ô, 200 sheet, 2000 trang. PDF có mật khẩu bị từ chối.
 * Chỉ đọc: không cần duyệt, có cả trong lượt chạy theo lịch và việc nền chỉ đọc. Tệp tên bí mật và thư mục `node_modules`, `.git`... bị bỏ qua như các công cụ đọc khác.
+
+### Hiểu mã nguồn lớn
+
+Năm công cụ chỉ đọc, phân tích tĩnh bằng mẫu theo từng ngôn ngữ (Rust, Python, JS/TS, Java, Kotlin, C#, VB.NET, Go, C/C++, PHP, Ruby, Swift, COBOL, SQL). Không cần trình biên dịch, không thêm thư viện, không ghi gì và không lưu cache. Đọc tối đa 30.000 tệp nguồn trong 10 giây (quá thì báo kết quả một phần); bỏ qua `node_modules`, `target`, `dist`, `build`, `.git`, thư mục ẩn, tệp nhị phân, tệp quá 1 MB hoặc đã nén (minify), symlink và tệp tên bí mật.
+
+1. `code_map`: bản đồ repo: ngôn ngữ (tệp, dòng), thư mục cấp một, tệp build/cấu hình, điểm vào có thể, số tệp test, tệp lớn nhất, tài liệu gần mã. Dùng đầu tiên khi gặp mã lạ.
+2. `code_symbols`: liệt kê định nghĩa (hàm, lớp, kiểu, namespace, chương trình và đoạn COBOL, đối tượng SQL...) theo tên, loại hoặc tệp (dàn ý của một tệp).
+3. `code_refs`: nơi một tên được dùng (nguyên từ), nhóm theo tệp, tách đếm trong test và trong chú thích, nói rõ nơi định nghĩa.
+4. `code_impact`: ước lượng ảnh hưởng khi sửa một tệp hoặc một tên: tệp phụ thuộc qua import (trực tiếp, rồi gián tiếp đến 4 bước), tệp dùng các tên đặc trưng của nó, các test liên quan (hoặc "không có test nào"), và tổng số tệp có thể bị ảnh hưởng. Import được suy ra theo quy tắc đường dẫn của từng ngôn ngữ (JS/TS đường dẫn tương đối, Python module, Rust `mod`/`use`, Java/Kotlin package, C#/VB namespace, Go package, C `#include`, COBOL `COPY`/`CALL`).
+5. `code_trace`: đối chiếu thuật ngữ của tài liệu với mã. Mỗi thuật ngữ (tối đa 30) được thử các cách viết của lập trình viên ("order status" thành `order_status`, `OrderStatus`, `orderStatus`...) và cho kết quả DEFINED (có định nghĩa: tệp:dòng), USED (xuất hiện nhưng không có định nghĩa cùng tên) hoặc NOT FOUND.
+
+Quy trình agent được hướng dẫn: `code_map`, rồi `code_symbols` và `code_refs`, rồi chỉ đọc đúng đoạn cần bằng `read_file`; trả lời kèm tệp:dòng đã đọc; trước khi sửa mã dùng chung thì chạy `code_impact`; đối chiếu tài liệu thì đọc tài liệu, lấy tên (màn hình, trường, bảng, hàm, trạng thái), chạy `code_trace`, đọc mã của từng mục DEFINED để kiểm hành vi, và báo các mục NOT FOUND và chỗ lệch như phát hiện kèm vị trí trong tài liệu và trong mã.
+
+Giới hạn quan trọng: kết quả dựa trên văn bản mã, không phải hiểu ngữ nghĩa. Có thể bỏ sót chỗ dùng qua reflection, dependency injection, mã sinh tự động, chuỗi ký tự hoặc tệp cấu hình; tên chung chung có thể khớp nhầm mã không liên quan; `NOT FOUND` có thể do tài liệu dùng từ khác. Công cụ luôn nhắc điều này và agent được dặn coi đó là manh mối cần kiểm chứng trong mã, không phải bằng chứng.
 
 ## 4. Giao việc (việc nền)
 

@@ -2,6 +2,7 @@ pub mod agent;
 pub mod anthropic;
 pub mod audit;
 pub mod cli;
+pub mod codeintel;
 pub mod docs;
 pub mod commands;
 pub mod error;
