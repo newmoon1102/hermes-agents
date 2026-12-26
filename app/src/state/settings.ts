@@ -1,4 +1,4 @@
-import type { AppSettings } from "../api/types";
+import type { AppSettings, HookRule } from "../api/types";
 import type { ViKey } from "../i18n/vi";
 import { isModelId } from "./composerOptions";
 
@@ -35,7 +35,26 @@ export function validateSettings(s: AppSettings): FieldErrors {
   if (!posInt(s.streamIdleTimeoutSecs)) errors.streamIdleTimeoutSecs = "settings.invalidNumber";
   if (s.cliPath.length > 500 || /[\0\r\n]/.test(s.cliPath)) errors.cliPath = "settings.invalidCliPath";
   if (s.shellSandbox && (s.sandboxImage.length > 200 || !IMAGE.test(s.sandboxImage))) errors.sandboxImage = "settings.invalidSandboxImage";
+  const badHook = s.hooks.findIndex((h) => !validHook(h));
+  if (badHook >= 0 || s.hooks.length > HOOKS_MAX) errors.hooks = "settings.hooks.invalid";
   return errors;
+}
+
+export const HOOKS_MAX = 20;
+export const HOOK_COMMAND_MAX = 1000;
+
+/** The same rules as Rust: one-line command, plain matcher, 1..300 seconds. */
+export function validHook(h: HookRule): boolean {
+  return h.command.trim() !== "" && h.command.length <= HOOK_COMMAND_MAX && !/[\0\r\n]/.test(h.command)
+    && h.name.length <= 60 && !/[\0\r\n]/.test(h.name)
+    && /^[A-Za-z0-9_|*-]{1,200}$/.test(h.matcher.trim())
+    && Number.isInteger(h.timeoutSecs) && h.timeoutSecs >= 1 && h.timeoutSecs <= 300;
+}
+
+export function addHook(s: AppSettings): AppSettings {
+  if (s.hooks.length >= HOOKS_MAX) return s;
+  const h: HookRule = { name: "", event: "postToolUse", matcher: "write_file|edit_file|multi_edit", command: "", timeoutSecs: 60, enabled: true };
+  return { ...s, hooks: [...s.hooks, h] };
 }
 
 export function addRoot(s: AppSettings, root: string): AppSettings {

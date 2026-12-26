@@ -234,8 +234,13 @@ pub(super) fn render(done: Finished, timeout: Duration, extra: Option<&str>) -> 
 
 /// Run `command` in `cwd` on the host (the caller already checked cwd against the allowed roots).
 pub async fn run(command: &str, cwd: &Path, timeout: Duration) -> CmdResult<ShellOutput> {
+    run_with_env(command, cwd, timeout, &[]).await
+}
+
+/// Like [`run`], with extra variables set after the filtered ones (used by hooks to say which tool was called).
+pub async fn run_with_env(command: &str, cwd: &Path, timeout: Duration, extra: &[(String, String)]) -> CmdResult<ShellOutput> {
     let mut cmd = build_command(command);
-    cmd.current_dir(cwd).env_clear().envs(child_env(std::env::vars()));
+    cmd.current_dir(cwd).env_clear().envs(child_env(std::env::vars())).envs(extra.iter().map(|(k, v)| (k.as_str(), v.as_str())));
     let child = spawn(&mut cmd).map_err(|e| err(ErrorCode::EShell, format!("could not start the command: {e}")))?;
     Ok(render(drive(child, timeout).await?, timeout, None))
 }

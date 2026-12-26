@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-checkpoint-rewind"
+description = "Enables the checkpoint_rewind command without any pre-configured scope."
+commands.allow = ["checkpoint_rewind"]
+
+[[permission]]
+identifier = "deny-checkpoint-rewind"
+description = "Denies the checkpoint_rewind command without any pre-configured scope."
+commands.deny = ["checkpoint_rewind"]

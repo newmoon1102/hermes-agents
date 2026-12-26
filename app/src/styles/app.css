@@ -175,6 +175,13 @@ main > .screen > .sticky-foot { bottom: -1rem; margin: 0 -6px -1rem; padding: 0.
 .dialog-backdrop { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; background: rgb(0 0 0 / 0.5); padding: 1rem; }
 .dialog { max-width: min(36rem, 100%); max-height: 90vh; overflow: auto; background: var(--surface); border: 2px solid var(--accent); border-radius: 8px; padding: 0.75rem 1rem; box-shadow: 0 6px 24px rgb(0 0 0 / 0.3); }
 .dialog:focus { outline: none; }
+.hook-item { border: 1px solid var(--border, #8884); border-radius: 6px; padding: 0.5rem 0.75rem; margin: 0.5rem 0; display: grid; gap: 0.4rem; }
+.hook-head { display: flex; gap: 0.75rem; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.hook-item label { display: grid; gap: 0.2rem; }
+.hook-item label.check { display: flex; gap: 0.35rem; }
+.checkpoint-list { list-style: none; padding: 0; margin: 0.5rem 0; display: grid; gap: 0.6rem; }
+.checkpoint-item { border: 1px solid var(--border, #8884); border-radius: 6px; padding: 0.5rem 0.75rem; }
+.checkpoint-item ul { margin: 0.25rem 0 0.5rem 1rem; padding: 0; }
 .kv { margin: 0; }
 .kv dd { margin: 0 0 0.25rem; overflow-wrap: anywhere; }
 .probes { list-style: none; padding: 0; margin: 0 0 0.5rem; }

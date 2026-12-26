@@ -6,6 +6,8 @@ fn main() {
             "settings_save",
             "workspace_pick",
             "workspace_repos",
+            "checkpoint_list",
+            "checkpoint_rewind",
             "secret_status",
             "secret_set",
             "secret_clear",

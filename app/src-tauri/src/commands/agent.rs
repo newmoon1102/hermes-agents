@@ -319,6 +319,27 @@ pub async fn agent_answer(state: State<'_, AppState>, run_id: String, call_id: S
     Ok(approvals.map(|a| a.answers.answer(&call_id, &answer)).unwrap_or(false))
 }
 
+/// The checkpoints of a chat session (what each agent run changed), newest first.
+#[tauri::command]
+pub async fn checkpoint_list(state: State<'_, AppState>, session_id: String) -> Result<Vec<CheckpointView>, CommandError> {
+    crate::agent::validate_session_id(&session_id)?;
+    Ok(crate::agent::checkpoint::list(&state.agent_home, &session_id))
+}
+
+/// Put the files of one checkpoint back (see `agent::checkpoint`). Refused while the session has a run in progress.
+#[tauri::command]
+pub async fn checkpoint_rewind(state: State<'_, AppState>, session_id: String, checkpoint_id: String) -> Result<RewindResult, CommandError> {
+    crate::agent::validate_session_id(&session_id)?;
+    let busy = state.runs.lock().unwrap_or_else(|p| p.into_inner()).values().any(|h| h.session_id == session_id);
+    if busy {
+        return Err(err(ErrorCode::EInvalidState, "the session has a run in progress; stop it or wait before going back"));
+    }
+    let roots: Vec<std::path::PathBuf> = state.settings().allowed_roots.iter().map(std::path::PathBuf::from).collect();
+    let protected = state.protected_paths();
+    let ctx = crate::agent::checkpoint::RewindCtx { agent_home: &state.agent_home, roots: &roots, protected: &protected, clock: &state.clock, audit: &state.audit };
+    crate::agent::checkpoint::rewind(&ctx, &session_id, &checkpoint_id)
+}
+
 #[cfg(test)]
 mod workspace_tests {
     use super::*;

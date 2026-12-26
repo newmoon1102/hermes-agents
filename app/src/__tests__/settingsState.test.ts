@@ -9,7 +9,7 @@ import { installIpc } from "../test/ipc";
 const base: AppSettings = {
   anthropicModel: "claude-opus-5-5", allowedRoots: ["C:\\w"], shellEnabled: true, shellTimeoutSecs: 60,
   maxToolRounds: 25, connectTimeoutSecs: 10, streamIdleTimeoutSecs: 120, injectMemory: true,
-  schedulesEnabled: true, theme: "system", backend: "api", cliMode: "readOnly", cliPath: "",
+  schedulesEnabled: true, theme: "system", backend: "api", cliMode: "readOnly", cliPath: "", hooks: [],
   contextBudgetTokens: 150000, webFetchEnabled: true, webSearchEnabled: true, githubMcpEnabled: false, githubMcpUrl: "https://api.githubcopilot.com/mcp/", githubMcpWrites: false, notifyTasks: true, taskCache1h: true,
   shellSandbox: false, sandboxEngine: "docker", sandboxImage: "", sandboxNetwork: false, sandboxMemoryMb: 1024,
   provider: "anthropic", fptBaseUrl: "https://mkp-api.fptcloud.com", fptModel: "Llama-3.3-70B-Instruct",

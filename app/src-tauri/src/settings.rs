@@ -36,6 +36,7 @@ pub fn default_settings() -> AppSettings {
         backend: Backend::Api,
         cli_mode: CliMode::ReadOnly,
         cli_path: String::new(),
+        hooks: Vec::new(),
     }
 }
 
@@ -72,6 +73,35 @@ pub fn validate(s: &AppSettings) -> CmdResult<()> {
     }
     if s.cli_path.chars().count() > 500 || s.cli_path.contains(['\0', '\n', '\r']) {
         return Err(err(ErrorCode::EConfig, "cliPath must be at most 500 characters with no NUL or newline"));
+    }
+    validate_hooks(&s.hooks)?;
+    Ok(())
+}
+
+/// Hooks run commands: keep the list small and every field plain text.
+pub const MAX_HOOKS: usize = 20;
+pub const MAX_HOOK_COMMAND: usize = 1000;
+
+pub fn validate_hooks(hooks: &[HookRule]) -> CmdResult<()> {
+    if hooks.len() > MAX_HOOKS {
+        return Err(err(ErrorCode::EConfig, format!("at most {MAX_HOOKS} hooks")));
+    }
+    for (i, h) in hooks.iter().enumerate() {
+        let n = i + 1;
+        let plain = |s: &str| !s.contains(['\0', '\n', '\r']);
+        if h.command.trim().is_empty() || h.command.chars().count() > MAX_HOOK_COMMAND || !plain(&h.command) {
+            return Err(err(ErrorCode::EConfig, format!("hook {n}: command must be 1..{MAX_HOOK_COMMAND} characters on one line")));
+        }
+        if h.name.chars().count() > 60 || !plain(&h.name) {
+            return Err(err(ErrorCode::EConfig, format!("hook {n}: name is longer than 60 characters or has a line break")));
+        }
+        let m = h.matcher.trim();
+        if m.is_empty() || m.len() > 200 || !m.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '|' | '*' | '-')) {
+            return Err(err(ErrorCode::EConfig, format!("hook {n}: matcher must be tool names separated by '|', or '*'")));
+        }
+        if !(1..=300).contains(&h.timeout_secs) {
+            return Err(err(ErrorCode::EConfig, format!("hook {n}: timeoutSecs must be 1..300")));
+        }
     }
     Ok(())
 }

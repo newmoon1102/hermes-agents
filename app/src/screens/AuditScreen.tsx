@@ -30,7 +30,7 @@ export type AuditCategory = "file" | "command" | "knowledge" | "web" | "proposal
 export const AUDIT_CATEGORIES: AuditCategory[] = ["file", "command", "knowledge", "web", "proposal", "other"];
 const CATEGORY: Record<AuditAction, AuditCategory> = {
   apply: "file", apply_intent: "file", apply_failed: "file", undo: "file", agent_write: "file",
-  agent_command: "command", agent_git: "command", agent_mcp: "web",
+  agent_command: "command", agent_git: "command", agent_mcp: "web", agent_hook: "command", agent_rewind: "file",
   agent_skill: "knowledge", agent_memory: "knowledge", skill_import: "knowledge",
   agent_fetch: "web", agent_search: "web",
   import: "proposal", reject: "proposal", acknowledge: "proposal",

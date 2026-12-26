@@ -99,7 +99,58 @@ pub struct AppSettings {
   #[serde(default)] pub backend: Backend,
   #[serde(default)] pub cli_mode: CliMode,
   /// Absolute path to the `claude` executable; empty = look up `claude` on PATH.
-  #[serde(default)] pub cli_path: String }
+  #[serde(default)] pub cli_path: String,
+  /// Commands that run by themselves around the agent's tool calls (API backend). Only this file defines them.
+  #[serde(default)] pub hooks: Vec<HookRule> }
+
+/// When a hook runs: before a tool starts (a failing command blocks the call) or after it succeeded.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]
+pub enum HookEvent { PreToolUse, PostToolUse }
+
+/// One hook: `command` runs on the host (never in the sandbox) in the first allowed folder when a tool named in
+/// `matcher` (`|`-separated tool names, or `*` for every tool) is called.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]
+pub struct HookRule {
+  #[serde(default)] pub name: String,
+  pub event: HookEvent,
+  #[serde(default)] pub matcher: String,
+  pub command: String,
+  #[serde(default = "d_hook_timeout")] pub timeout_secs: u32,
+  #[serde(default = "d_true")] pub enabled: bool }
+fn d_hook_timeout() -> u32 { 60 }
+
+/// One file an agent run changed, as kept for rewinding.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]
+pub struct CheckpointFile {
+  pub path: String,
+  /// false = the run created the file.
+  pub existed: bool,
+  /// Name of the saved copy of the file as it was before the run (None for a created file).
+  #[serde(default)] pub snapshot: Option<String>,
+  #[serde(default)] pub hash_before: Option<String>,
+  /// Hash of the file after the run's last write.
+  #[serde(default)] pub hash_after: Option<String>,
+  /// Set once the file was put back: "restored" or "skipped: <why>".
+  #[serde(default)] pub rewound: Option<String> }
+/// The files one agent run (one user message) changed.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]
+pub struct Checkpoint {
+  pub id: String,
+  pub session_id: String,
+  pub ts: String,
+  /// Start of the message the run answered.
+  pub label: String,
+  pub files: Vec<CheckpointFile>,
+  #[serde(default)] pub rewound_at: Option<String> }
+/// A checkpoint plus, per file, what it looks like now.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]
+pub struct CheckpointView {
+  pub checkpoint: Checkpoint,
+  /// Per file, in order: "ready" (as the run left it), "changed" (edited since), "missing", "done" (already rewound).
+  pub states: Vec<String> }
+/// Result of a rewind: per file, what happened.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]
+pub struct RewindResult { pub restored: u32, pub skipped: u32, pub notes: Vec<String> }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]
 pub enum SecretSlotName { AnthropicKey, BraveKey, FptKey, GithubKey }
@@ -245,7 +296,11 @@ pub enum AuditAction { Import, ApplyIntent, Apply, ApplyFailed, Reject, Acknowle
   /// git_commit / git_branch (actor "agent"): intent, then the commit or branch that was made (the subject line, never the diff).
   AgentGit,
   /// github / github_tools through the GitHub MCP server (actor "agent"): intent, then the outcome (tool name and argument names, never the values).
-  AgentMcp }
+  AgentMcp,
+  /// A hook command ran around an agent tool call (actor "agent"): the rule, the tool and how it ended, never the output.
+  AgentHook,
+  /// The user put the files of one agent run back (intent and result per file).
+  AgentRewind }
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]
 pub enum AuditResult { Ok, Error }
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]

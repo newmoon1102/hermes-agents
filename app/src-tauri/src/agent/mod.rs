@@ -8,8 +8,10 @@
 
 pub mod approval;
 pub mod attachments;
+pub mod checkpoint;
 pub mod context;
 pub mod git;
+pub mod hooks;
 pub mod github;
 pub mod mcp;
 pub mod mem;
@@ -415,6 +417,45 @@ pub(crate) struct Rt<'a> {
     sub_counter: &'a AtomicU32,
     /// Token usage of finished sub agents, added to the run's usage by the loop.
     sub_usage: &'a std::sync::Mutex<serde_json::Map<String, Value>>,
+    /// The files this run changes, kept so the user can rewind the run.
+    checkpoint: &'a checkpoint::Recorder,
+}
+
+impl Rt<'_> {
+    /// Run the hooks of `event` for this tool call, in order. Every run is audited. Stops at the first failure.
+    async fn run_hooks(&self, event: HookEvent, name: &str, input: &Value) -> Vec<hooks::HookRun> {
+        let rules = hooks::select(&self.env.settings.hooks, event, name);
+        let mut runs = Vec::new();
+        if rules.is_empty() {
+            return runs;
+        }
+        let cwd = self.env.settings.allowed_roots.first().map(PathBuf::from);
+        for rule in rules {
+            let index = self.env.settings.hooks.iter().position(|h| std::ptr::eq(h, rule)).unwrap_or(0);
+            let run = match &cwd {
+                Some(dir) => hooks::run_one(rule, index, event, name, input, &self.p.session_id, dir).await,
+                None => hooks::HookRun { label: hooks::label_of(rule, index), ok: false, text: "no allowed folder to run the hook in".into(), millis: 0 },
+            };
+            let mut e = crate::audit::AuditLog::entry(AuditAction::AgentHook, crate::util::rfc3339(&(self.env.clock)()));
+            e.actor = "agent".to_string();
+            e.reason = Some(format!("{} {} {}", hooks::event_name(event), name, run.label));
+            e.message = Some(format!("{} in {} ms (session {})", if run.ok { "ok" } else { "failed" }, run.millis, self.p.session_id));
+            if !run.ok {
+                e.result = AuditResult::Error;
+            }
+            let mut run = run;
+            if let Err(er) = self.env.audit.append(&e) {
+                run.ok = false;
+                run.text = format!("the hook's audit entry could not be written: {}", er.message);
+            }
+            let failed = !run.ok;
+            runs.push(run);
+            if failed {
+                break;
+            }
+        }
+        runs
+    }
 }
 
 impl Rt<'_> {
@@ -561,6 +602,12 @@ impl Rt<'_> {
             ev(ToolPhase::Error, Some(&t), true);
             return result(t, true);
         }
+        // Hooks before the tool (and before its approval card): a failing command blocks the call.
+        if let Some(bad) = self.run_hooks(HookEvent::PreToolUse, &name, &input).await.into_iter().find(|r| !r.ok) {
+            let t = hooks::blocked_text(&bad);
+            ev(ToolPhase::Error, Some(&t), true);
+            return result(t, true);
+        }
         if let Some(info) = &prepared.approval {
             let key = tools::session_key(&name, &input);
             let allowable = tools::session_allowable(&name);
@@ -636,8 +683,25 @@ impl Rt<'_> {
         } else {
             None
         };
+        // The file a write tool is about to change is saved first; when it cannot be saved the write does not happen.
+        let target = tools::write_target(&tenv, &prepared.call).and_then(|t| t.ok());
+        if let Some((canon, exists)) = &target {
+            if let Err(e) = self.checkpoint.before(canon, *exists) {
+                let t = error_text(&e, &self.env.key);
+                ev(ToolPhase::Error, Some(&t), true);
+                return result(t, true);
+            }
+        }
         match tools::execute(&tenv, prepared.call).await {
-            Ok(o) => {
+            Ok(mut o) => {
+                if let Some((canon, _)) = &target {
+                    self.checkpoint.after(canon);
+                }
+                if !o.is_error {
+                    if let Some(bad) = self.run_hooks(HookEvent::PostToolUse, &name, &input).await.into_iter().find(|r| !r.ok) {
+                        o.text.push_str(&hooks::failed_note(&bad));
+                    }
+                }
                 let phase = if o.is_error { ToolPhase::Error } else { ToolPhase::Done };
                 ev(phase, Some(&o.text), o.is_error);
                 result(o.text, o.is_error)
@@ -899,7 +963,8 @@ async fn run_inner(env: &AgentEnv, p: &RunParams, sink: &dyn AgentSink, approval
     let write_lock = tokio::sync::Mutex::new(());
     let sub_usage = std::sync::Mutex::new(serde_json::Map::new());
     let sub_counter = AtomicU32::new(0);
-    let rt = Rt { env, p, sink, approvals, pending_approvals: &pending_approvals, write_lock: &write_lock, sub_counter: &sub_counter, sub_usage: &sub_usage };
+    let recorder = checkpoint::Recorder::new(&env.agent_home, &p.session_id, &p.text, crate::util::rfc3339(&(env.clock)()));
+    let rt = Rt { env, p, sink, approvals, pending_approvals: &pending_approvals, write_lock: &write_lock, sub_counter: &sub_counter, sub_usage: &sub_usage, checkpoint: &recorder };
     let max_rounds = env.settings.max_tool_rounds.max(1);
     // A task that waits for an approval or an answer easily outlives the 5-minute cache.
     let long_ttl = matches!(p.kind, RunKind::Task(_)) && env.settings.task_cache_1h;

@@ -16,6 +16,8 @@ const table: [string, () => Promise<unknown>, string, Record<string, unknown> | 
   ["settingsSave", () => api.settingsSave(settings), "settings_save", { settings }],
   ["workspacePick", () => api.workspacePick(), "workspace_pick", undefined],
   ["workspaceRepos", () => api.workspaceRepos(), "workspace_repos", undefined],
+  ["checkpointList", () => api.checkpointList("s1"), "checkpoint_list", { sessionId: "s1" }],
+  ["checkpointRewind", () => api.checkpointRewind("s1", "c1"), "checkpoint_rewind", { sessionId: "s1", checkpointId: "c1" }],
   ["secretStatus", () => api.secretStatus(), "secret_status", undefined],
   ["secretSet", () => api.secretSet("anthropicKey", "k"), "secret_set", { slot: "anthropicKey", value: "k" }],
   ["secretClear", () => api.secretClear("anthropicKey"), "secret_clear", { slot: "anthropicKey" }],
@@ -61,11 +63,11 @@ const table: [string, () => Promise<unknown>, string, Record<string, unknown> | 
 ];
 
 describe("commands contract", () => {
-  it("covers_all_47_wrappers", () => {
+  it("covers_all_49_wrappers", () => {
     const wrappers = Object.keys(api).sort();
-    expect(table).toHaveLength(47);
+    expect(table).toHaveLength(49);
     expect(table.map((r) => r[0]).sort()).toEqual(wrappers);
-    expect(new Set(table.map((r) => r[2])).size).toBe(47);
+    expect(new Set(table.map((r) => r[2])).size).toBe(49);
   });
 
   it.each(table)("every_wrapper_invokes_expected_command: %s", async (_name, call, cmd, args) => {
