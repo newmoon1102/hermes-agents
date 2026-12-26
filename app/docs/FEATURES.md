@@ -77,6 +77,10 @@ Cách trích xuất: mỗi tệp được đọc một lần và lưu vào `doc_
 * Giới hạn: tệp tối đa 50 MiB, 1 triệu ô, 200 sheet, 2000 trang. PDF có mật khẩu bị từ chối.
 * Chỉ đọc: không cần duyệt, có cả trong lượt chạy theo lịch và việc nền chỉ đọc. Tệp tên bí mật và thư mục `node_modules`, `.git`... bị bỏ qua như các công cụ đọc khác.
 
+### Đo độ chính xác của agent (dành cho người phát triển)
+
+Thư mục `app/eval` có 11 câu hỏi mẫu về tệp mẫu (Excel, CSV Shift_JIS, Word, PowerPoint, PDF, một dự án Python nhỏ có spec lệch với mã). Lệnh `cargo test --test eval_live -- --ignored --nocapture` (cần `ANTHROPIC_API_KEY` trong môi trường, tốn token) chạy agent thật với prompt và công cụ thật trên bản sao của thư mục mẫu, tự từ chối mọi yêu cầu duyệt, rồi in bảng PASS / FAIL / FLAKY cho từng câu: số lần gọi công cụ, thời gian, token, lý do sai và đoạn đầu câu trả lời. `ATHENA_EVAL_REPEAT=3` chạy mỗi câu 3 lần để phát hiện câu không ổn định. Bạn thêm câu hỏi riêng từ tài liệu và mã thật của mình theo mẫu `eval/cases.json`. Kiểm theo từ khóa (số được so không tính dấu phẩy hay ký hiệu tiền tệ), không có model chấm điểm, nên cần đọc câu trả lời in ra.
+
 ### Hiểu mã nguồn lớn
 
 Năm công cụ chỉ đọc, phân tích tĩnh bằng mẫu theo từng ngôn ngữ (Rust, Python, JS/TS, Java, Kotlin, C#, VB.NET, Go, C/C++, PHP, Ruby, Swift, COBOL, SQL). Không cần trình biên dịch, không thêm thư viện, không ghi gì và không lưu cache. Đọc tối đa 30.000 tệp nguồn trong 10 giây (quá thì báo kết quả một phần); bỏ qua `node_modules`, `target`, `dist`, `build`, `.git`, thư mục ẩn, tệp nhị phân, tệp quá 1 MB hoặc đã nén (minify), symlink và tệp tên bí mật.
