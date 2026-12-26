@@ -1620,8 +1620,10 @@ pub async fn execute(env: &ToolEnv<'_>, call: Call) -> CmdResult<ToolOutput> {
             let home = env.agent_home.to_path_buf();
             ok(blocking(move || docs::load(&path, &home).and_then(|d| docs::query(&d, &query))).await?)
         }
-        Call::Code { dir, op } => ok(blocking(move || {
-            let repo = codeintel::Repo::scan(&dir, &is_secret_name)?;
+        Call::Code { dir, op } => ok({
+            let cache = env.agent_home.join("code_cache");
+            blocking(move || {
+            let repo = codeintel::Repo::scan_with(&dir, &is_secret_name, Some(&cache))?;
             match op {
                 CodeOp::Map => Ok(codeintel::map(&repo)),
                 CodeOp::Symbols(q) => Ok(codeintel::symbols(&repo, &q)),
@@ -1629,8 +1631,9 @@ pub async fn execute(env: &ToolEnv<'_>, call: Call) -> CmdResult<ToolOutput> {
                 CodeOp::Impact { target, depth } => codeintel::impact(&repo, &target, depth),
                 CodeOp::Trace { terms } => codeintel::trace(&repo, &terms),
             }
-        })
-        .await?),
+            })
+            .await?
+        }),
         Call::DocOcr { path, pages } => {
             if env.key.trim().is_empty() {
                 return Err(err(ErrorCode::EConfig, "no Anthropic API key is configured; add one in Settings"));
