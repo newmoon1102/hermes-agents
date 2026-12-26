@@ -189,9 +189,9 @@ pub fn plan(block: &ProposalBlock, ctx: &ApplyCtx) -> PlanOutcome {
         Err(e) => return PlanOutcome::deny(action, None, e),
     };
     let guarded = if creating {
-        fs_guard::guard_write_new(&candidate, &ctx.allowed_roots)
+        fs_guard::guard_write_new(&candidate, &ctx.write_roots())
     } else {
-        fs_guard::guard_write_existing(&candidate, &ctx.allowed_roots)
+        fs_guard::guard_write_existing(&candidate, &ctx.write_roots())
     };
     let canon = match guarded {
         Ok(c) => c,

@@ -29,6 +29,22 @@ impl ApplyCtx {
     }
 }
 
+impl ApplyCtx {
+    /// Where an approved proposal may write: the allowed folders and the app's own skills and memories (below
+    /// AGENT_HOME). Nothing else of AGENT_HOME (the databases, sessions, the audit) is ever a target.
+    pub fn write_roots(&self) -> Vec<PathBuf> {
+        let mut v = self.allowed_roots.clone();
+        v.push(self.agent_home.join("skills"));
+        v.push(self.agent_home.join("memories"));
+        v
+    }
+}
+
+/// The first part of a relative target names one of the app's own folders: `skills/…` or `memories/…`.
+fn names_app_folder(t: &str) -> bool {
+    t.split(['/', '\\']).next().is_some_and(|first| first.eq_ignore_ascii_case("skills") || first.eq_ignore_ascii_case("memories"))
+}
+
 fn is_memory_name(t: &str) -> bool {
     t.eq_ignore_ascii_case("MEMORY.md") || t.eq_ignore_ascii_case("USER.md")
 }
@@ -66,6 +82,10 @@ pub fn resolve_target(target: &str, kind: Option<ProposalKind>, creating: bool, 
                 joined.push(r.join("memories").join(t));
             }
         }
+        bases.push(ctx.agent_home.clone());
+    }
+    if names_app_folder(t) && !bases.contains(&ctx.agent_home) {
+        // `skills/<name>/SKILL.md` also means the app's own skill of that name.
         bases.push(ctx.agent_home.clone());
     }
     for b in &bases {
