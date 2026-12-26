@@ -6,6 +6,7 @@ pub mod codeintel;
 pub mod docs;
 pub mod commands;
 pub mod error;
+pub mod eval;
 pub mod fpt;
 pub mod fs_guard;
 pub mod library;
