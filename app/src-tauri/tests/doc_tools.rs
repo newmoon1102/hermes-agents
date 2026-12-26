@@ -368,8 +368,11 @@ async fn code_tools_map_find_trace_and_estimate_impact() {
     assert!(f.t("code_trace", json!({"terms": []})).await.unwrap_err().contains("1..30"));
     assert!(f.t("code_symbols", json!({"limit": 0})).await.unwrap_err().contains("limit must be"));
     assert!(f.run(RunKind::Scheduled, "code_map", json!({"path": "app"})).await.is_ok(), "read-only: also in scheduled runs");
-    // Nothing was written.
-    assert!(!f.root.join("app").join("code_index").exists());
+    // Nothing was written into the project; the analysis is cached in the agent's own folder, and a second call uses it.
+    assert!(!f.root.join("app").join("code_index").exists() && !f.root.join("app").join("code_cache").exists());
+    assert!(std::fs::read_dir(f.home.join("code_cache")).unwrap().count() >= 1, "one cache file per scanned folder");
+    let again = f.t("code_map", json!({"path": "app"})).await.unwrap();
+    assert!(again.contains("index: ") && again.contains("taken from the cache"), "{again}");
 }
 
 // ------------------------------------------------------------------ csv, Word and PowerPoint

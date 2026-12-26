@@ -83,7 +83,7 @@ Thư mục `app/eval` có 11 câu hỏi mẫu về tệp mẫu (Excel, CSV Shift
 
 ### Hiểu mã nguồn lớn
 
-Năm công cụ chỉ đọc, phân tích tĩnh bằng mẫu theo từng ngôn ngữ (Rust, Python, JS/TS, Java, Kotlin, C#, VB.NET, Go, C/C++, PHP, Ruby, Swift, COBOL, SQL). Không cần trình biên dịch, không thêm thư viện, không ghi gì và không lưu cache. Đọc tối đa 30.000 tệp nguồn trong 10 giây (quá thì báo kết quả một phần); bỏ qua `node_modules`, `target`, `dist`, `build`, `.git`, thư mục ẩn, tệp nhị phân, tệp quá 1 MB hoặc đã nén (minify), symlink và tệp tên bí mật.
+Năm công cụ chỉ đọc, phân tích tĩnh bằng mẫu theo từng ngôn ngữ (Rust, Python, JS/TS, Java, Kotlin, C#, VB.NET, Go, C/C++, PHP, Ruby, Swift, COBOL, SQL). Không cần trình biên dịch, không thêm thư viện, không ghi gì vào dự án. Kết quả phân tích từng tệp (tên định nghĩa, import, số dòng; không lưu nội dung tệp) được lưu trong `code_cache` của thư mục dữ liệu agent theo kích thước và thời gian sửa tệp, nên lần gọi sau chỉ đọc lại tệp mới hoặc đã đổi; nếu một lần quét hết 10 giây thì phần đã làm được giữ lại và gọi lại sẽ làm tiếp. `code_map` cho biết bao nhiêu tệp đọc lại, bao nhiêu lấy từ cache. Ứng dụng không xóa thư mục này. Đọc tối đa 30.000 tệp nguồn trong 10 giây (quá thì báo kết quả một phần); bỏ qua `node_modules`, `target`, `dist`, `build`, `.git`, thư mục ẩn, tệp nhị phân, tệp quá 1 MB hoặc đã nén (minify), symlink và tệp tên bí mật.
 
 1. `code_map`: bản đồ repo: ngôn ngữ (tệp, dòng), thư mục cấp một, tệp build/cấu hình, điểm vào có thể, số tệp test, tệp lớn nhất, tài liệu gần mã. Dùng đầu tiên khi gặp mã lạ.
 2. `code_symbols`: liệt kê định nghĩa (hàm, lớp, kiểu, namespace, chương trình và đoạn COBOL, đối tượng SQL...) theo tên, loại hoặc tệp (dàn ý của một tệp).

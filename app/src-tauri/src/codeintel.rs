@@ -3,9 +3,15 @@
 //!
 //! Everything is computed from the text of the files with per-language patterns (no compiler, no parser crate), so
 //! every answer is "what the text says": reflection, dynamic dispatch, generated code, configuration that names a
-//! class and calls through strings can be missed, and the tools say so. Nothing is written and nothing is cached.
+//! class and calls through strings can be missed, and the tools say so.
+//!
+//! What was found in each file (its definitions and imports) is kept in `<agent home>/code_cache/<hash of the
+//! folder>.json`, keyed by the file's size and modification time, so only new or changed files are read again and a
+//! scan that runs out of time keeps what it did: asking again continues. The cache never holds file content, only
+//! names, line numbers and import paths; it is never deleted by the app, and nothing is written into the project.
 
 use crate::error::{err, CmdResult};
+use serde::{Deserialize, Serialize};
 use crate::model::ErrorCode;
 use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -22,7 +28,7 @@ const SKIP_DIRS: &[&str] = &[
     ".git", "node_modules", "target", "dist", "build", "out", "bin", "obj", "vendor", ".venv", "venv", "__pycache__", ".next", ".gradle", ".idea", ".vs", "coverage", ".ssh", ".aws", ".gnupg", ".athena", ".tox", ".mypy_cache",
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Lang {
     Rust,
     Python,
@@ -110,6 +116,10 @@ pub struct FileInfo {
 }
 
 pub struct Repo {
+    /// Files read in this scan and files taken from the cache (both 0 for an uncached scan's second number).
+    pub read: usize,
+    pub reused: usize,
+    pub cached: bool,
     pub root: PathBuf,
     pub files: Vec<FileInfo>,
     /// Files seen but not analysed: other languages, too big, binary, secret-named.
@@ -317,8 +327,85 @@ fn walk(root: &Path, ctl: &Ctl, secret: &dyn Fn(&str) -> bool, out: &mut Vec<Pat
     }
 }
 
+// ------------------------------------------------------------------ the cache of what each file holds
+
+/// Bump when the patterns or what is stored change: older caches are then ignored.
+const CACHE_VERSION: u32 = 1;
+const MAX_CACHE_BYTES: usize = 60 * 1024 * 1024;
+
+#[derive(Clone, Serialize, Deserialize)]
+struct CInfo {
+    lang: Lang,
+    lines: u32,
+    symbols: Vec<(String, String, u32)>,
+    imports: Vec<String>,
+}
+
+impl CInfo {
+    fn from_info(f: &FileInfo) -> CInfo {
+        CInfo { lang: f.lang, lines: f.lines, symbols: f.symbols.iter().map(|s| (s.name.clone(), s.kind.to_string(), s.line)).collect(), imports: f.imports.clone() }
+    }
+
+    /// `None` when a symbol kind is not one the current patterns produce.
+    fn to_info(&self, rel: &str) -> Option<FileInfo> {
+        let kinds = known_kinds();
+        let symbols = self.symbols.iter().map(|(n, k, l)| kinds.get(k.as_str()).map(|k| Sym { name: n.clone(), kind: k, line: *l })).collect::<Option<Vec<_>>>()?;
+        Some(FileInfo { rel: rel.to_string(), lang: self.lang, lines: self.lines, symbols, imports: self.imports.clone() })
+    }
+}
+
+fn known_kinds() -> &'static HashMap<&'static str, &'static str> {
+    static K: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
+    K.get_or_init(|| {
+        let langs = [Lang::Rust, Lang::Python, Lang::Js, Lang::Ts, Lang::Java, Lang::Kotlin, Lang::CSharp, Lang::Vb, Lang::Go, Lang::C, Lang::Cpp, Lang::Php, Lang::Ruby, Lang::Swift, Lang::Cobol, Lang::Sql];
+        langs.iter().flat_map(|l| sym_pats(*l).iter().map(|p| (p.kind, p.kind))).collect()
+    })
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Entry {
+    size: u64,
+    secs: u64,
+    nanos: u32,
+    /// `None`: the file was seen and is not analysed (binary, too big, minified).
+    info: Option<CInfo>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct CacheFile {
+    version: u32,
+    root: String,
+    saved_at: u64,
+    entries: BTreeMap<String, Entry>,
+}
+
+fn load_cache(path: &Path, root: &Path) -> Option<CacheFile> {
+    let c: CacheFile = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    (c.version == CACHE_VERSION && c.root == root.to_string_lossy()).then_some(c)
+}
+
+/// Best effort: a cache that cannot be written only costs time on the next scan.
+fn save_cache(path: &Path, root: &Path, entries: BTreeMap<String, Entry>) {
+    let saved_at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let file = CacheFile { version: CACHE_VERSION, root: root.to_string_lossy().into_owned(), saved_at, entries };
+    let Ok(json) = serde_json::to_vec(&file) else { return };
+    if json.len() > MAX_CACHE_BYTES {
+        return;
+    }
+    if let Some(dir) = path.parent() {
+        if std::fs::create_dir_all(dir).is_ok() {
+            let _ = crate::fs_guard::atomic_write(path, &json);
+        }
+    }
+}
+
 impl Repo {
     pub fn scan(root: &Path, secret: &dyn Fn(&str) -> bool) -> CmdResult<Repo> {
+        Repo::scan_with(root, secret, None)
+    }
+
+    /// Scans `root`; with `cache_dir`, files unchanged since the last scan are not read again.
+    pub fn scan_with(root: &Path, secret: &dyn Fn(&str) -> bool, cache_dir: Option<&Path>) -> CmdResult<Repo> {
         if !root.is_dir() {
             return Err(err(ErrorCode::EParse, "path must be a folder"));
         }
@@ -327,27 +414,73 @@ impl Repo {
         let (mut other, mut other_dirs, mut notes) = (0usize, BTreeMap::new(), Vec::new());
         walk(root, &ctl, secret, &mut paths, &mut other, &mut other_dirs, &mut notes);
         paths.sort();
-        let mut files = Vec::new();
-        for p in paths {
+        let walk_partial = !notes.is_empty();
+        let cache_path = cache_dir.map(|d| d.join(format!("{}.json", &crate::util::sha256_hex(root.to_string_lossy().as_bytes())[..32])));
+        let old = cache_path.as_deref().and_then(|p| load_cache(p, root));
+        let saved_at = old.as_ref().map(|c| c.saved_at).unwrap_or(0);
+        let mut entries: BTreeMap<String, Entry> = BTreeMap::new();
+        let (mut files, mut read, mut reused, mut done) = (Vec::new(), 0usize, 0usize, 0usize);
+        for p in &paths {
             if ctl.expired() {
                 if !notes.iter().any(|n| n.starts_with("stopped")) {
-                    notes.push(format!("stopped after {} s: the repository is large, the picture is partial (search a subfolder)", DEADLINE.as_secs()));
+                    notes.push(format!(
+                        "stopped after {} s: the repository is large, the picture is partial ({})",
+                        DEADLINE.as_secs(),
+                        if cache_path.is_some() { "what was analysed is kept: ask again to continue, or search a subfolder" } else { "search a subfolder" }
+                    ));
                 }
                 break;
             }
-            let Some(lang) = Lang::of(&p) else { continue };
-            let Some(text) = read_text(&p) else {
-                other += 1;
-                continue;
+            done += 1;
+            let Some(lang) = Lang::of(p) else { continue };
+            let rel = rel_of(root, p);
+            let stamp = std::fs::metadata(p).ok().and_then(|m| Some((m.len(), m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?)));
+            // An entry whose file changed within 2 s of the save may have been saved half-way through an edit.
+            let hit = stamp.and_then(|(size, t)| {
+                let e = old.as_ref()?.entries.get(&rel)?;
+                (e.size == size && e.secs == t.as_secs() && e.nanos == t.subsec_nanos() && e.secs + 2 < saved_at).then(|| (e.clone(), t))
+            });
+            let info: Option<FileInfo> = match hit {
+                Some((e, _)) => {
+                    reused += 1;
+                    let info = e.info.as_ref().and_then(|c| c.to_info(&rel));
+                    if e.info.is_some() && info.is_none() {
+                        None // a kind the patterns no longer know: treat as unreadable until the version is bumped
+                    } else {
+                        entries.insert(rel.clone(), e);
+                        info
+                    }
+                }
+                None => {
+                    read += 1;
+                    let info = read_text(p).filter(|t| !minified(t)).map(|t| analyse(rel.clone(), lang, &t));
+                    if let Some((size, t)) = stamp {
+                        entries.insert(rel.clone(), Entry { size, secs: t.as_secs(), nanos: t.subsec_nanos(), info: info.as_ref().map(CInfo::from_info) });
+                    }
+                    info
+                }
             };
-            if minified(&text) {
-                other += 1;
-                continue;
+            match info {
+                Some(i) => files.push(i),
+                None => other += 1,
             }
-            files.push(analyse(rel_of(root, &p), lang, &text));
+        }
+        if let (Some(cp), true) = (&cache_path, cache_dir.is_some()) {
+            // A partial walk or scan keeps the old entries of the files it did not reach.
+            if walk_partial || done < paths.len() {
+                if let Some(o) = &old {
+                    for (k, v) in &o.entries {
+                        entries.entry(k.clone()).or_insert_with(|| v.clone());
+                    }
+                }
+            }
+            let dropped = old.as_ref().map(|o| o.entries.keys().any(|k| !entries.contains_key(k))).unwrap_or(false);
+            if read > 0 || dropped {
+                save_cache(cp, root, entries);
+            }
         }
         let by_rel = files.iter().enumerate().map(|(i, f)| (f.rel.clone(), i)).collect();
-        Ok(Repo { root: root.to_path_buf(), files, other_files: other, other_dirs, notes, by_rel })
+        Ok(Repo { read, reused, cached: cache_path.is_some(), root: root.to_path_buf(), files, other_files: other, other_dirs, notes, by_rel })
     }
 
     pub fn get(&self, rel: &str) -> Option<&FileInfo> {
@@ -489,6 +622,9 @@ pub fn map(repo: &Repo) -> String {
     let total_lines: u64 = by_lang.values().map(|v| v.1).sum();
     let mut out = format!("{}: {} source files, {} lines", repo.root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), repo.files.len(), total_lines);
     out.push_str(&format!("; {} other files (docs, config, assets, too big or binary)\n", repo.other_files));
+    if repo.cached {
+        out.push_str(&format!("index: {} file(s) read now, {} taken from the cache of the last scan\n", repo.read, repo.reused));
+    }
     let mut langs: Vec<_> = by_lang.iter().collect();
     langs.sort_by_key(|(_, v)| std::cmp::Reverse(v.1));
     out.push_str("\nLanguages:\n");
@@ -1331,5 +1467,85 @@ mod tests {
         for p in ["src/latest.rs", "src/contest/a.rs", "src/attestation.go", "src/protest.ts"] {
             assert!(!is_test_path(p) || p.contains("contest") == false, "{p}");
         }
+    }
+
+    fn set_age(p: &Path, secs_ago: u64) {
+        let t = std::time::SystemTime::now() - Duration::from_secs(secs_ago);
+        std::fs::OpenOptions::new().write(true).open(p).unwrap().set_modified(t).unwrap();
+    }
+
+    fn age_all(root: &Path, secs_ago: u64) {
+        for e in std::fs::read_dir(root).unwrap().flatten() {
+            if e.path().is_dir() {
+                age_all(&e.path(), secs_ago);
+            } else {
+                set_age(&e.path(), secs_ago);
+            }
+        }
+    }
+
+    #[test]
+    fn a_cached_scan_reads_only_what_changed_and_matches_a_fresh_one() {
+        let (tmp, fresh) = sample();
+        age_all(tmp.path(), 3600);
+        let cache = tempfile::tempdir().unwrap();
+        let secret = |n: &str| n == ".env";
+        let first = Repo::scan_with(tmp.path(), &secret, Some(cache.path())).unwrap();
+        assert!(first.read > 0 && first.reused == 0 && first.cached);
+        let second = Repo::scan_with(tmp.path(), &secret, Some(cache.path())).unwrap();
+        assert_eq!(second.read, 0, "nothing changed");
+        assert_eq!(second.reused, first.read);
+        // Same answers as an uncached scan.
+        assert_eq!(map(&second).lines().filter(|l| !l.starts_with("index:")).collect::<Vec<_>>(), map(&fresh).lines().collect::<Vec<_>>());
+        let q = SymQuery { query: Some("OrderService".into()), kind: None, file: None, exact: true, limit: 10 };
+        assert_eq!(symbols(&second, &q), symbols(&fresh, &q));
+        assert_eq!(impact(&second, "src/orders/service.ts", 2).unwrap(), impact(&fresh, "src/orders/service.ts", 2).unwrap());
+        assert!(map(&second).contains("index: 0 file(s) read now, 12 taken from the cache"), "{}", map(&second));
+
+        // A changed file (new size) is read again and its new definition is found; a new file too; a deleted one goes.
+        let svc = tmp.path().join("src/orders/service.ts");
+        std::fs::write(&svc, "export class OrderService {}\nexport function brandNewThing() {}\n").unwrap();
+        set_age(&svc, 1800);
+        std::fs::write(tmp.path().join("src/extra.ts"), "export const extraThing = () => 1;\n").unwrap();
+        set_age(&tmp.path().join("src/extra.ts"), 1800);
+        std::fs::rename(tmp.path().join("svc/helpers.py"), tmp.path().join("svc/helpers.py.bak")).unwrap(); // moved away (the tests never delete)
+        let third = Repo::scan_with(tmp.path(), &secret, Some(cache.path())).unwrap();
+        assert_eq!(third.read, 2, "the changed and the new file only");
+        assert!(symbols(&third, &SymQuery { query: Some("brandNewThing".into()), kind: None, file: None, exact: true, limit: 5 }).contains("service.ts:2"));
+        assert!(third.get("src/extra.ts").is_some() && third.get("svc/helpers.py").is_none());
+        let fourth = Repo::scan_with(tmp.path(), &secret, Some(cache.path())).unwrap();
+        assert_eq!(fourth.read, 0);
+        assert!(fourth.get("svc/helpers.py").is_none(), "a deleted file does not come back from the cache");
+    }
+
+    #[test]
+    fn the_cache_is_safe_against_garbage_other_folders_and_fresh_edits() {
+        let (tmp, _) = repo(&[("a.py", "def alpha():\n    pass\n"), (".env", "S=1")]);
+        age_all(tmp.path(), 3600);
+        let cache = tempfile::tempdir().unwrap();
+        let secret = |n: &str| n == ".env";
+        Repo::scan_with(tmp.path(), &secret, Some(cache.path())).unwrap();
+        let files: Vec<_> = std::fs::read_dir(cache.path()).unwrap().flatten().collect();
+        assert_eq!(files.len(), 1);
+        let text = std::fs::read_to_string(files[0].path()).unwrap();
+        assert!(text.contains("alpha") && !text.contains(".env") && !text.contains("pass"), "names only, no secret files, no file content: {text}");
+        // Garbage in the cache: scanned again, no error, cache rewritten.
+        std::fs::write(files[0].path(), "{not json").unwrap();
+        let r = Repo::scan_with(tmp.path(), &secret, Some(cache.path())).unwrap();
+        assert_eq!((r.read, r.reused), (1, 0));
+        assert_eq!(Repo::scan_with(tmp.path(), &secret, Some(cache.path())).unwrap().reused, 1);
+        // Another folder has its own cache file.
+        let (other, _) = repo(&[("b.py", "def beta():\n    pass\n")]);
+        let r2 = Repo::scan_with(other.path(), &secret, Some(cache.path())).unwrap();
+        assert_eq!(r2.reused, 0);
+        assert_eq!(std::fs::read_dir(cache.path()).unwrap().count(), 2);
+        // A file modified just now is not trusted from the cache (it may have been saved half-way through an edit).
+        let (fresh_dir, _) = repo(&[("c.py", "def gamma():\n    pass\n")]);
+        Repo::scan_with(fresh_dir.path(), &secret, Some(cache.path())).unwrap();
+        assert_eq!(Repo::scan_with(fresh_dir.path(), &secret, Some(cache.path())).unwrap().read, 1, "mtime within 2 s of the save");
+        // An unwritable cache location only costs speed.
+        let blocker = cache.path().join("file");
+        std::fs::write(&blocker, "x").unwrap();
+        assert!(Repo::scan_with(tmp.path(), &secret, Some(&blocker.join("sub"))).is_ok());
     }
 }
