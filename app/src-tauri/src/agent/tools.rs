@@ -5,6 +5,7 @@
 
 use super::{git, github, mcp, sandbox, search, shell, valid_skill_name, web, MemoryStore, RunKind, SkillStore};
 use crate::audit::AuditLog;
+use crate::codeintel;
 use crate::docs;
 use crate::error::{err, redact, CmdResult};
 use crate::fs_guard::{self, atomic_write, backup_copy, canonical_roots, display_path, guard_read, is_within, precheck};
@@ -90,6 +91,8 @@ pub enum Call {
     SheetQuery { path: PathBuf, query: docs::Query },
     /// OCR of scanned PDF pages through the Anthropic API (approved by the user each time).
     DocOcr { path: PathBuf, pages: Vec<usize> },
+    /// Static code analysis of a folder (see `codeintel`).
+    Code { dir: PathBuf, op: CodeOp },
     /// Read-only git query in `dir` (already checked against the allowed folders).
     Git { dir: PathBuf, query: git::Query },
     /// `fingerprint` is what the user approved (empty until `prepare_call` has planned it, which refuses to run).
@@ -185,7 +188,7 @@ pub struct ToolOutput {
     pub is_error: bool,
 }
 
-const READ_ONLY: &[&str] = &["list_dir", "read_file", "search_files", "glob_files", "skill_view", "todo_write", "git_info", "doc_outline", "doc_read", "doc_search", "sheet_query"];
+const READ_ONLY: &[&str] = &["list_dir", "read_file", "search_files", "glob_files", "skill_view", "todo_write", "git_info", "doc_outline", "doc_read", "doc_search", "sheet_query", "code_map", "code_symbols", "code_refs", "code_impact", "code_trace"];
 const FILE_WRITE: &[&str] = &["write_file", "edit_file", "multi_edit"];
 /// Changes of a git repository (each asks every time; see `session_allowable`).
 const GIT_WRITE: &[&str] = &["git_init", "git_commit", "git_branch"];
@@ -341,6 +344,55 @@ pub fn tool_schemas_with(kind: RunKind, settings: &AppSettings, brave: bool) -> 
                 "pages": {"type": "string", "description": "A page (3) or a range (2-4). Default: every page without text (at most 5)"}
             }),
             &["path"],
+        ),
+        schema(
+            "code_map",
+            "Map of a source folder: languages with file and line counts, top-level folders, build/config files, likely entry points, test files, the largest files and documents near the code. Call this FIRST on an unfamiliar codebase, before reading files one by one. Static and read-only; reads up to 30000 source files (10 s limit, partial results say so).",
+            json!({"path": {"type": "string", "description": "Folder (default: the first workspace folder)"}}),
+            &[],
+        ),
+        schema(
+            "code_symbols",
+            "List definitions (functions, classes, types, modules, COBOL programs and paragraphs, SQL objects...) found by pattern in Rust, Python, JS/TS, Java, Kotlin, C#, VB.NET, Go, C/C++, PHP, Ruby, Swift, COBOL and SQL files, as file:line kind name. Filter by `query` (part of the name, case-insensitive; `exact` for the whole name), `kind` and `file` (a file path: gives that file's outline). Use it to find where something is defined before reading the file.",
+            json!({
+                "path": {"type": "string", "description": "Folder to analyse (default: the first workspace folder)"},
+                "query": {"type": "string"},
+                "exact": {"type": "boolean"},
+                "kind": {"type": "string", "description": "e.g. fn, struct, class, method, function, interface, namespace, program, paragraph"},
+                "file": {"type": "string", "description": "A file path relative to `path` (or its ending): list only its definitions"},
+                "limit": {"type": "integer", "description": "1..200, default 60"}
+            }),
+            &[],
+        ),
+        schema(
+            "code_refs",
+            "Where a name is used: whole-word occurrences in all source files, grouped by file (most uses first, up to 3 lines each, tagged def/use), with the counts in test files and in comments, and where it is defined. Static and name-based: a common name matches unrelated code, and uses through reflection, strings or configuration are missed.",
+            json!({
+                "symbol": {"type": "string"},
+                "path": {"type": "string", "description": "Folder to analyse (default: the first workspace folder)"},
+                "ignore_case": {"type": "boolean"},
+                "limit": {"type": "integer", "description": "Files to list, 1..100, default 25"}
+            }),
+            &["symbol"],
+        ),
+        schema(
+            "code_impact",
+            "Estimate what a change touches. `target` is a source file (relative to `path`) or a defined name. Gives: files that depend on it through imports (direct, then transitive up to `depth`), files that use the distinctive names it defines, the tests among them (or that there are none), and a total. Imports are resolved by per-language path rules (JS/TS relative paths, Python modules, Rust mod/use, Java/Kotlin packages, C# and VB namespaces, Go packages, C includes, COBOL COPY/CALL), so it is an estimate, not a proof: say so, and read the files it names before changing anything. Use before editing shared code.",
+            json!({
+                "target": {"type": "string"},
+                "path": {"type": "string", "description": "Repository folder (default: the first workspace folder)"},
+                "depth": {"type": "integer", "description": "Import steps to follow, 1..4, default 2"}
+            }),
+            &["target"],
+        ),
+        schema(
+            "code_trace",
+            "Check the terms of a document against the code (up to 30). For each term it tries the spellings a developer would use (order status -> order_status, OrderStatus, orderStatus...) and says DEFINED (a definition with that name: file:line), USED (appears in code but is not defined by that name) or NOT FOUND, with counts and a sample line. Workflow for comparing a specification with its implementation: read the document (read_file, doc_read, doc_search), pick its screen, field, table, function and status names, run code_trace, then read the code for each DEFINED item to check the behaviour, and list NOT FOUND items as possible gaps. A name existing does not prove the behaviour matches the document.",
+            json!({
+                "terms": {"type": "array", "minItems": 1, "maxItems": 30, "items": {"type": "string"}},
+                "path": {"type": "string", "description": "Source folder (default: the first workspace folder)"}
+            }),
+            &["terms"],
         ),
         schema(
             "write_file",
@@ -792,6 +844,11 @@ pub fn prepare(env: &ToolEnv, name: &str, input: &Value) -> CmdResult<Prepared> 
                 | "doc_search"
                 | "sheet_query"
                 | "doc_ocr"
+                | "code_map"
+                | "code_symbols"
+                | "code_refs"
+                | "code_impact"
+                | "code_trace"
                 | "write_file"
                 | "edit_file"
                 | "multi_edit"
@@ -893,6 +950,34 @@ pub fn prepare(env: &ToolEnv, name: &str, input: &Value) -> CmdResult<Prepared> 
             Ok(Prepared { call: Call::DocSearch { path, query, regex: opt_bool(input, "regex").unwrap_or(false), max_results }, approval: None })
         }
         "sheet_query" => Ok(Prepared { call: Call::SheetQuery { path: resolve_read(env, &str_arg(input, "path")?)?, query: docs::Query::from_json(input)? }, approval: None }),
+        "code_map" | "code_symbols" | "code_refs" | "code_impact" | "code_trace" => {
+            let dir = match input.get("path").and_then(|p| p.as_str()).filter(|p| !p.trim().is_empty()) {
+                Some(p) => resolve_read(env, p)?,
+                None => guard_read(&base_dir(env)?, &read_roots(env))?,
+            };
+            if !dir.is_dir() {
+                return Err(err(ErrorCode::EParse, "path must be a folder; give a file with `file` or `target` instead"));
+            }
+            let sized = |k: &str, default: usize, max: usize| -> CmdResult<usize> {
+                let v = opt_usize(input, k).unwrap_or(default);
+                if (1..=max).contains(&v) { Ok(v) } else { Err(err(ErrorCode::EParse, format!("{k} must be 1..{max}"))) }
+            };
+            let text = |k: &str| input.get(k).and_then(|v| v.as_str()).map(str::trim).filter(|v| !v.is_empty()).map(str::to_string);
+            let op = match name {
+                "code_map" => CodeOp::Map,
+                "code_symbols" => CodeOp::Symbols(codeintel::SymQuery { query: text("query"), kind: text("kind"), file: text("file").map(|f| f.replace('\\', "/")), exact: opt_bool(input, "exact").unwrap_or(false), limit: sized("limit", 60, 200)? }),
+                "code_refs" => CodeOp::Refs { symbol: str_arg(input, "symbol")?, ignore_case: opt_bool(input, "ignore_case").unwrap_or(false), limit: sized("limit", 25, 100)? },
+                "code_impact" => CodeOp::Impact { target: str_arg(input, "target")?, depth: sized("depth", 2, 4)? },
+                _ => {
+                    let terms: Vec<String> = match input.get("terms") {
+                        Some(Value::Array(a)) => a.iter().filter_map(|t| t.as_str().map(|s| s.trim().to_string())).filter(|s| !s.is_empty()).collect(),
+                        _ => return Err(err(ErrorCode::EParse, "`terms` must be a list of strings")),
+                    };
+                    CodeOp::Trace { terms }
+                }
+            };
+            Ok(Prepared { call: Call::Code { dir, op }, approval: None })
+        }
         "doc_ocr" => {
             let path = resolve_read(env, &str_arg(input, "path")?)?;
             if !matches!(docs::kind_of(&path), Ok(docs::Kind::Pdf)) {
@@ -1419,6 +1504,15 @@ pub fn write_target(env: &ToolEnv, call: &Call) -> Option<CmdResult<(PathBuf, bo
     }
 }
 
+#[derive(Debug, Clone)]
+pub enum CodeOp {
+    Map,
+    Symbols(codeintel::SymQuery),
+    Refs { symbol: String, ignore_case: bool, limit: usize },
+    Impact { target: String, depth: usize },
+    Trace { terms: Vec<String> },
+}
+
 /// Runs a blocking read (parsing a large file) off the async threads.
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> CmdResult<T> + Send + 'static) -> CmdResult<T> {
     tokio::task::spawn_blocking(f).await.map_err(|e| err(ErrorCode::EIo, format!("the read was interrupted: {e}")))?
@@ -1526,6 +1620,17 @@ pub async fn execute(env: &ToolEnv<'_>, call: Call) -> CmdResult<ToolOutput> {
             let home = env.agent_home.to_path_buf();
             ok(blocking(move || docs::load(&path, &home).and_then(|d| docs::query(&d, &query))).await?)
         }
+        Call::Code { dir, op } => ok(blocking(move || {
+            let repo = codeintel::Repo::scan(&dir, &is_secret_name)?;
+            match op {
+                CodeOp::Map => Ok(codeintel::map(&repo)),
+                CodeOp::Symbols(q) => Ok(codeintel::symbols(&repo, &q)),
+                CodeOp::Refs { symbol, ignore_case, limit } => codeintel::refs(&repo, &symbol, ignore_case, limit),
+                CodeOp::Impact { target, depth } => codeintel::impact(&repo, &target, depth),
+                CodeOp::Trace { terms } => codeintel::trace(&repo, &terms),
+            }
+        })
+        .await?),
         Call::DocOcr { path, pages } => {
             if env.key.trim().is_empty() {
                 return Err(err(ErrorCode::EConfig, "no Anthropic API key is configured; add one in Settings"));
