@@ -86,6 +86,9 @@ fn the_sample_files_hold_the_answers_the_cases_expect() {
     let repo = codeintel::Repo::scan(Path::new("../eval/fixtures/shop"), &|_| false).unwrap();
     assert!(codeintel::symbols(&repo, &codeintel::SymQuery { query: Some("calculate_tax".into()), kind: None, file: None, exact: true, limit: 5 }).contains("src/tax.py:"));
     let imp = codeintel::impact(&repo, "src/tax.py", 2).unwrap();
+    let who = codeintel::calls(&repo, "calculate_tax", None, codeintel::Direction::Callers, 1).unwrap();
+    assert!(who.contains("checkout") && who.contains("tax_report") && who.contains("test_standard"), "{who}");
+    assert!(codeintel::calls(&repo, "checkout", None, codeintel::Direction::Callers, 1).unwrap().contains("src/main.py"));
     for f in ["src/cart.py", "src/report.py", "tests/test_tax.py", "src/main.py"] {
         assert!(imp.contains(f), "{f} in {imp}");
     }
