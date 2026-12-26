@@ -40,7 +40,7 @@ Tài liệu này mô tả chức năng theo từng tab. Cài đặt: xem `INSTAL
 | Nhóm | Công cụ | Duyệt? |
 |---|---|---|
 | Đọc | `list_dir`, `read_file`, `search_files` (chuỗi hoặc regex), `glob_files`, `skill_view` | Không |
-| Tài liệu Excel, PDF | `doc_outline` (bản đồ), `doc_read` (đọc một đoạn), `doc_search` (tìm từ khóa trong một tệp hoặc cả thư mục) | Không |
+| Tài liệu Excel, PDF | `doc_outline` (bản đồ), `doc_read` (đọc một đoạn), `doc_search` (tìm từ khóa trong một tệp hoặc cả thư mục), `sheet_query` (lọc, đếm, cộng, trung bình, nhóm theo cột) | Không |
 | Hỏi và lập kế hoạch | `ask_user` (tối đa 6 lựa chọn), `todo_write` | Không |
 | Đề xuất | `propose_change` (chỉ điền Hộp đề xuất, không sửa gì) | Không |
 | Ghi tệp | `write_file`, `edit_file`, `multi_edit` (tối đa 20 thay thế, tất cả hoặc không) | **Có**, hiện diff |
@@ -63,6 +63,8 @@ Tùy chọn của thẻ duyệt: cho phép **một lần**, cho phép công cụ
 3. `doc_read`: đọc một đoạn nhỏ. Excel: một sheet và khoảng dòng (tối đa 300 dòng, tiêu đề được lặp lại). PDF: một trang hoặc khoảng trang (tối đa 5 trang).
 
 Cách trích xuất: mỗi tệp được đọc một lần và lưu vào `doc_cache` trong thư mục dữ liệu của agent (theo mã băm nội dung, nên tệp đổi thì đọc lại). Ứng dụng không xóa thư mục này.
+
+4. `sheet_query`: lọc, đếm, cộng, trung bình, nhỏ nhất/lớn nhất, hoặc nhóm theo một cột trong MỘT sheet, tính bằng code chứ không phải model tự cộng. Cột gọi theo tên tiêu đề (không phân biệt hoa thường) hoặc theo chữ cột (A, B...). Điều kiện: `eq`, `ne`, `contains`, `gt`, `ge`, `lt`, `le`, `empty`, `not_empty` (tối đa 10, tất cả phải đúng). Kết quả luôn nói bao nhiêu dòng khớp và dòng nào không có số nên bị bỏ qua khi cộng. Số đọc được dạng `1,200`, `¥5,000`, `12%`; chữ không bao giờ lớn hơn số; ngày so sánh theo dạng `2023-03-15`.
 
 * Excel: giá trị là cái tệp lưu (công thức hiện kết quả đã lưu, hoặc `=công thức` khi chưa có), ngày được đổi sang dạng `2023-03-15` khi ô có định dạng ngày, sheet ẩn được ghi chú, ô quá 300 ký tự bị cắt. Chưa hỗ trợ `.xls` cũ.
 * PDF: chỉ lấy lớp chữ. Trang là ảnh quét thì báo "cần OCR" và không tìm được. Bảng trong PDF thành các dòng chữ, có thể mất cột.

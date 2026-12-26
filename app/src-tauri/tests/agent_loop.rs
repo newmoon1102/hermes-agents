@@ -830,7 +830,7 @@ async fn s8_scheduled_runs_have_no_write_or_shell_tools() {
     assert_eq!(s.final_text, "report");
     let b = bodies(&f);
     let offered: Vec<&str> = b[0]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(offered, ["list_dir", "read_file", "search_files", "glob_files", "doc_outline", "doc_read", "doc_search", "skill_view", "todo_write", "git_info"], "only read-only tools are offered");
+    assert_eq!(offered, ["list_dir", "read_file", "search_files", "glob_files", "doc_outline", "doc_read", "doc_search", "sheet_query", "skill_view", "todo_write", "git_info"], "only read-only tools are offered");
     assert!(sys_text(&b[0]["system"]).contains("unattended read-only scheduled run"));
     for id in ["k1", "k2", "k3", "k4", "k5"] {
         assert!(f.sink.tool_output(id, ToolPhase::Error).unwrap().contains("EDenied"), "{id} must be refused by the dispatcher");
