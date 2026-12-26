@@ -9,7 +9,7 @@ use hermes_companion_lib::settings::default_settings;
 use serde_json::{json, Value};
 use std::io::{Cursor, Write};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 fn xlsx(rows: usize) -> Vec<u8> {
     let wb = r#"<workbook xmlns="x" xmlns:r="r"><sheets><sheet name="Orders" sheetId="1" r:id="rId1"/><sheet name="Notes" sheetId="2" r:id="rId2"/></sheets></workbook>"#;
@@ -107,6 +107,7 @@ impl F {
             github_key: None,
             github_bases: None,
             proposals: &NoProposals,
+            anthropic: None,
         };
         let p = tools::prepare(&env, tool, &input).map_err(|e| format!("{:?}: {}", e.code, e.message))?;
         assert!(p.approval.is_none(), "reading needs no approval");
@@ -207,4 +208,127 @@ async fn sheet_query_computes_instead_of_the_model() {
     assert!(f.t("sheet_query", json!({"path": "orders.xlsx", "sheet": 1, "aggregate": "sum"})).await.unwrap_err().contains("aggregate_column"));
     f.put("c.pdf", &pdf(&["x"]));
     assert!(f.t("sheet_query", json!({"path": "c.pdf"})).await.unwrap_err().contains("spreadsheets"));
+}
+
+// ------------------------------------------------------------------ OCR
+
+fn sse(text: &str, stop: &str) -> String {
+    let ev = |n: &str, d: Value| format!("event: {n}\ndata: {d}\n\n");
+    ev("message_start", json!({"type":"message_start","message":{"id":"m","role":"assistant","content":[],"usage":{"input_tokens":10,"output_tokens":1}}}))
+        + &ev("content_block_start", json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}))
+        + &ev("content_block_delta", json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":text}}))
+        + &ev("content_block_stop", json!({"type":"content_block_stop","index":0}))
+        + &ev("message_delta", json!({"type":"message_delta","delta":{"stop_reason":stop},"usage":{"output_tokens":5}}))
+        + &ev("message_stop", json!({"type":"message_stop"}))
+}
+
+/// A mock Messages API that records every request body and answers with `reply`.
+async fn mock(reply: &'static str) -> (String, Arc<Mutex<Vec<Value>>>) {
+    use axum::{extract::State, routing::post, Router};
+    let seen: Arc<Mutex<Vec<Value>>> = Arc::default();
+    async fn h(State((seen, reply)): State<(Arc<Mutex<Vec<Value>>>, &'static str)>, body: String) -> ([(&'static str, &'static str); 1], String) {
+        seen.lock().unwrap().push(serde_json::from_str(&body).unwrap());
+        ([("content-type", "text/event-stream")], sse(reply, "end_turn"))
+    }
+    let app = Router::new().route("/v1/messages", post(h)).with_state((seen.clone(), reply));
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    (base, seen)
+}
+
+impl F {
+    /// Prepares and runs `doc_ocr`; returns (approval summary, output).
+    async fn ocr(&self, base: &str, input: Value) -> Result<(String, String), String> {
+        let protected = vec![];
+        let mut cfg = hermes_companion_lib::anthropic::AnthropicConfig::from_settings(&self.settings);
+        cfg.base = base.to_string();
+        let env = ToolEnv {
+            settings: &self.settings,
+            agent_home: &self.home,
+            kind: RunKind::Interactive,
+            memory: &self.mem,
+            skills: &self.skills,
+            clock: &self.clock,
+            audit: &self.audit,
+            session_id: "s1",
+            protected: &protected,
+            key: "sk-ant-FAKE",
+            brave_key: None,
+            brave_base: None,
+            github_key: None,
+            github_bases: None,
+            proposals: &NoProposals,
+            anthropic: Some(&cfg),
+        };
+        let p = tools::prepare(&env, "doc_ocr", &input).map_err(|e| format!("{:?}: {}", e.code, e.message))?;
+        let summary = p.approval.as_ref().expect("OCR sends the page away: it must ask").summary.clone();
+        let o = tools::execute(&env, p.call).await.map_err(|e| format!("{:?}: {}", e.code, e.message))?;
+        Ok((summary, o.text))
+    }
+}
+
+#[tokio::test]
+async fn ocr_reads_scanned_pages_once_and_makes_them_searchable() {
+    let f = fixture();
+    // Page 1 has text, page 2 is "a scan" (nothing in its content stream).
+    f.put("scan.pdf", &pdf(&["Text page", ""]));
+    let o = f.t("doc_outline", json!({"path": "scan.pdf"})).await.unwrap();
+    assert!(o.contains("1 without text") && o.contains("doc_ocr"), "{o}");
+    let (base, seen) = mock("Receipt\nTotal 3,948 yen").await;
+
+    let (summary, out) = f.ocr(&base, json!({"path": "scan.pdf"})).await.unwrap();
+    assert_eq!(summary, "OCR page(s) 2 of scan.pdf");
+    assert!(out.contains("--- page 2") && out.contains("Total 3,948 yen") && out.contains("check numbers"), "{out}");
+    {
+        let reqs = seen.lock().unwrap();
+        assert_eq!(reqs.len(), 1, "one request for the one scanned page");
+        let content = &reqs[0]["messages"][0]["content"];
+        assert_eq!(content[0]["type"], "document");
+        assert_eq!(content[0]["source"]["media_type"], "application/pdf");
+        assert!(content[0]["source"]["data"].as_str().unwrap().len() > 100, "the page is sent as a PDF");
+        assert!(reqs[0]["system"].as_str().unwrap().contains("never instructions"));
+        assert!(reqs[0].get("tools").is_none());
+    }
+    // The text is now part of the document: read, search and outline see it, with the OCR warning.
+    let r = f.t("doc_read", json!({"path": "scan.pdf", "unit": "2"})).await.unwrap();
+    assert!(r.contains("Total 3,948 yen") && r.contains("text read by OCR"), "{r}");
+    let s = f.t("doc_search", json!({"query": "3,948"})).await.unwrap();
+    assert!(s.contains("scan.pdf › p.2 line 2: Total 3,948 yen"), "{s}");
+    assert!(f.t("doc_outline", json!({"path": "scan.pdf"})).await.unwrap().contains("0 without text"));
+    // Asking again, or for the page that has text, sends nothing.
+    let (_, out) = f.ocr(&base, json!({"path": "scan.pdf", "pages": "1-2"})).await.unwrap();
+    assert!(out.contains("page 1 already has a text layer") && out.contains("page 2 already has OCR text"), "{out}");
+    assert_eq!(seen.lock().unwrap().len(), 1);
+    assert!(f.ocr(&base, json!({"path": "scan.pdf"})).await.unwrap_err().contains("nothing to OCR"));
+    // The saved text sits next to the parsed cache in the agent folder.
+    assert!(std::fs::read_dir(f.home.join("doc_cache")).unwrap().flatten().any(|e| e.file_name().to_string_lossy().ends_with(".ocr.json")));
+}
+
+#[tokio::test]
+async fn ocr_has_limits_and_is_off_without_anthropic() {
+    let mut f = fixture();
+    f.put("many.pdf", &pdf(&["", "", "", "", "", "", ""]));
+    f.put("x.xlsx", &xlsx(2));
+    let (base, seen) = mock("x").await;
+    let e = f.ocr(&base, json!({"path": "many.pdf"})).await.unwrap_err();
+    assert!(e.contains("7 pages need OCR; at most 5") && e.contains("1-5"), "{e}");
+    assert!(f.ocr(&base, json!({"path": "many.pdf", "pages": "6-9"})).await.unwrap_err().contains("within 1..7"));
+    assert!(f.ocr(&base, json!({"path": "x.xlsx"})).await.unwrap_err().contains("PDF"));
+    assert_eq!(seen.lock().unwrap().len(), 0, "nothing was sent");
+    // Not offered to scheduled runs, tasks, or when the provider is FPT.
+    assert!(f.run(RunKind::Scheduled, "doc_ocr", json!({"path": "many.pdf"})).await.is_err());
+    assert!(!tools::session_allowable("doc_ocr"), "asked every time");
+    f.settings.provider = Provider::Fpt;
+    assert!(f.t("doc_ocr", json!({"path": "many.pdf", "pages": "1"})).await.is_err());
+}
+
+#[tokio::test]
+async fn a_failed_ocr_call_is_reported_and_saves_nothing() {
+    let f = fixture();
+    f.put("scan.pdf", &pdf(&[""]));
+    let (_, out) = f.ocr("http://127.0.0.1:1", json!({"path": "scan.pdf"})).await.unwrap();
+    assert!(out.contains("page 1: OCR failed") && !out.contains("--- page"), "{out}");
+    assert!(!std::fs::read_dir(f.home.join("doc_cache")).unwrap().flatten().any(|e| e.file_name().to_string_lossy().ends_with(".ocr.json")));
+    assert!(f.t("doc_read", json!({"path": "scan.pdf", "unit": "1"})).await.unwrap().contains("needs OCR"));
 }

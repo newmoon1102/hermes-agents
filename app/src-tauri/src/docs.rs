@@ -106,7 +106,7 @@ pub fn load(path: &Path, agent_home: &Path) -> CmdResult<Document> {
     if let Ok(text) = std::fs::read(&cache) {
         if let Ok(d) = serde_json::from_slice::<Document>(&text) {
             if d.version == CACHE_VERSION && d.kind == kind {
-                return Ok(d);
+                return Ok(with_ocr(d, agent_home, &hash));
             }
         }
     }
@@ -119,7 +119,124 @@ pub fn load(path: &Path, agent_home: &Path) -> CmdResult<Document> {
             let _ = crate::fs_guard::atomic_write(&cache, &json);
         }
     }
-    Ok(doc)
+    Ok(with_ocr(doc, agent_home, &hash))
+}
+
+// ------------------------------------------------------------------ OCR of scanned PDF pages
+
+pub const MAX_OCR_PAGES: usize = 5;
+const MAX_OCR_PDF_BYTES: usize = 10 * 1024 * 1024;
+pub const OCR_NOTE: &str = "text read by OCR (a model's reading of the scan: check numbers, amounts and codes against the page)";
+
+fn ocr_path(home: &Path, hash: &str) -> std::path::PathBuf {
+    home.join("doc_cache").join(format!("{hash}.ocr.json"))
+}
+
+fn read_ocr(home: &Path, hash: &str) -> HashMap<String, String> {
+    std::fs::read(ocr_path(home, hash)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+/// Puts saved OCR text into the pages that have no text layer.
+fn with_ocr(mut doc: Document, home: &Path, hash: &str) -> Document {
+    if doc.kind != Kind::Pdf || !doc.units.iter().any(|u| u.lines.is_empty()) {
+        return doc;
+    }
+    let saved = read_ocr(home, hash);
+    for u in doc.units.iter_mut().filter(|u| u.lines.is_empty()) {
+        if let Some(text) = saved.get(&u.name) {
+            u.lines = text_lines(text);
+            u.note = Some(OCR_NOTE.to_string());
+        }
+    }
+    doc
+}
+
+fn text_lines(text: &str) -> Vec<(u32, String)> {
+    text.lines()
+        .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|l| !l.is_empty())
+        .flat_map(|l| wrap(&l, WRAP_CHARS))
+        .enumerate()
+        .map(|(i, l)| (i as u32 + 1, l))
+        .collect()
+}
+
+/// A page range `3`, `2-4` as page numbers; no spec means every page without a text layer.
+pub fn ocr_pages(doc: &Document, spec: Option<&str>) -> CmdResult<Vec<usize>> {
+    if doc.kind != Kind::Pdf {
+        return Err(parse_err("OCR is for PDF files"));
+    }
+    let pages: Vec<usize> = match spec.map(str::trim).filter(|s| !s.is_empty()) {
+        None => doc.units.iter().enumerate().filter(|(_, u)| u.lines.is_empty()).map(|(i, _)| i + 1).collect(),
+        Some(s) => {
+            let (a, b) = match s.split_once('-') {
+                Some((a, b)) => (a.trim().parse::<usize>(), b.trim().parse::<usize>()),
+                None => (s.parse::<usize>(), s.parse::<usize>()),
+            };
+            let (Ok(a), Ok(b)) = (a, b) else { return Err(parse_err("`pages` is a page number or a range like 2-4")) };
+            if a == 0 || a > b || b > doc.units.len() {
+                return Err(err(ErrorCode::ENotFound, format!("pages must be within 1..{}", doc.units.len())));
+            }
+            (a..=b).collect()
+        }
+    };
+    if pages.is_empty() {
+        return Err(parse_err("every page already has text; nothing to OCR"));
+    }
+    if pages.len() > MAX_OCR_PAGES {
+        return Err(limit(format!("{} pages need OCR; at most {MAX_OCR_PAGES} per call: ask for a range such as {}-{}", pages.len(), pages[0], pages[0] + MAX_OCR_PAGES - 1)));
+    }
+    Ok(pages)
+}
+
+/// What to send for OCR: for each page without saved text, the page alone as a PDF. Pages that already have a text
+/// layer or saved OCR text are left out (and named in `skipped`).
+pub struct OcrJob {
+    pub hash: String,
+    pub todo: Vec<(usize, Vec<u8>)>,
+    pub skipped: Vec<String>,
+}
+
+pub fn ocr_job(path: &Path, home: &Path, pages: &[usize]) -> CmdResult<OcrJob> {
+    let bytes = std::fs::read(path).map_err(|e| crate::model::CommandError::io("read file", &e))?;
+    let hash = crate::util::sha256_hex(&bytes);
+    let base = load(path, home)?;
+    let mut job = OcrJob { hash, todo: Vec::new(), skipped: Vec::new() };
+    for p in pages {
+        let u = base.units.get(p - 1).ok_or_else(|| err(ErrorCode::ENotFound, format!("no page {p}")))?;
+        if !u.lines.is_empty() {
+            job.skipped.push(format!("page {p} already has {}", if u.note.is_some() { "OCR text" } else { "a text layer" }));
+            continue;
+        }
+        job.todo.push((*p, single_page_pdf(&bytes, *p as u32)?));
+    }
+    Ok(job)
+}
+
+fn single_page_pdf(bytes: &[u8], page: u32) -> CmdResult<Vec<u8>> {
+    let owned = bytes.to_vec();
+    std::panic::catch_unwind(move || {
+        let mut d = lopdf::Document::load_mem(&owned).map_err(|e| parse_err(format!("the PDF could not be read: {e}")))?;
+        let others: Vec<u32> = d.get_pages().keys().copied().filter(|p| *p != page).collect();
+        d.delete_pages(&others);
+        d.prune_objects();
+        let mut out = Vec::new();
+        d.save_to(&mut out).map_err(|e| parse_err(format!("cannot cut page {page} out of the PDF: {e}")))?;
+        if out.len() > MAX_OCR_PDF_BYTES {
+            return Err(limit(format!("page {page} alone is {} MiB; the limit for OCR is {} MiB", out.len() / 1024 / 1024, MAX_OCR_PDF_BYTES / 1024 / 1024)));
+        }
+        Ok(out)
+    })
+    .unwrap_or_else(|_| Err(parse_err("the PDF could not be read (the parser failed on it)")))
+}
+
+/// Saves the text of one page (a new file or the same one extended; nothing is removed).
+pub fn save_ocr(home: &Path, hash: &str, page: usize, text: &str) -> CmdResult<()> {
+    let mut saved = read_ocr(home, hash);
+    saved.insert(page.to_string(), text.trim().to_string());
+    let json = serde_json::to_vec(&saved).map_err(|e| parse_err(e.to_string()))?;
+    std::fs::create_dir_all(home.join("doc_cache")).map_err(|e| crate::model::CommandError::io("create folder", &e))?;
+    crate::fs_guard::atomic_write(&ocr_path(home, hash), &json)
 }
 
 // ------------------------------------------------------------------ xlsx
@@ -619,6 +736,9 @@ pub fn outline(doc: &Document, shown: &str) -> String {
                 out.push_str(&format!("... {} more pages\n", doc.units.len() - 150));
             }
             out.push_str("\nUse doc_read with a page or a page range, or doc_search to find where something is.\n");
+            if empty > 0 {
+                out.push_str("Pages without text are scans: doc_ocr can read them (it asks the user first and sends the page to Anthropic).\n");
+            }
         }
     }
     for w in &doc.warnings {

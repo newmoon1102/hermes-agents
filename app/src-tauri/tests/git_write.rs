@@ -91,6 +91,7 @@ impl F {
             github_key: None,
             github_bases: None,
             proposals: &NoProposals,
+            anthropic: None,
         }
     }
 

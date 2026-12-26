@@ -147,6 +147,7 @@ impl F {
             github_key: token,
             github_bases: Some((self.api.as_str(), git_base)),
             proposals: &NoProposals,
+            anthropic: None,
         }
     }
 

@@ -41,6 +41,7 @@ Tài liệu này mô tả chức năng theo từng tab. Cài đặt: xem `INSTAL
 |---|---|---|
 | Đọc | `list_dir`, `read_file`, `search_files` (chuỗi hoặc regex), `glob_files`, `skill_view` | Không |
 | Tài liệu Excel, PDF | `doc_outline` (bản đồ), `doc_read` (đọc một đoạn), `doc_search` (tìm từ khóa trong một tệp hoặc cả thư mục), `sheet_query` (lọc, đếm, cộng, trung bình, nhóm theo cột) | Không |
+| OCR PDF quét | `doc_ocr` (đọc chữ của trang PDF là ảnh, gửi trang đó cho Anthropic) | **Có, mỗi lần** |
 | Hỏi và lập kế hoạch | `ask_user` (tối đa 6 lựa chọn), `todo_write` | Không |
 | Đề xuất | `propose_change` (chỉ điền Hộp đề xuất, không sửa gì) | Không |
 | Ghi tệp | `write_file`, `edit_file`, `multi_edit` (tối đa 20 thay thế, tất cả hoặc không) | **Có**, hiện diff |
@@ -66,8 +67,10 @@ Cách trích xuất: mỗi tệp được đọc một lần và lưu vào `doc_
 
 4. `sheet_query`: lọc, đếm, cộng, trung bình, nhỏ nhất/lớn nhất, hoặc nhóm theo một cột trong MỘT sheet, tính bằng code chứ không phải model tự cộng. Cột gọi theo tên tiêu đề (không phân biệt hoa thường) hoặc theo chữ cột (A, B...). Điều kiện: `eq`, `ne`, `contains`, `gt`, `ge`, `lt`, `le`, `empty`, `not_empty` (tối đa 10, tất cả phải đúng). Kết quả luôn nói bao nhiêu dòng khớp và dòng nào không có số nên bị bỏ qua khi cộng. Số đọc được dạng `1,200`, `¥5,000`, `12%`; chữ không bao giờ lớn hơn số; ngày so sánh theo dạng `2023-03-15`.
 
+5. `doc_ocr`: với trang PDF là ảnh quét (không có lớp chữ), gửi từng trang (tối đa 5 trang mỗi lần) cho Anthropic để chuyển thành chữ. **Luôn hỏi bạn trước** vì nội dung trang rời khỏi máy và tốn token (mỗi trang một yêu cầu). Chỉ dùng được khi nhà cung cấp là Anthropic (không dùng được với FPT), và không có trong lượt chạy theo lịch hay việc nền. Kết quả được lưu trong `doc_cache`, nên lần sau không gửi lại và `doc_read`, `doc_search` đọc được trang đó, kèm ghi chú "text read by OCR". Đây là kết quả đọc của model, không chính xác tuyệt đối: số tiền, ngày, mã phải đối chiếu với trang gốc, và agent được dặn nói rõ con số đến từ OCR.
+
 * Excel: giá trị là cái tệp lưu (công thức hiện kết quả đã lưu, hoặc `=công thức` khi chưa có), ngày được đổi sang dạng `2023-03-15` khi ô có định dạng ngày, sheet ẩn được ghi chú, ô quá 300 ký tự bị cắt. Chưa hỗ trợ `.xls` cũ.
-* PDF: chỉ lấy lớp chữ. Trang là ảnh quét thì báo "cần OCR" và không tìm được. Bảng trong PDF thành các dòng chữ, có thể mất cột.
+* PDF: chỉ lấy lớp chữ. Trang là ảnh quét thì báo "cần OCR"; dùng `doc_ocr` để đọc. Bảng trong PDF thành các dòng chữ, có thể mất cột.
 * Giới hạn: tệp tối đa 50 MiB, 1 triệu ô, 200 sheet, 2000 trang. PDF có mật khẩu bị từ chối.
 * Chỉ đọc: không cần duyệt, có cả trong lượt chạy theo lịch và việc nền chỉ đọc. Tệp tên bí mật và thư mục `node_modules`, `.git`... bị bỏ qua như các công cụ đọc khác.
 
