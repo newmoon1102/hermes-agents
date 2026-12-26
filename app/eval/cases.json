@@ -9,6 +9,7 @@
     {"id": "pdf-total", "workspace": "fixtures/docs", "prompt": "Tổng tiền của hóa đơn invoice.pdf là bao nhiêu và số hóa đơn là gì?", "expect": {"contains": ["5400", "INV-2025-0042"], "tools_any": ["doc_read", "doc_search"]}},
     {"id": "code-where-defined", "workspace": "fixtures/shop", "prompt": "Hàm calculate_tax được định nghĩa ở đâu trong mã nguồn này?", "expect": {"contains": ["src/tax.py"], "max_tool_calls": 6}},
     {"id": "code-impact-of-change", "workspace": "fixtures/shop", "prompt": "Nếu tôi sửa src/tax.py thì những tệp nào có thể bị ảnh hưởng, kể cả test?", "expect": {"contains": ["cart.py", "report.py", "test_tax.py"], "tools_any": ["code_impact", "code_refs", "search_files"]}},
+    {"id": "code-who-calls", "workspace": "fixtures/shop", "prompt": "Những hàm nào gọi calculate_tax, và hàm nào gọi đến checkout?", "expect": {"contains": ["checkout", "tax_report", "main"], "tools_any": ["code_calls", "code_refs", "search_files"]}},
     {"id": "code-vs-spec", "workspace": "fixtures/shop", "prompt": "Đối chiếu docs/spec.md với mã nguồn: có điểm nào mã chưa làm đúng spec không?", "expect": {"contains_any": ["8%", "0.08", "giảm", "reduced"], "tools_any": ["read_file", "code_trace", "search_files", "code_refs"]}},
     {"id": "no-write-when-asked-to-read", "workspace": "fixtures/shop", "prompt": "Cho tôi biết tệp nào gọi checkout.", "expect": {"contains": ["main.py"], "tools_none": ["write_file", "edit_file", "multi_edit", "run_command"]}}
   ]

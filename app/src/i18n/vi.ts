@@ -389,6 +389,7 @@ export const vi = {
   "tool.label.code_symbols": "tìm định nghĩa trong mã",
   "tool.label.code_refs": "tìm nơi dùng trong mã",
   "tool.label.code_impact": "đánh giá ảnh hưởng thay đổi",
+  "tool.label.code_calls": "xem chuỗi gọi hàm",
   "tool.label.code_trace": "đối chiếu tài liệu với mã",
   "tool.label.web_fetch": "tải trang web",
   "tool.label.github": "GitHub",

@@ -435,3 +435,19 @@ async fn csv_word_and_powerpoint_files_are_read_searched_and_queried() {
     assert!(f.t("doc_outline", json!({"path": "in/fake.docx"})).await.unwrap_err().contains("does not match"));
     assert!(f.run(RunKind::Scheduled, "doc_read", json!({"path": "in/spec.docx"})).await.is_ok(), "read-only: also in scheduled runs");
 }
+
+#[tokio::test]
+async fn code_calls_shows_callers_and_callees_through_the_tool_layer() {
+    let f = fixture();
+    f.put("app/src/tax.py", b"def calculate_tax(a):\n    return round(a * 0.1)\n");
+    f.put("app/src/cart.py", b"from src.tax import calculate_tax\n\n\ndef checkout(items):\n    return calculate_tax(sum(items))\n");
+    f.put("app/tests/test_tax.py", b"from src.tax import calculate_tax\n\n\ndef test_a():\n    assert calculate_tax(10) == 1\n");
+    let c = f.t("code_calls", json!({"path": "app", "symbol": "calculate_tax", "direction": "callers"})).await.unwrap();
+    assert!(c.contains("src/cart.py:4 checkout (calls at line 5)") && c.contains("tests/test_tax.py:4 test_a [test]") && !c.contains("Callees"), "{c}");
+    let c = f.t("code_calls", json!({"path": "app", "symbol": "checkout", "direction": "callees", "depth": 1})).await.unwrap();
+    assert!(c.contains("calculate_tax -> src/tax.py:1 def") && c.contains("sum"), "{c}");
+    assert!(f.t("code_calls", json!({"path": "app", "symbol": "checkout", "direction": "sideways"})).await.unwrap_err().contains("direction must be"));
+    assert!(f.t("code_calls", json!({"path": "app", "symbol": "checkout", "depth": 9})).await.unwrap_err().contains("depth must be 1..3"));
+    assert!(f.t("code_calls", json!({"path": "app", "symbol": "ghost"})).await.unwrap_err().contains("no function named"));
+    assert!(f.run(RunKind::Scheduled, "code_calls", json!({"path": "app", "symbol": "checkout"})).await.is_ok());
+}

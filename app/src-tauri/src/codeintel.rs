@@ -1099,6 +1099,7 @@ pub fn impact(repo: &Repo, target: &str, depth: usize) -> CmdResult<String> {
                 return Err(err(ErrorCode::ENotFound, format!("'{target}' is neither a source file under this folder nor a name defined in it; use code_symbols to find the exact name")));
             }
             out.push_str(&format!("Impact of changing the definition of {t} (defined in {})\n", defs.iter().map(|f| f.rel.as_str()).take(5).collect::<Vec<_>>().join(", ")));
+            out.push_str("(for the call chain around a function use code_calls)\n");
             seeds.extend(defs.iter().map(|f| f.rel.clone()));
         }
     }
@@ -1209,6 +1210,328 @@ pub fn impact(repo: &Repo, target: &str, depth: usize) -> CmdResult<String> {
         out.push_str(&format!("note: {n}\n"));
     }
     out.push_str(&format!("\n{CAVEAT} Imports are resolved by file path rules per language; an import that cannot be resolved is not counted.\n"));
+    Ok(cap(out))
+}
+
+// ------------------------------------------------------------------ code_calls: who calls a function, what it calls
+
+/// Symbol kinds that are called (a COBOL paragraph is performed, a program is called).
+const CALLABLE: &[&str] = &["fn", "def", "function", "method", "func", "paragraph", "section", "program", "macro"];
+const MAX_EXTENT: usize = 2000;
+const MAX_NODES: usize = 60;
+
+fn strip_strings(line: &str, single_quotes: bool) -> String {
+    static DQ: OnceLock<Regex> = OnceLock::new();
+    static SQ: OnceLock<Regex> = OnceLock::new();
+    let dq = DQ.get_or_init(|| re(r#""(?:[^"\\]|\\.)*""#));
+    let out = dq.replace_all(line, "\"\"");
+    if single_quotes {
+        SQ.get_or_init(|| re(r"'(?:[^'\\]|\\.)*'")).replace_all(&out, "''").into_owned()
+    } else {
+        out.into_owned()
+    }
+}
+
+/// Where the body of the callable that starts at line index `start` ends (exclusive index): by indentation for
+/// Python, by braces for the C family, else at the next definition. A heuristic: nested functions and unusual
+/// layouts can shift a boundary.
+fn extent_end(lang: Lang, lines: &[&str], start: usize, next_def: usize) -> usize {
+    let limit = (start + MAX_EXTENT).min(lines.len());
+    match lang {
+        Lang::Python => {
+            let indent = |l: &str| l.len() - l.trim_start().len();
+            let base = indent(lines[start]);
+            (start + 1..limit).find(|j| !lines[*j].trim().is_empty() && indent(lines[*j]) <= base).unwrap_or(limit)
+        }
+        Lang::Rust | Lang::Js | Lang::Ts | Lang::Java | Lang::Kotlin | Lang::CSharp | Lang::Go | Lang::C | Lang::Cpp | Lang::Php | Lang::Swift => {
+            let (mut depth, mut opened) = (0i32, false);
+            for j in start..limit {
+                let t = strip_strings(lines[j], lang != Lang::Rust);
+                for c in t.chars() {
+                    match c {
+                        '{' => {
+                            depth += 1;
+                            opened = true;
+                        }
+                        '}' => depth -= 1,
+                        _ => {}
+                    }
+                }
+                if opened && depth <= 0 {
+                    return j + 1;
+                }
+                if !opened && (t.contains(';') || j - start >= 8) {
+                    return (j + 1).min(next_def.max(start + 1));
+                }
+            }
+            limit
+        }
+        _ => next_def.max(start + 1).min(limit),
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Def {
+    file: usize,
+    line: u32,
+    name: String,
+    kind: &'static str,
+}
+
+#[derive(Debug, Clone)]
+struct Edge {
+    file: usize,
+    /// The calling function: its name and definition line; `None` for code outside any function.
+    from: Option<(String, u32)>,
+    to: String,
+    line: u32,
+}
+
+pub struct CallGraph {
+    defs: HashMap<String, Vec<Def>>,
+    edges: Vec<Edge>,
+    /// Names called by each function (file index, definition line) that are not defined in the folder.
+    external: HashMap<(usize, u32), BTreeSet<String>>,
+    partial: bool,
+}
+
+fn call_words(lang: Lang, raw: &str, stripped: &str) -> Vec<String> {
+    static GENERIC: OnceLock<Regex> = OnceLock::new();
+    static HYPHEN: OnceLock<Regex> = OnceLock::new();
+    static PERFORM: OnceLock<Regex> = OnceLock::new();
+    static CALL: OnceLock<Regex> = OnceLock::new();
+    static VBCALL: OnceLock<Regex> = OnceLock::new();
+    let mut out: Vec<String> = Vec::new();
+    let generic = GENERIC.get_or_init(|| re(r"([A-Za-z_$][\w$]*)\s*\("));
+    let hyphen = HYPHEN.get_or_init(|| re(r"([A-Za-z_][\w-]*)\s*\("));
+    for c in (if lang.loose() { hyphen } else { generic }).captures_iter(stripped) {
+        out.push(c[1].to_string());
+    }
+    if lang == Lang::Cobol {
+        for c in PERFORM.get_or_init(|| re(r"(?i)\bPERFORM\s+([A-Za-z0-9][\w-]*)")).captures_iter(raw) {
+            out.push(c[1].to_string());
+        }
+        for c in CALL.get_or_init(|| re(r#"(?i)\bCALL\s+['"]([A-Za-z0-9][\w-]*)['"]"#)).captures_iter(raw) {
+            out.push(c[1].to_string());
+        }
+    }
+    if lang == Lang::Vb {
+        for c in VBCALL.get_or_init(|| re(r"(?i)\bCall\s+([A-Za-z_]\w*)")).captures_iter(raw) {
+            out.push(c[1].to_string());
+        }
+    }
+    out
+}
+
+pub fn callgraph(repo: &Repo) -> CallGraph {
+    let mut defs: HashMap<String, Vec<Def>> = HashMap::new();
+    for (fi, f) in repo.files.iter().enumerate() {
+        for s in f.symbols.iter().filter(|s| CALLABLE.contains(&s.kind)) {
+            defs.entry(s.name.to_lowercase()).or_default().push(Def { file: fi, line: s.line, name: s.name.clone(), kind: s.kind });
+        }
+    }
+    let mut g = CallGraph { defs, edges: Vec::new(), external: HashMap::new(), partial: false };
+    let ctl = Ctl { deadline: Instant::now() + DEADLINE };
+    for (fi, f) in repo.files.iter().enumerate() {
+        if ctl.expired() {
+            g.partial = true;
+            break;
+        }
+        let Some(text) = repo.text(f) else { continue };
+        let lines: Vec<&str> = text.lines().collect();
+        // owner[i]: the innermost callable whose body contains line i.
+        let mut owner: Vec<Option<usize>> = vec![None; lines.len()];
+        let callables: Vec<(usize, &Sym)> = f.symbols.iter().enumerate().filter(|(_, s)| CALLABLE.contains(&s.kind)).collect();
+        for (k, (si, s)) in callables.iter().enumerate() {
+            let start = (s.line as usize).saturating_sub(1).min(lines.len().saturating_sub(1));
+            if lines.is_empty() {
+                break;
+            }
+            let next_def = f.symbols.get(si + 1).map(|n| (n.line as usize).saturating_sub(1)).unwrap_or(lines.len());
+            let end = extent_end(f.lang, &lines, start, next_def).min(lines.len());
+            for o in owner.iter_mut().take(end).skip(start + 1) {
+                *o = Some(k);
+            }
+        }
+        let def_lines: HashSet<usize> = callables.iter().map(|(_, s)| (s.line as usize).saturating_sub(1)).collect();
+        for (i, line) in lines.iter().enumerate() {
+            if def_lines.contains(&i) || comment_line(f.lang, line) || line.trim().is_empty() {
+                continue;
+            }
+            let stripped = strip_strings(line, f.lang != Lang::Rust);
+            let from = owner[i].map(|k| (callables[k].1.name.clone(), callables[k].1.line));
+            for w in call_words(f.lang, line, &stripped) {
+                if NOT_NAMES.contains(&w.as_str()) || w.len() < 2 {
+                    continue;
+                }
+                let known = g.defs.get(&w.to_lowercase()).is_some_and(|v| v.iter().any(|d| repo.files[d.file].lang.loose() || f.lang.loose() || d.name == w));
+                if known {
+                    g.edges.push(Edge { file: fi, from: from.clone(), to: w, line: i as u32 + 1 });
+                } else if let Some((_, l)) = &from {
+                    let e = g.external.entry((fi, *l)).or_default();
+                    if e.len() < 40 {
+                        e.insert(w);
+                    }
+                }
+            }
+        }
+    }
+    g
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Direction {
+    Callers,
+    Callees,
+    Both,
+}
+
+fn here(repo: &Repo, d: &Def) -> String {
+    format!("{}:{}", repo.files[d.file].rel, d.line)
+}
+
+pub fn calls(repo: &Repo, symbol: &str, file: Option<&str>, dir: Direction, depth: usize) -> CmdResult<String> {
+    let name = symbol.trim();
+    if name.is_empty() {
+        return Err(err(ErrorCode::EParse, "symbol must not be empty"));
+    }
+    let g = callgraph(repo);
+    let lookup = |n: &str| -> Vec<&Def> { g.defs.get(&n.to_lowercase()).map(|v| v.iter().filter(|d| repo.files[d.file].lang.loose() || d.name == n).collect()).unwrap_or_default() };
+    let mut targets = lookup(name);
+    if let Some(f) = file {
+        targets.retain(|d| repo.files[d.file].rel == f || repo.files[d.file].rel.ends_with(&format!("/{f}")));
+    }
+    if targets.is_empty() {
+        let other = repo.files.iter().find_map(|f| f.symbols.iter().find(|s| s.name == name).map(|s| (f.rel.clone(), s.kind, s.line)));
+        return Err(match other {
+            Some((rel, kind, line)) => err(ErrorCode::EParse, format!("{name} is a {kind} ({rel}:{line}), not a function; use code_refs or code_impact for it")),
+            None => err(ErrorCode::ENotFound, format!("no function named '{name}'{}; use code_symbols to find the exact name", file.map(|f| format!(" in {f}")).unwrap_or_default())),
+        });
+    }
+    let mut out = format!("{name}: {} definition(s): {}\n", targets.len(), targets.iter().take(5).map(|d| format!("{} {}", here(repo, d), d.kind)).collect::<Vec<_>>().join(", "));
+    let all = lookup(name).len();
+    if all > 1 {
+        out.push_str(&format!("note: {all} functions share this name; callers are matched by name, so they may call any of them{}\n", if file.is_some() { " (callees below are for the chosen file)" } else { "" }));
+    }
+    let mut nodes = 0usize;
+    if dir != Direction::Callees {
+        out.push_str(&format!("\nCallers (who calls {name}), up to {depth} level(s):\n"));
+        let mut by_to: HashMap<String, Vec<&Edge>> = HashMap::new();
+        for e in &g.edges {
+            by_to.entry(e.to.to_lowercase()).or_default().push(e);
+        }
+        let mut seen: HashSet<String> = HashSet::new();
+        seen.insert(name.to_lowercase());
+        let mut stack_out: Vec<String> = Vec::new();
+        // depth-first so that the tree reads top-down
+        fn walk(repo: &Repo, by_to: &HashMap<String, Vec<&Edge>>, shared: &HashMap<String, usize>, name: &str, level: usize, depth: usize, seen: &mut HashSet<String>, nodes: &mut usize, out: &mut Vec<String>) {
+            let mut groups: BTreeMap<(String, String, u32), Vec<u32>> = BTreeMap::new();
+            for e in by_to.get(&name.to_lowercase()).into_iter().flatten() {
+                let (fname, fline) = e.from.clone().unwrap_or_else(|| ("(top level of the file)".to_string(), 0));
+                groups.entry((repo.files[e.file].rel.clone(), fname, fline)).or_default().push(e.line);
+            }
+            if groups.is_empty() && level == 1 {
+                out.push(format!("{}(none found)", "  ".repeat(level)));
+            }
+            let mut rows: Vec<_> = groups.into_iter().collect();
+            rows.sort_by_key(|((f, _, _), _)| (is_test_path(f), f.clone()));
+            for ((file, fname, fline), lines) in rows {
+                if *nodes >= MAX_NODES {
+                    out.push(format!("{}... more callers (see code_refs for the full list)", "  ".repeat(level)));
+                    return;
+                }
+                *nodes += 1;
+                let at = lines.iter().take(4).map(|l| l.to_string()).collect::<Vec<_>>().join(", ");
+                let who = if fline == 0 { format!("{file} {fname}") } else { format!("{file}:{fline} {fname}") };
+                let test = if is_test_path(&file) { " [test]" } else { "" };
+                let key = format!("{file}:{fline}:{fname}").to_lowercase();
+                let rec = fline != 0 && fname.eq_ignore_ascii_case(name);
+                let again = fline != 0 && !seen.insert(key);
+                let n_same = shared.get(&fname.to_lowercase()).copied().unwrap_or(1);
+                let note = if rec {
+                    " [recursive]".to_string()
+                } else if again {
+                    " [already shown]".to_string()
+                } else if fline != 0 && n_same > 1 && level < depth {
+                    format!(" [name shared by {n_same} functions: callers not followed]")
+                } else {
+                    String::new()
+                };
+                out.push(format!("{}{who}{test} (calls at line {at}{}){note}", "  ".repeat(level), if lines.len() > 4 { ", ..." } else { "" }));
+                if level < depth && fline != 0 && !rec && !again && n_same == 1 {
+                    walk(repo, by_to, shared, &fname, level + 1, depth, seen, nodes, out);
+                }
+            }
+        }
+        let shared: HashMap<String, usize> = g.defs.iter().map(|(k, v)| (k.clone(), v.len())).collect();
+        walk(repo, &by_to, &shared, name, 1, depth, &mut seen, &mut nodes, &mut stack_out);
+        for l in stack_out {
+            out.push_str(&l);
+            out.push('\n');
+        }
+    }
+    if dir != Direction::Callers {
+        let mut by_from: HashMap<(usize, u32), Vec<&Edge>> = HashMap::new();
+        for e in &g.edges {
+            if let Some((_, l)) = &e.from {
+                by_from.entry((e.file, *l)).or_default().push(e);
+            }
+        }
+        let mut seen: HashSet<(usize, u32)> = HashSet::new();
+        for t in targets.iter().take(3) {
+            out.push_str(&format!("\nCallees (what {} at {} calls), up to {depth} level(s):\n", name, here(repo, t)));
+            seen.insert((t.file, t.line));
+            let mut lines_out: Vec<String> = Vec::new();
+            let mut count = 0usize;
+            fn walk(repo: &Repo, g: &CallGraph, by_from: &HashMap<(usize, u32), Vec<&Edge>>, d: &Def, level: usize, depth: usize, seen: &mut HashSet<(usize, u32)>, count: &mut usize, out: &mut Vec<String>) {
+                let mut per: BTreeMap<String, Vec<u32>> = BTreeMap::new();
+                for e in by_from.get(&(d.file, d.line)).into_iter().flatten() {
+                    per.entry(e.to.clone()).or_default().push(e.line);
+                }
+                let pad = "  ".repeat(level);
+                for (callee, lines) in per {
+                    if *count >= MAX_NODES {
+                        out.push(format!("{pad}... more callees"));
+                        return;
+                    }
+                    *count += 1;
+                    let ds: Vec<&Def> = g.defs.get(&callee.to_lowercase()).map(|v| v.iter().filter(|x| repo.files[x.file].lang.loose() || repo.files[d.file].lang.loose() || x.name == callee).collect()).unwrap_or_default();
+                    let at = lines.iter().take(4).map(|l| l.to_string()).collect::<Vec<_>>().join(", ");
+                    match ds.as_slice() {
+                        [one] => {
+                            let again = !seen.insert((one.file, one.line));
+                            out.push(format!("{pad}{callee} -> {} {} (called at line {at}){}", here(repo, one), one.kind, if again { " [already shown]" } else { "" }));
+                            if level < depth && !again {
+                                walk(repo, g, by_from, one, level + 1, depth, seen, count, out);
+                            }
+                        }
+                        many => out.push(format!("{pad}{callee} -> {} definitions, by name only: {} (called at line {at})", many.len(), many.iter().take(3).map(|x| here(repo, x)).collect::<Vec<_>>().join(", "))),
+                    }
+                }
+            }
+            walk(repo, &g, &by_from, t, 1, depth, &mut seen, &mut count, &mut lines_out);
+            if lines_out.is_empty() {
+                lines_out.push("  (calls nothing that is defined in this folder)".to_string());
+            }
+            for l in lines_out {
+                out.push_str(&l);
+                out.push('\n');
+            }
+            if let Some(ext) = g.external.get(&(t.file, t.line)) {
+                out.push_str(&format!("  also calls names not defined in this folder (library, builtin or generated): {}\n", ext.iter().take(15).cloned().collect::<Vec<_>>().join(", ")));
+            }
+        }
+        if targets.len() > 3 {
+            out.push_str(&format!("({} more definitions of this name not expanded; give `file`)\n", targets.len() - 3));
+        }
+    }
+    if g.partial {
+        out.push_str("note: stopped at the time limit; the call graph is partial\n");
+    }
+    for n in &repo.notes {
+        out.push_str(&format!("note: {n}\n"));
+    }
+    out.push_str("\nStatic and name-based: a call is an identifier followed by `(` (or PERFORM / CALL in COBOL) inside a function body found by indentation, braces or the next definition. Calls through variables, callbacks, reflection, dependency injection or strings are missed, a method call `x.name(` is matched by name only, and a function's boundaries can be off in unusual layouts. Confirm by reading the code.\n");
     Ok(cap(out))
 }
 
@@ -1547,5 +1870,66 @@ mod tests {
         let blocker = cache.path().join("file");
         std::fs::write(&blocker, "x").unwrap();
         assert!(Repo::scan_with(tmp.path(), &secret, Some(&blocker.join("sub"))).is_ok());
+    }
+
+    fn shop() -> (tempfile::TempDir, Repo) {
+        repo(&[
+            ("src/tax.py", "STANDARD = 0.1\n\n\ndef calculate_tax(amount, rate=STANDARD):\n    return round(amount * rate)\n\n\ndef unused():\n    pass\n"),
+            ("src/cart.py", "from src.tax import calculate_tax\n\n\ndef checkout(items):\n    subtotal = sum(p * q for p, q in items)\n    return subtotal + calculate_tax(subtotal)\n\n\ndef total(items):\n    # calculate_tax(1) in a comment\n    return checkout(items)\n"),
+            ("src/main.py", "from src.cart import total\n\nif __name__ == \"__main__\":\n    print(total([(100, 2)]))\n"),
+            ("tests/test_tax.py", "from src.tax import calculate_tax\n\n\ndef test_standard():\n    assert calculate_tax(1000) == 100\n"),
+            ("web/api.ts", "export function save(x: number) {\n  const s = \"calculate_tax(not a call)\";\n  return validate(x) && store(x);\n}\nfunction validate(x: number) {\n  if (x > 1) {\n    return true;\n  }\n  return false;\n}\nfunction store(x: number) {\n  return save(x);\n}\nsave(1);\n"),
+            ("cbl/PAY001.cbl", "       IDENTIFICATION DIVISION.\n       PROGRAM-ID. PAY001.\n       PROCEDURE DIVISION.\n       MAIN-PARA.\n           PERFORM CALC-PARA.\n           CALL 'PAY002' USING X.\n           STOP RUN.\n       CALC-PARA.\n           MOVE 1 TO Y.\n"),
+            ("cbl/PAY002.cbl", "       IDENTIFICATION DIVISION.\n       PROGRAM-ID. PAY002.\n"),
+            ("rs/lib.rs", "pub fn outer(n: u32) -> u32 {\n    let c = '{';\n    inner(n) + helper(n)\n}\n\nfn inner(n: u32) -> u32 {\n    n\n}\n\nfn helper(n: u32) -> u32 {\n    if n > 0 { outer(n - 1) } else { 0 }\n}\n"),
+        ])
+    }
+
+    #[test]
+    fn callers_are_found_up_the_chain_ignoring_comments_strings_and_the_definition_itself() {
+        let (_t, r) = shop();
+        let s = calls(&r, "calculate_tax", None, Direction::Callers, 3).unwrap();
+        assert!(s.contains("1 definition(s): src/tax.py:4 def"), "{s}");
+        assert!(s.contains("  src/cart.py:4 checkout (calls at line 6)"), "{s}");
+        assert!(s.contains("    src/cart.py:9 total (calls at line 11)") && s.contains("      src/main.py (top level of the file) (calls at line 4)"), "{s}");
+        assert!(s.contains("tests/test_tax.py:4 test_standard [test]"), "{s}");
+        assert!(!s.contains("cart.py:10") && !s.contains("web/api.ts"), "comment and string are not calls: {s}");
+        let one = calls(&r, "calculate_tax", None, Direction::Callers, 1).unwrap();
+        assert!(!one.contains("total (calls"), "depth 1 stops at the direct callers: {one}");
+        assert!(calls(&r, "unused", None, Direction::Callers, 2).unwrap().contains("(none found)"));
+    }
+
+    #[test]
+    fn callees_follow_the_body_by_indentation_braces_and_perform() {
+        let (_t, r) = shop();
+        let s = calls(&r, "total", None, Direction::Callees, 2).unwrap();
+        assert!(s.contains("checkout -> src/cart.py:4 def (called at line 11)") && s.contains("calculate_tax -> src/tax.py:4 def"), "{s}");
+        let s = calls(&r, "checkout", None, Direction::Callees, 1).unwrap();
+        assert!(s.contains("also calls names not defined in this folder") && s.contains("sum") && !s.contains("round"), "{s}");
+        // braces: validate is its own function, not part of save's body after the closing brace
+        let s = calls(&r, "save", None, Direction::Both, 2).unwrap();
+        assert!(s.contains("validate -> web/api.ts:5") && s.contains("store -> web/api.ts:11"), "{s}");
+        assert!(s.contains("web/api.ts:11 store (calls at line 12)") && s.contains("(top level of the file) (calls at line 14)"), "callers of save: store and the file's top level: {s}");
+        // recursion through two functions in Rust, with a '{' char literal that must not disturb the braces
+        let s = calls(&r, "outer", None, Direction::Callees, 3).unwrap();
+        assert!(s.contains("inner -> rs/lib.rs:6") && s.contains("helper -> rs/lib.rs:10") && s.contains("outer -> rs/lib.rs:1 fn (called at line 11) [already shown]"), "{s}");
+        // COBOL
+        let s = calls(&r, "MAIN-PARA", None, Direction::Callees, 1).unwrap();
+        assert!(s.contains("CALC-PARA -> cbl/PAY001.cbl:8 paragraph") && s.contains("PAY002 -> cbl/PAY002.cbl:2 program"), "{s}");
+        let s = calls(&r, "pay002", None, Direction::Callers, 2).unwrap();
+        assert!(s.contains("cbl/PAY001.cbl:4 MAIN-PARA"), "case-insensitive for COBOL: {s}");
+    }
+
+    #[test]
+    fn calls_reports_what_the_name_is_when_it_is_not_a_function() {
+        let (_t, r) = shop();
+        assert!(calls(&r, "nothing_like_it", None, Direction::Both, 1).unwrap_err().message.contains("no function named"));
+        let (_t2, r2) = sample();
+        let e = calls(&r2, "OrderService", None, Direction::Both, 1).unwrap_err();
+        assert!(e.message.contains("class") && e.message.contains("not a function"), "{}", e.message);
+        assert!(calls(&r, " ", None, Direction::Both, 1).is_err());
+        assert!(calls(&r, "calculate_tax", Some("src/cart.py"), Direction::Both, 1).is_err(), "no such function in that file");
+        let ok = calls(&r, "calculate_tax", Some("tax.py"), Direction::Callees, 1).unwrap();
+        assert!(ok.contains("calls names not defined in this folder") && ok.contains("round"), "{ok}");
     }
 }

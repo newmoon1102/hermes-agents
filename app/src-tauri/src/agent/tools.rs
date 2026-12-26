@@ -188,7 +188,7 @@ pub struct ToolOutput {
     pub is_error: bool,
 }
 
-const READ_ONLY: &[&str] = &["list_dir", "read_file", "search_files", "glob_files", "skill_view", "todo_write", "git_info", "doc_outline", "doc_read", "doc_search", "sheet_query", "code_map", "code_symbols", "code_refs", "code_impact", "code_trace"];
+const READ_ONLY: &[&str] = &["list_dir", "read_file", "search_files", "glob_files", "skill_view", "todo_write", "git_info", "doc_outline", "doc_read", "doc_search", "sheet_query", "code_map", "code_symbols", "code_refs", "code_impact", "code_calls", "code_trace"];
 const FILE_WRITE: &[&str] = &["write_file", "edit_file", "multi_edit"];
 /// Changes of a git repository (each asks every time; see `session_allowable`).
 const GIT_WRITE: &[&str] = &["git_init", "git_commit", "git_branch"];
@@ -384,6 +384,18 @@ pub fn tool_schemas_with(kind: RunKind, settings: &AppSettings, brave: bool) -> 
                 "depth": {"type": "integer", "description": "Import steps to follow, 1..4, default 2"}
             }),
             &["target"],
+        ),
+        schema(
+            "code_calls",
+            "Call chains of a FUNCTION (method, COBOL paragraph or program, code in Rust, Python, JS/TS, Java, Kotlin, C#, VB.NET, Go, C/C++, PHP, Ruby, Swift, COBOL): who calls it (callers, up to `depth` levels up, with file:line of each caller and the lines of the calls, marking tests and top-level code) and what it calls (callees defined in the folder, with where they are defined, plus the names it calls that are not defined there). Use it to answer \"where is this used and from where is it reached\", \"what does this function depend on\", and to see the effect of changing a function's behaviour (code_impact works on files and names; this works on functions). Static and name-based: a call is a name followed by `(` (or PERFORM / CALL in COBOL) inside a function body found by indentation, braces or the next definition; calls through variables, callbacks, reflection or injection are missed; when several functions share a name the callers cannot be told apart (the result says so). Confirm by reading the code.",
+            json!({
+                "symbol": {"type": "string", "description": "Function name (use code_symbols to find it)"},
+                "path": {"type": "string", "description": "Folder to analyse (default: the first workspace folder)"},
+                "file": {"type": "string", "description": "When several functions share the name: the file (or its ending) of the one to follow"},
+                "direction": {"type": "string", "enum": ["callers", "callees", "both"], "description": "Default both"},
+                "depth": {"type": "integer", "description": "Levels to follow, 1..3, default 2"}
+            }),
+            &["symbol"],
         ),
         schema(
             "code_trace",
@@ -848,6 +860,7 @@ pub fn prepare(env: &ToolEnv, name: &str, input: &Value) -> CmdResult<Prepared> 
                 | "code_symbols"
                 | "code_refs"
                 | "code_impact"
+                | "code_calls"
                 | "code_trace"
                 | "write_file"
                 | "edit_file"
@@ -950,7 +963,7 @@ pub fn prepare(env: &ToolEnv, name: &str, input: &Value) -> CmdResult<Prepared> 
             Ok(Prepared { call: Call::DocSearch { path, query, regex: opt_bool(input, "regex").unwrap_or(false), max_results }, approval: None })
         }
         "sheet_query" => Ok(Prepared { call: Call::SheetQuery { path: resolve_read(env, &str_arg(input, "path")?)?, query: docs::Query::from_json(input)? }, approval: None }),
-        "code_map" | "code_symbols" | "code_refs" | "code_impact" | "code_trace" => {
+        "code_map" | "code_symbols" | "code_refs" | "code_impact" | "code_calls" | "code_trace" => {
             let dir = match input.get("path").and_then(|p| p.as_str()).filter(|p| !p.trim().is_empty()) {
                 Some(p) => resolve_read(env, p)?,
                 None => guard_read(&base_dir(env)?, &read_roots(env))?,
@@ -968,6 +981,17 @@ pub fn prepare(env: &ToolEnv, name: &str, input: &Value) -> CmdResult<Prepared> 
                 "code_symbols" => CodeOp::Symbols(codeintel::SymQuery { query: text("query"), kind: text("kind"), file: text("file").map(|f| f.replace('\\', "/")), exact: opt_bool(input, "exact").unwrap_or(false), limit: sized("limit", 60, 200)? }),
                 "code_refs" => CodeOp::Refs { symbol: str_arg(input, "symbol")?, ignore_case: opt_bool(input, "ignore_case").unwrap_or(false), limit: sized("limit", 25, 100)? },
                 "code_impact" => CodeOp::Impact { target: str_arg(input, "target")?, depth: sized("depth", 2, 4)? },
+                "code_calls" => CodeOp::Calls {
+                    symbol: str_arg(input, "symbol")?,
+                    file: text("file").map(|f| f.replace('\\', "/")),
+                    dir: match text("direction").as_deref() {
+                        None | Some("both") => codeintel::Direction::Both,
+                        Some("callers") => codeintel::Direction::Callers,
+                        Some("callees") => codeintel::Direction::Callees,
+                        Some(_) => return Err(err(ErrorCode::EParse, "direction must be callers, callees or both")),
+                    },
+                    depth: sized("depth", 2, 3)?,
+                },
                 _ => {
                     let terms: Vec<String> = match input.get("terms") {
                         Some(Value::Array(a)) => a.iter().filter_map(|t| t.as_str().map(|s| s.trim().to_string())).filter(|s| !s.is_empty()).collect(),
@@ -1510,6 +1534,7 @@ pub enum CodeOp {
     Symbols(codeintel::SymQuery),
     Refs { symbol: String, ignore_case: bool, limit: usize },
     Impact { target: String, depth: usize },
+    Calls { symbol: String, file: Option<String>, dir: codeintel::Direction, depth: usize },
     Trace { terms: Vec<String> },
 }
 
@@ -1629,6 +1654,7 @@ pub async fn execute(env: &ToolEnv<'_>, call: Call) -> CmdResult<ToolOutput> {
                 CodeOp::Symbols(q) => Ok(codeintel::symbols(&repo, &q)),
                 CodeOp::Refs { symbol, ignore_case, limit } => codeintel::refs(&repo, &symbol, ignore_case, limit),
                 CodeOp::Impact { target, depth } => codeintel::impact(&repo, &target, depth),
+                CodeOp::Calls { symbol, file, dir, depth } => codeintel::calls(&repo, &symbol, file.as_deref(), dir, depth),
                 CodeOp::Trace { terms } => codeintel::trace(&repo, &terms),
             }
             })
