@@ -24,9 +24,11 @@ interface Props {
   onTheme: (t: Theme) => void;
   /** Tasks that wait for the user. */
   waitingTasks?: number;
+  /** Proposals in the inbox that wait for a decision. */
+  openProposals?: number;
 }
 
-export function Sidebar({ current, onNavigate, theme, onTheme, waitingTasks = 0 }: Props) {
+export function Sidebar({ current, onNavigate, theme, onTheme, waitingTasks = 0, openProposals = 0 }: Props) {
   return (
     <aside className="sidebar">
       <div className="brand">
@@ -49,6 +51,12 @@ export function Sidebar({ current, onNavigate, theme, onTheme, waitingTasks = 0 
                   <>
                     <span className="nav-badge" aria-hidden="true">{waitingTasks}</span>
                     <span className="visually-hidden">, {t("nav.tasksWaiting", { n: waitingTasks })}</span>
+                  </>
+                )}
+                {s.id === "inbox" && openProposals > 0 && (
+                  <>
+                    <span className="nav-badge" aria-hidden="true">{openProposals}</span>
+                    <span className="visually-hidden">, {t("nav.inboxOpen", { n: openProposals })}</span>
                   </>
                 )}
               </button>

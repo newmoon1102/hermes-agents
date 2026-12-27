@@ -10,7 +10,7 @@ describe("inboxReducer", () => {
     const s = withDoc();
     expect(s.docs).toHaveLength(1);
     expect(s.docs[0]).toMatchObject({ docId: "d1", total: 2, pending: 2 });
-    expect(s.doc?.blocks).toHaveLength(2);
+    expect(s.loaded.d1?.blocks).toHaveLength(2);
   });
 
   it("approve_updates_status_applied", () => {
@@ -18,15 +18,15 @@ describe("inboxReducer", () => {
       type: "approved",
       result: { auditId: "a1", blockRef: "d1#P1", status: "applied", targetPath: "t", backupPath: "b", hashBefore: "x", hashAfter: "y" },
     });
-    expect(s.doc?.blocks[0].status).toBe("applied");
+    expect(s.loaded.d1!.blocks[0]!.status).toBe("applied");
     expect(s.docs[0]).toMatchObject({ pending: 1, done: 1 });
     expect(s.applyAudit["d1#P1"]).toBe("a1");
   });
 
   it("reject_updates_status_rejected", () => {
     const s = inboxReducer(withDoc(), { type: "rejected", result: { auditId: "a2", blockRef: "d1#P2", status: "rejected" } });
-    expect(s.doc?.blocks[1].status).toBe("rejected");
-    expect(s.doc?.blocks[0].status).toBe("pending");
+    expect(s.loaded.d1!.blocks[1]!.status).toBe("rejected");
+    expect(s.loaded.d1!.blocks[0]!.status).toBe("pending");
   });
 
   it("undo_sets_undone_and_forgets_audit", () => {
@@ -38,7 +38,7 @@ describe("inboxReducer", () => {
       type: "undone", blockRef: "d1#P1",
       result: { auditId: "a3", blockRef: "d1#P1", status: "undone", targetPath: "t", backupPath: null, hashBefore: null, hashAfter: null },
     });
-    expect(s.doc?.blocks[0].status).toBe("undone");
+    expect(s.loaded.d1!.blocks[0]!.status).toBe("undone");
     expect(s.applyAudit["d1#P1"]).toBeUndefined();
   });
 

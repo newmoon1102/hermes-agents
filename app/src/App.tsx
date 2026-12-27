@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { settingsGet, settingsSave } from "./api/commands";
+import { proposalsList, settingsGet, settingsSave } from "./api/commands";
 import type { AppSettings, Theme } from "./api/types";
 import { Sidebar, type ScreenId } from "./components/Sidebar";
 import { usePageKeys } from "./hooks/usePageKeys";
@@ -14,6 +14,7 @@ import { SettingsScreen } from "./screens/SettingsScreen";
 import { SkillsScreen } from "./screens/SkillsScreen";
 import { TasksScreen } from "./screens/TasksScreen";
 import { t } from "./i18n/vi";
+import { openCount } from "./state/inbox";
 import { waitingCount } from "./state/tasks";
 
 function applyTheme(theme: Theme) {
@@ -32,6 +33,11 @@ export default function App() {
   settingsRef.current = settings;
   const tasks = useTasks();
   const [openTask, setOpenTask] = useState<string | null>(null);
+  // Proposals waiting for a decision: read at start, then kept current by the inbox screen while it is open.
+  const [openProposals, setOpenProposals] = useState(0);
+  useEffect(() => {
+    proposalsList().then((docs) => setOpenProposals(Array.isArray(docs) ? openCount(docs) : 0), () => undefined);
+  }, []);
 
   useEffect(() => {
     settingsGet().then(
@@ -81,7 +87,7 @@ export default function App() {
   return (
     <div className="app">
       <a className="skip-link" href="#main">{t("app.skipToContent")}</a>
-      <Sidebar current={screen} onNavigate={navigate} theme={theme} onTheme={changeTheme} waitingTasks={waitingCount(tasks.load.data)} />
+      <Sidebar current={screen} onNavigate={navigate} theme={theme} onTheme={changeTheme} waitingTasks={waitingCount(tasks.load.data)} openProposals={openProposals} />
       <div className="content">
         <main id="main" ref={mainRef} tabIndex={-1} className={screen === "chat" ? "main-chat" : undefined}>
           {/* Chat stays mounted so an active run survives navigation. */}
@@ -108,7 +114,7 @@ export default function App() {
           {screen === "memory" && <MemoryScreen />}
           {screen === "skills" && <SkillsScreen />}
           {screen === "schedules" && <SchedulesScreen />}
-          {screen === "inbox" && <InboxScreen />}
+          {screen === "inbox" && <InboxScreen onOpenCount={setOpenProposals} />}
           {screen === "audit" && <AuditScreen />}
           {screen === "settings" && <SettingsScreen onSaved={onSaved} />}
         </main>

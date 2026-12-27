@@ -5,7 +5,8 @@ import type {
 
 export interface InboxState {
   docs: ProposalDocSummary[];
-  doc: ProposalDocument | null;
+  /** Every document read so far, by docId: the screen lists the proposals of all of them. */
+  loaded: Record<string, ProposalDocument>;
   selectedRef: string | null;
   preview: ApplyPreview | null;
   /** blockRef -> auditId of the apply, remembered so Undo works without a lookup. */
@@ -15,7 +16,7 @@ export interface InboxState {
 export type InboxAction =
   | { type: "setDocs"; docs: ProposalDocSummary[] }
   | { type: "imported"; doc: ProposalDocument }
-  | { type: "openDoc"; doc: ProposalDocument }
+  | { type: "loadedDocs"; docs: ProposalDocument[] }
   | { type: "select"; blockRef: string | null }
   | { type: "previewLoaded"; preview: ApplyPreview }
   | { type: "previewCleared" }
@@ -25,7 +26,7 @@ export type InboxAction =
 
 export const initialInbox: InboxState = {
   docs: [],
-  doc: null,
+  loaded: {},
   selectedRef: null,
   preview: null,
   applyAudit: {},
@@ -54,12 +55,13 @@ function upsertSummary(docs: ProposalDocSummary[], doc: ProposalDocument): Propo
 }
 
 function setStatus(state: InboxState, blockRef: string, status: BlockStatus): InboxState {
-  if (!state.doc) return state;
+  const found = Object.values(state.loaded).find((d) => d.blocks.some((b) => b.blockRef === blockRef));
+  if (!found) return state;
   const doc: ProposalDocument = {
-    ...state.doc,
-    blocks: state.doc.blocks.map((b) => (b.blockRef === blockRef ? { ...b, status } : b)),
+    ...found,
+    blocks: found.blocks.map((b) => (b.blockRef === blockRef ? { ...b, status } : b)),
   };
-  return { ...state, doc, docs: upsertSummary(state.docs, doc) };
+  return { ...state, loaded: { ...state.loaded, [doc.docId]: doc }, docs: upsertSummary(state.docs, doc) };
 }
 
 export function inboxReducer(state: InboxState, action: InboxAction): InboxState {
@@ -69,13 +71,13 @@ export function inboxReducer(state: InboxState, action: InboxAction): InboxState
     case "imported":
       return {
         ...state,
-        doc: action.doc,
+        loaded: { ...state.loaded, [action.doc.docId]: action.doc },
         docs: upsertSummary(state.docs, action.doc),
         selectedRef: null,
         preview: null,
       };
-    case "openDoc":
-      return { ...state, doc: action.doc, selectedRef: null, preview: null };
+    case "loadedDocs":
+      return { ...state, loaded: { ...state.loaded, ...Object.fromEntries(action.docs.map((d) => [d.docId, d])) } };
     case "select":
       return { ...state, selectedRef: action.blockRef, preview: null };
     case "previewLoaded":
@@ -139,4 +141,53 @@ export const approveLabelKey = (b: ProposalBlock) => (isCurator(b) ? "inbox.ackn
 export function backupNamePattern(targetPath: string | null): string {
   const base = targetPath ? targetPath.split(/[\\/]/).pop() ?? targetPath : "";
   return `${base}.bak.YYYYMMDD-HHMMSS`;
+}
+
+/** Proposals still waiting for a decision (pending, invalid, failed) according to the document summaries. */
+export const openCount = (docs: ProposalDocSummary[]): number => docs.reduce((n, d) => n + Math.max(0, d.total - d.done), 0);
+
+/** A proposal that still needs a decision: not yet approved, rejected or acknowledged. These are what the main view lists. */
+export const isOpenStatus = (s: BlockStatus) => s === "pending" || s === "invalid" || s === "failed";
+
+export interface InboxItem { doc: ProposalDocument; block: ProposalBlock }
+
+/** Every proposal of the documents read so far, documents newest first (as the list gives them), blocks in file order. */
+export function inboxItems(state: InboxState): InboxItem[] {
+  const out: InboxItem[] = [];
+  for (const d of state.docs) {
+    const doc = state.loaded[d.docId];
+    if (doc) for (const block of doc.blocks) out.push({ doc, block });
+  }
+  return out;
+}
+
+export const findBlock = (state: InboxState, blockRef: string | null): InboxItem | null =>
+  blockRef === null ? null : inboxItems(state).find((i) => i.block.blockRef === blockRef) ?? null;
+
+export const STATUS_FILTERS = ["all", "applied", "acknowledged", "rejected", "undone"] as const;
+export type StatusFilter = (typeof STATUS_FILTERS)[number];
+
+const fold = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d").toLowerCase();
+
+/**
+ * History: the proposals already handled, narrowed by a status and by words. Every word must appear (accents and case
+ * ignored) in the text `haystack` gives for the item.
+ */
+export function historyItems(items: InboxItem[], query: string, status: StatusFilter, haystack: (i: InboxItem) => string): InboxItem[] {
+  const words = fold(query).split(/\s+/).filter(Boolean);
+  return items.filter((i) => {
+    if (isOpenStatus(i.block.status)) return false;
+    if (status !== "all" && i.block.status !== status) return false;
+    if (words.length === 0) return true;
+    const text = fold(haystack(i));
+    return words.every((w) => text.includes(w));
+  });
+}
+
+/** One line telling what a proposal is about, for the list. */
+export function blockSummary(b: ProposalBlock): string {
+  const pick = b.format === "learningReviewer" ? [b.signal, b.newText, b.evidence] : b.fields.map((f) => f.value);
+  const first = pick.find((v) => v && v.trim() !== "") ?? "";
+  const one = first.replace(/\s+/g, " ").trim();
+  return one.length > 110 ? `${one.slice(0, 107)}...` : one;
 }
