@@ -145,6 +145,8 @@ export interface Schedule {
   id: string; name: string; prompt: string; kind: ScheduleKind;
   everyMinutes: number | null; dailyAt: string | null; enabled: boolean;
   lastRunAt: string | null; nextRunAt: string | null; lastStatus: "ok" | "error" | null; lastError: string | null;
+  /** Set only by the backend: archived schedules are not listed. */
+  archived?: boolean;
 }
 export interface ScheduleInput {
   id: string | null; name: string; prompt: string; kind: ScheduleKind;

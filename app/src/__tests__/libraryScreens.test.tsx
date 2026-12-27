@@ -142,7 +142,34 @@ describe("SchedulesScreen", () => {
     fireEvent.click(await screen.findByRole("button", { name: /2026-12-21T01:00\s*12 byte/ }));
     expect(await screen.findByText("kết quả 20261221T010000.md")).toBeInTheDocument();
     expect(ipc.last("schedule_run_read")?.args).toEqual({ id: "s1", file: "20261221T010000.md" });
-    expect(screen.queryByRole("button", { name: /xóa|delete/i })).toBeNull();
+  });
+
+  it("delete_asks_first_says_data_is_kept_then_archives_and_reloads", async () => {
+    let listed = [sched];
+    const ipc = installIpc((cmd, args) => (cmd === "schedules_list" ? listed : cmd === "schedule_archive" ? ((listed = []), null) : handler(cmd, args)));
+    render(<SchedulesScreen />);
+    fireEvent.click(await screen.findByRole("button", { name: "Xóa Báo cáo" }));
+    const ask = screen.getByRole("group", { name: "Xóa Báo cáo" });
+    expect(ask).toHaveTextContent("Dữ liệu và kết quả các lần chạy trước vẫn được giữ");
+    expect(ipc.count("schedule_archive")).toBe(0);
+    // cancel changes nothing
+    fireEvent.click(within(ask).getByRole("button", { name: "Hủy" }));
+    expect(screen.queryByRole("group", { name: "Xóa Báo cáo" })).toBeNull();
+    expect(ipc.count("schedule_archive")).toBe(0);
+    fireEvent.click(screen.getByRole("button", { name: "Xóa Báo cáo" }));
+    fireEvent.click(within(screen.getByRole("group", { name: "Xóa Báo cáo" })).getByRole("button", { name: "Xóa lịch" }));
+    await waitFor(() => expect(ipc.last("schedule_archive")?.args).toEqual({ id: "s1" }));
+    expect(await screen.findByText("Đã xóa lịch “Báo cáo”. Dữ liệu được giữ lại.")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText("Mỗi 30 phút")).toBeNull());
+  });
+
+  it("delete_failure_is_shown_and_the_schedule_stays", async () => {
+    installIpc((cmd, args) => { if (cmd === "schedule_archive") throw { code: "E_IO", message: "hỏng", detail: null }; return handler(cmd, args); });
+    render(<SchedulesScreen />);
+    fireEvent.click(await screen.findByRole("button", { name: "Xóa Báo cáo" }));
+    fireEvent.click(within(screen.getByRole("group", { name: "Xóa Báo cáo" })).getByRole("button", { name: "Xóa lịch" }));
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.getByText("Mỗi 30 phút")).toBeInTheDocument();
   });
 
   it("validates interval range and saves a valid edit", async () => {

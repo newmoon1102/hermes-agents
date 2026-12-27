@@ -387,3 +387,34 @@ impl Fix {
         self._tmp.path().to_path_buf()
     }
 }
+
+#[tokio::test]
+async fn an_archived_schedule_leaves_the_list_and_never_runs_but_its_results_stay() {
+    let f = fix();
+    let keep = f.interval("keep", 5, true);
+    let gone = f.interval("gone", 5, true);
+    f.advance(5);
+    let r = f.tick(true, &calls()).await;
+    assert_eq!(r.len(), 2);
+    let file = r.iter().find(|x| x.file.is_some() && x.schedule_id == gone.id).and_then(|x| x.file.clone()).unwrap();
+
+    let a = f.store.archive(&gone.id).unwrap();
+    assert!(a.archived && !a.enabled && a.next_run_at.is_none());
+    let names: Vec<String> = f.store.list().unwrap().into_iter().map(|s| s.name).collect();
+    assert_eq!(names, vec!["keep".to_string()]);
+
+    f.advance(5);
+    let c = calls();
+    f.tick(true, &c).await;
+    assert_eq!(*c.lock().unwrap(), vec!["keep".to_string()], "an archived schedule is not run");
+
+    // nothing was deleted: the row and its run results can still be read
+    assert_eq!(f.store.get(&gone.id).unwrap().name, "gone");
+    assert_eq!(f.store.read_run(&gone.id, &file).unwrap(), "report for gone");
+    // archiving twice is harmless; saving an archived one by id keeps it archived; unknown ids are refused
+    assert!(f.store.archive(&gone.id).is_ok());
+    let again = f.store.save(&ScheduleInput { id: Some(gone.id.clone()), name: "gone2".into(), prompt: "p".into(), kind: ScheduleKind::Interval, every_minutes: Some(10), daily_at: None, enabled: true }).unwrap();
+    assert!(again.archived);
+    assert!(f.store.list().unwrap().iter().all(|s| s.id == keep.id));
+    assert!(f.store.archive("00000000-0000-4000-8000-000000000000").is_err());
+}

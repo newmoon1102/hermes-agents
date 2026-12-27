@@ -198,8 +198,23 @@ impl ScheduleStore {
         Ok(())
     }
 
+    /// The schedules that are listed and run: archived ones are left out.
     pub fn list(&self) -> CmdResult<Vec<Schedule>> {
-        self.with(|c| Self::read_all(c))
+        self.with(|c| Self::read_all(c)).map(|v| v.into_iter().filter(|s| !s.archived).collect())
+    }
+
+    /// "Delete" a schedule: it is switched off and leaves the list and the scheduler, but its row and its run results stay in the
+    /// database (the app never deletes data). Archiving an archived schedule is not an error.
+    pub fn archive(&self, id: &str) -> CmdResult<Schedule> {
+        validate_schedule_id(id)?;
+        self.with(|conn| {
+            let mut s = Self::read_one(conn, id)?.ok_or_else(|| err(ErrorCode::ENotFound, "schedule not found"))?;
+            s.archived = true;
+            s.enabled = false;
+            s.next_run_at = None;
+            Self::put(conn, &s)?;
+            Ok(s)
+        })
     }
 
     pub fn get(&self, id: &str) -> CmdResult<Schedule> {
@@ -225,6 +240,7 @@ impl ScheduleStore {
                 next_run_at: None,
                 last_status: None,
                 last_error: None,
+                archived: false,
             };
             match &input.id {
                 Some(id) => {
@@ -234,6 +250,7 @@ impl ScheduleStore {
                     s.last_run_at = old.last_run_at;
                     s.last_status = old.last_status;
                     s.last_error = old.last_error;
+                    s.archived = old.archived;
                 }
                 None => s.id = uuid::Uuid::new_v4().to_string(),
             }
@@ -326,7 +343,7 @@ mod tests {
 
     fn sched(kind: ScheduleKind, every: Option<u32>, at: Option<&str>) -> Schedule {
         Schedule { id: "x".into(), name: "n".into(), prompt: "p".into(), kind, every_minutes: every, daily_at: at.map(|s| s.to_string()), enabled: true,
-            last_run_at: None, next_run_at: None, last_status: None, last_error: None }
+            last_run_at: None, next_run_at: None, last_status: None, last_error: None, archived: false }
     }
 
     fn at(y: i32, mo: u32, d: u32, h: u32, mi: u32) -> DateTime<FixedOffset> {

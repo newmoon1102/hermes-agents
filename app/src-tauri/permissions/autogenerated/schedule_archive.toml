@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-schedule-archive"
+description = "Enables the schedule_archive command without any pre-configured scope."
+commands.allow = ["schedule_archive"]
+
+[[permission]]
+identifier = "deny-schedule-archive"
+description = "Denies the schedule_archive command without any pre-configured scope."
+commands.deny = ["schedule_archive"]
