@@ -133,22 +133,20 @@ describe("Screens", () => {
       return null;
     });
     render(<InboxScreen />);
-    fireEvent.click(await screen.findByRole("button", { name: /Review 1/ }));
-    fireEvent.click(await screen.findByRole("button", { name: /^P1/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /· P1$/ }));
     const pane = screen.getByRole("group", { name: "Khung chi tiết" });
     pane.scrollTop = 800;
     fireEvent.click(await screen.findByRole("button", { name: "Từ chối" }));
     await waitFor(() => expect(pane.scrollTop).toBe(0));
   });
 
-  it("shows an error of opening a document although no detail is open", async () => {
+  it("shows an error of reading a document although no detail is open", async () => {
     const d = doc([block({ blockId: "P1" })]);
     installIpc((cmd) => {
       if (cmd === "proposals_list") return [summary(d)];
       throw { code: "E_IO", message: "hỏng", detail: null };
     });
     render(<InboxScreen />);
-    fireEvent.click(await screen.findByRole("button", { name: /Review 1/ }));
     const alert = await screen.findByRole("alert");
     expect(screen.getByRole("group", { name: "Khung chi tiết" })).not.toContainElement(alert);
   });

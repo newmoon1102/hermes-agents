@@ -3,7 +3,7 @@ import {
   applyUndo, auditList, proposalApprove, proposalDocGet, proposalPreview,
   proposalReject, proposalsImport, proposalsList,
 } from "../api/commands";
-import type { CommandError, OldSpec, ProposalBlock } from "../api/types";
+import type { CommandError, OldSpec, ProposalBlock, ProposalDocument } from "../api/types";
 import { DiffView } from "../components/DiffView";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorPanel } from "../components/ErrorPanel";
@@ -12,8 +12,8 @@ import { MasterDetail } from "../components/MasterDetail";
 import { PlainText } from "../components/PlainText";
 import { errorText, t, toCommandError, type ViKey } from "../i18n/vi";
 import {
-  approveDecision, approveLabelKey, backupNamePattern, canApproveStatus, canRejectStatus,
-  initialInbox, inboxReducer, isCurator,
+  approveDecision, approveLabelKey, backupNamePattern, blockSummary, canApproveStatus, canRejectStatus, findBlock,
+  historyItems, inboxItems, initialInbox, inboxReducer, isCurator, isOpenStatus, STATUS_FILTERS, type InboxItem, type StatusFilter,
 } from "../state/inbox";
 
 const STATUS_ICON: Record<string, string> = {
@@ -30,6 +30,16 @@ function oldText(old: OldSpec | null): string | null {
   }
 }
 
+function groupByDoc(items: InboxItem[]): [ProposalDocument, InboxItem[]][] {
+  const out: [ProposalDocument, InboxItem[]][] = [];
+  for (const it of items) {
+    const last = out[out.length - 1];
+    if (last && last[0].docId === it.doc.docId) last[1].push(it);
+    else out.push([it.doc, [it]]);
+  }
+  return out;
+}
+
 function Field({ label, value }: { label: string; value: string | null }) {
   if (value === null || value === "") return null;
   return (
@@ -40,12 +50,44 @@ function Field({ label, value }: { label: string; value: string | null }) {
   );
 }
 
+/** The last two parts of a path ("rpa-bd-dd-jp/SKILL.md"): enough to tell skills apart, short enough for a card. */
+const shortPath = (p: string) => {
+  const parts = p.split(/[\\/]/).filter(Boolean);
+  return parts.length > 2 ? `…/${parts.slice(-2).join("/")}` : p;
+};
+
+/** One proposal in a list: what it is, where it goes, what it is about, which document, and where it stands. */
+function BlockCard({ item, current, onSelect }: { item: InboxItem; current: boolean; onSelect: () => void }) {
+  const { block: b, doc } = item;
+  const where = b.target ?? b.qualifier ?? "";
+  return (
+    <li>
+      <button type="button" className="list-item inbox-card" aria-current={current ? "true" : undefined} onClick={onSelect}>
+        <span className="inbox-card-top">
+          <strong>{b.kind ? t(`inbox.kind.${b.kind}` as ViKey) : t("inbox.kind.unknown")}</strong>
+          <span className={`chip chip-${b.status}`}>
+            <span aria-hidden="true">{STATUS_ICON[b.status]} </span>
+            {t(`inbox.status.${b.status}`)}
+          </span>
+        </span>
+        {where && <span className="inbox-card-where" title={where}>{shortPath(where)}</span>}
+        <span className="muted inbox-card-sum">{blockSummary(b)}</span>
+        <span className="muted inbox-card-meta">{doc.title} · {b.blockId}</span>
+      </button>
+    </li>
+  );
+}
+
+type Tab = "open" | "history";
+
 export function InboxScreen() {
   const [state, dispatch] = useReducer(inboxReducer, initialInbox);
   const [listLoading, setListLoading] = useState(true);
   const [listError, setListError] = useState<CommandError | null>(null);
   const [error, setError] = useState<CommandError | null>(null);
-  const [docLoading, setDocLoading] = useState(false);
+  const [tab, setTab] = useState<Tab>("open");
+  const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [importing, setImporting] = useState(false);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState<CommandError | null>(null);
@@ -56,20 +98,32 @@ export function InboxScreen() {
   const [open, setOpen] = useState(false);
   // Counts outcomes (message or error): each one is shown at the top of the detail.
   const [outcome, setOutcome] = useState(0);
-  const blocksRef = useRef<HTMLHeadingElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const bgRef = useRef<HTMLElement>(null);
   const triggerRef = useRef<HTMLElement | null>(null);
   const wasOpen = useRef(false);
 
-  const block: ProposalBlock | null =
-    state.doc?.blocks.find((b) => b.blockRef === state.selectedRef) ?? null;
+  const items = inboxItems(state);
+  const selected = findBlock(state, state.selectedRef);
+  const block: ProposalBlock | null = selected?.block ?? null;
+  const openItems = items.filter((i) => isOpenStatus(i.block.status));
+  const haystack = (i: InboxItem) =>
+    [i.doc.title, i.block.blockId, i.block.kind ? t(`inbox.kind.${i.block.kind}` as ViKey) : i.block.kindRaw, t(`inbox.status.${i.block.status}`),
+      i.block.target, i.block.qualifier, i.block.signal, i.block.newText, ...i.block.fields.map((f) => f.value)].filter(Boolean).join(" ");
+  const history = historyItems(items, query, statusFilter, haystack);
+  const handledCount = items.length - openItems.length;
 
   const loadList = useCallback(async () => {
     setListLoading(true);
     setListError(null);
     try {
-      dispatch({ type: "setDocs", docs: await proposalsList() });
+      const docs = await proposalsList();
+      dispatch({ type: "setDocs", docs });
+      // The main view lists the proposals of every document, so each one is read (a few small files).
+      const read = await Promise.allSettled(docs.map((d) => proposalDocGet(d.docId)));
+      dispatch({ type: "loadedDocs", docs: read.flatMap((r) => (r.status === "fulfilled" ? [r.value] : [])) });
+      const failed = read.find((r) => r.status === "rejected");
+      if (failed && failed.status === "rejected") setListError(toCommandError(failed.reason));
     } catch (e) {
       setListError(toCommandError(e));
     } finally {
@@ -80,12 +134,6 @@ export function InboxScreen() {
   useEffect(() => {
     void loadList();
   }, [loadList]);
-
-  // The proposals follow the documents in the same pane: bring them into view when a document opens.
-  const docId = state.doc?.docId;
-  useEffect(() => {
-    if (docId !== undefined) blocksRef.current?.scrollIntoView?.({ block: "start" });
-  }, [docId]);
 
   useEffect(() => {
     if (message !== null || error !== null) setOutcome((n) => n + 1);
@@ -156,25 +204,13 @@ export function InboxScreen() {
       const doc = await proposalsImport(null);
       if (doc) {
         dispatch({ type: "imported", doc });
+        setTab("open");
         setOpen(false);
       }
     } catch (e) {
       setError(toCommandError(e));
     } finally {
       setImporting(false);
-    }
-  };
-
-  const openDoc = async (docId: string) => {
-    setDocLoading(true);
-    setError(null);
-    setMessage(null);
-    try {
-      dispatch({ type: "openDoc", doc: await proposalDocGet(docId) });
-    } catch (e) {
-      setError(toCommandError(e));
-    } finally {
-      setDocLoading(false);
     }
   };
 
@@ -275,7 +311,7 @@ export function InboxScreen() {
       </header>
       {listLoading && state.docs.length === 0 && <Loading />}
       {listError && <ErrorPanel error={listError} onRetry={() => void loadList()} />}
-      {!listLoading && !listError && state.docs.length === 0 && !state.doc && (
+      {!listLoading && !listError && state.docs.length === 0 && (
         <EmptyState>{t("inbox.empty")}</EmptyState>
       )}
       {/* With no detail on screen (none opened yet, or the list replaces it) the error goes above the list. */}
@@ -285,59 +321,73 @@ export function InboxScreen() {
         <MasterDetail
           open={open} onBack={() => setOpen(false)} backLabel={t("inbox.back")}
           detailKey={`${state.selectedRef ?? ""}/${outcome}`}
-          list={
-            <>
-              <h2>{t("inbox.docs")}</h2>
-              <ul className="list">
-                {state.docs.map((d) => (
-                  <li key={d.docId}>
-                    <button
-                      type="button"
-                      className="list-item"
-                      aria-current={state.doc?.docId === d.docId ? "true" : undefined}
-                      onClick={() => void openDoc(d.docId)}
-                    >
-                      <strong>{d.title}</strong>
-                      <span className="muted">{t(`inbox.format.${d.format}`)}</span>
-                      <span className="muted">
-                        {t("inbox.counts", { total: d.total, pending: d.pending, invalid: d.invalid, done: d.done })}
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-
-              <h2 ref={blocksRef}>{t("inbox.blocks")}</h2>
-              {docLoading && <Loading rows={2} />}
-              {!state.doc && !docLoading && <p className="muted">{t("inbox.selectDoc")}</p>}
-              {state.doc && state.doc.blocks.length === 0 && <p className="muted">{t("inbox.blocksEmpty")}</p>}
-              {state.doc && state.doc.issues.length > 0 && (
-                <ul className="issues">
-                  {state.doc.issues.map((i, n) => (
-                    <li key={n}>{t("inbox.issue.line", { line: i.line })}: {i.code} {i.message}</li>
-                  ))}
-                </ul>
+          toolbar={
+            <div className="inbox-toolbar">
+              <div role="tablist" aria-label={t("inbox.tabs")} className="inbox-tabs">
+                <button type="button" role="tab" id="inbox-tab-open" aria-selected={tab === "open"} aria-controls="inbox-panel"
+                  className="inbox-tab" onClick={() => setTab("open")}>
+                  {t("inbox.tab.open")} <span className="count">{openItems.length}</span>
+                </button>
+                <button type="button" role="tab" id="inbox-tab-history" aria-selected={tab === "history"} aria-controls="inbox-panel"
+                  className="inbox-tab" onClick={() => setTab("history")}>
+                  {t("inbox.tab.history")} <span className="count">{handledCount}</span>
+                </button>
+              </div>
+              {tab === "history" && (
+                <div className="inbox-filters">
+                  <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("inbox.search.placeholder")}
+                    aria-label={t("inbox.search")} />
+                  <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as StatusFilter)} aria-label={t("inbox.filter.status")}>
+                    {STATUS_FILTERS.map((f) => <option key={f} value={f}>{f === "all" ? t("inbox.filter.all") : t(`inbox.status.${f}`)}</option>)}
+                  </select>
+                </div>
               )}
-              <ul className="list">
-                {state.doc?.blocks.map((b) => (
-                  <li key={b.blockRef}>
-                    <button
-                      type="button"
-                      className="list-item"
-                      aria-current={state.selectedRef === b.blockRef ? "true" : undefined}
-                      onClick={() => selectBlock(b)}
-                    >
-                      <strong>{b.blockId} · {b.kind ? t(`inbox.kind.${b.kind}` as ViKey) : t("inbox.kind.unknown")}</strong>
-                      <span className="muted">{b.target ?? b.qualifier ?? ""}</span>
-                      <span className={`chip chip-${b.status}`}>
-                        <span aria-hidden="true">{STATUS_ICON[b.status]} </span>
-                        {t(`inbox.status.${b.status}`)}
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </>
+            </div>
+          }
+          list={
+            <div role="tabpanel" id="inbox-panel" aria-labelledby={`inbox-tab-${tab}`}>
+              {listLoading && items.length === 0 && <Loading rows={3} />}
+              {tab === "open" && (
+                openItems.length === 0 ? (
+                  !listLoading && (
+                    <div className="inbox-clear">
+                      <p>{t("inbox.open.none")}</p>
+                      {handledCount > 0 && <button type="button" className="btn" onClick={() => setTab("history")}>{t("inbox.open.toHistory", { n: handledCount })}</button>}
+                    </div>
+                  )
+                ) : (
+                  groupByDoc(openItems).map(([doc, group]) => (
+                    <section key={doc.docId} aria-label={doc.title} className="inbox-group">
+                      <h2>{doc.title} <span className="muted">· {t(`inbox.format.${doc.format}`)} · {group.length}</span></h2>
+                      {doc.issues.length > 0 && (
+                        <ul className="issues">
+                          {doc.issues.map((i, n) => <li key={n}>{t("inbox.issue.line", { line: i.line })}: {i.code} {i.message}</li>)}
+                        </ul>
+                      )}
+                      <ul className="list">
+                        {group.map((it) => (
+                          <BlockCard key={it.block.blockRef} item={it} current={state.selectedRef === it.block.blockRef} onSelect={() => selectBlock(it.block)} />
+                        ))}
+                      </ul>
+                    </section>
+                  ))
+                )
+              )}
+              {tab === "history" && (
+                history.length === 0 ? (
+                  !listLoading && <p className="muted">{handledCount === 0 ? t("inbox.history.empty") : t("inbox.history.noMatch")}</p>
+                ) : (
+                  <>
+                    <p className="muted" role="status">{t("inbox.history.count", { n: history.length, total: handledCount })}</p>
+                    <ul className="list">
+                      {history.map((it) => (
+                        <BlockCard key={it.block.blockRef} item={it} current={state.selectedRef === it.block.blockRef} onSelect={() => selectBlock(it.block)} />
+                      ))}
+                    </ul>
+                  </>
+                )
+              )}
+            </div>
           }
           detail={
             <>
@@ -346,6 +396,7 @@ export function InboxScreen() {
               {!block && <EmptyState>{t("inbox.selectBlock")}</EmptyState>}
               {block && decision && (
                 <article aria-label={block.blockId}>
+                  {selected && <p className="muted inbox-from">{t("inbox.from", { title: selected.doc.title })}</p>}
                   <h2>
                     {block.blockId} · {block.kind ? t(`inbox.kind.${block.kind}` as ViKey) : block.kindRaw}
                     <span className={`chip chip-${block.status}`}>

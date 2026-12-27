@@ -48,10 +48,78 @@ function setup() {
   });
 }
 
+const HANDLED = ["P3", "P5", "P7"];
+const card = (id: string) => new RegExp(`· ${id}$`);
+
+/** Opens a proposal from the main view, or from the history tab when it has already been handled. */
 async function openBlock(id: string) {
-  fireEvent.click(await screen.findByRole("button", { name: /Review 1/ }));
-  fireEvent.click(await screen.findByRole("button", { name: new RegExp(`^${id} ·`) }));
+  if (HANDLED.includes(id)) fireEvent.click(await screen.findByRole("tab", { name: /Lịch sử/ }));
+  fireEvent.click(await screen.findByRole("button", { name: card(id) }));
 }
+
+describe("InboxScreen lists", () => {
+  it("main_view_lists_only_proposals_that_still_need_a_decision", async () => {
+    setup();
+    render(<InboxScreen />);
+    await screen.findByRole("button", { name: card("P1") });
+    for (const id of ["P1", "P2", "A1", "P4", "P6"]) expect(screen.getByRole("button", { name: card(id) })).toBeInTheDocument();
+    for (const id of HANDLED) expect(screen.queryByRole("button", { name: card(id) })).toBeNull();
+    expect(screen.getByRole("tab", { name: /Cần xử lý/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: /Cần xử lý/ })).toHaveTextContent("5");
+    expect(screen.getByRole("tab", { name: /Lịch sử/ })).toHaveTextContent("3");
+    // each card says what it is, where it goes and which document it is from
+    const p2 = screen.getByRole("button", { name: card("P2") });
+    expect(p2).toHaveTextContent("Sửa (patch)");
+    expect(p2).toHaveTextContent("…/x/SKILL.md");
+    expect(p2).toHaveTextContent("Người dùng sửa lại cách làm");
+    expect(p2).toHaveTextContent("Review 1 · P2");
+  });
+
+  it("history_holds_the_handled_ones_and_can_be_searched_and_filtered", async () => {
+    setup();
+    render(<InboxScreen />);
+    fireEvent.click(await screen.findByRole("tab", { name: /Lịch sử/ }));
+    expect(await screen.findByRole("button", { name: card("P3") })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: card("P5") })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: card("P7") })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: card("P1") })).toBeNull();
+    expect(screen.getByText("3 trên 3 đề xuất đã xử lý")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Lọc theo trạng thái"), { target: { value: "rejected" } });
+    expect(screen.getByRole("button", { name: card("P7") })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: card("P3") })).toBeNull();
+    fireEvent.change(screen.getByLabelText("Lọc theo trạng thái"), { target: { value: "all" } });
+
+    // accents and case are ignored; every word must match
+    fireEvent.change(screen.getByLabelText("Tìm trong lịch sử"), { target: { value: "p5 HOAN TAC" } });
+    expect(screen.getByRole("button", { name: card("P5") })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: card("P3") })).toBeNull();
+    fireEvent.change(screen.getByLabelText("Tìm trong lịch sử"), { target: { value: "không có gì như vậy" } });
+    expect(screen.getByText("Không có đề xuất đã xử lý nào khớp.")).toBeInTheDocument();
+  });
+
+  it("a_proposal_leaves_the_main_view_once_handled_and_shows_up_in_history", async () => {
+    setup();
+    render(<InboxScreen />);
+    fireEvent.click(await screen.findByRole("button", { name: card("P1") }));
+    await screen.findByRole("group", { name: "So sánh thay đổi" });
+    fireEvent.click(screen.getByRole("button", { name: "Từ chối" }));
+    await screen.findByText("Đã từ chối.");
+    expect(screen.queryByRole("button", { name: card("P1") })).toBeNull();
+    expect(screen.getByRole("tab", { name: /Cần xử lý/ })).toHaveTextContent("4");
+    fireEvent.click(screen.getByRole("tab", { name: /Lịch sử/ }));
+    expect(await screen.findByRole("button", { name: card("P1") })).toBeInTheDocument();
+  });
+
+  it("says_so_when_nothing_is_left_and_offers_the_history", async () => {
+    const done = doc([block({ blockId: "P1", status: "applied" })]);
+    installIpc((cmd) => (cmd === "proposals_list" ? [summary(done)] : cmd === "proposal_doc_get" ? done : null));
+    render(<InboxScreen />);
+    expect(await screen.findByText("Không còn đề xuất nào cần xử lý.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Xem lịch sử \(1 đề xuất đã xử lý\)/ }));
+    expect(await screen.findByRole("button", { name: card("P1") })).toBeInTheDocument();
+  });
+});
 
 describe("InboxScreen", () => {
   it("shows_empty_state", async () => {
@@ -179,7 +247,8 @@ describe("InboxScreen", () => {
     await openBlock("P6");
     expect(await screen.findByRole("button", { name: "Từ chối" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Duyệt" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /^P7 ·/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /Lịch sử/ }));
+    fireEvent.click(await screen.findByRole("button", { name: card("P7") }));
     expect(screen.queryByRole("button", { name: "Từ chối" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Duyệt" })).not.toBeInTheDocument();
     expect(ipc.count("proposal_preview")).toBe(0);
