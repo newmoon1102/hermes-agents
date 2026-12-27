@@ -242,7 +242,9 @@ pub struct Schedule { pub id: String, pub name: String, pub prompt: String, pub 
 pub struct ScheduleInput { pub id: Option<String>, pub name: String, pub prompt: String, pub kind: ScheduleKind,
   pub every_minutes: Option<u32>, pub daily_at: Option<String>, pub enabled: bool }
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
-pub struct ScheduleRun { pub file: String, pub started_at: String, pub size_bytes: u64 }
+pub struct ScheduleRun { pub file: String, pub started_at: String, pub size_bytes: u64,
+  /// A run that failed: its text is an error report (see `ERROR_REPORT_MARK`), not an answer.
+  #[serde(default)] pub failed: bool }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]
 pub enum ProposalFormat { LearningReviewer, SkillCurator }

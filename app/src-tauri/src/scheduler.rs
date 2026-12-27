@@ -116,7 +116,14 @@ pub fn record_outcome(store: &ScheduleStore, clock: &Clock, s: &Schedule, result
                 Err(e) => error = Some(format!("could not save the output: {}", e.message)),
             }
         }
-        Err(e) => error = Some(e.message),
+        Err(e) => {
+            // The list of results gets an entry for the failure, with the provider's own detail (the table line stays short).
+            let _ = store.write_failed_run(&s.id, &e);
+            error = Some(match e.detail.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
+                Some(d) => format!("{} ({})", e.message, d),
+                None => e.message,
+            });
+        }
     }
     let status = if error.is_none() { ScheduleStatus::Ok } else { ScheduleStatus::Error };
     if let Err(e) = store.record_run(&s.id, &now, status, error.clone(), next_after(s, &now)) {

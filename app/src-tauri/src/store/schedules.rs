@@ -14,6 +14,8 @@ pub const EVERY_MIN: u32 = 5;
 pub const EVERY_MAX: u32 = 10080;
 pub const NAME_MAX: usize = 80;
 pub const PROMPT_MAX: usize = 4000;
+/// First line of the text stored for a failed run: `code:`, `message:` and `detail:` lines follow.
+pub const ERROR_REPORT_MARK: &str = "ERROR-REPORT v1";
 
 /// "HH:MM" (exactly 5 chars, 00:00..23:59).
 pub fn parse_hhmm(s: &str) -> Option<NaiveTime> {
@@ -285,6 +287,15 @@ impl ScheduleStore {
     }
 
     /// Save a run output under the name `<yyyymmddThhmmss>.md` (never overwrites: a taken name moves to the next second).
+    /// Keep a failed run as an entry of the run list, so that "view results" can tell what went wrong
+    /// (the error code, its message and the provider's own detail, one line each).
+    pub fn write_failed_run(&self, id: &str, e: &CommandError) -> CmdResult<String> {
+        let one = |s: &str, max: usize| s.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(max).collect::<String>();
+        let code = serde_json::to_value(e.code).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default();
+        let text = format!("{ERROR_REPORT_MARK}\ncode: {code}\nmessage: {}\ndetail: {}\n", one(&e.message, 500), one(e.detail.as_deref().unwrap_or(""), 1000));
+        self.write_run(id, &text)
+    }
+
     pub fn write_run(&self, id: &str, text: &str) -> CmdResult<String> {
         validate_schedule_id(id)?;
         self.with(|conn| {
@@ -307,12 +318,12 @@ impl ScheduleStore {
     pub fn list_runs(&self, id: &str) -> CmdResult<Vec<ScheduleRun>> {
         validate_schedule_id(id)?;
         self.with(|conn| {
-            let mut q = conn.prepare("SELECT file, length(CAST(text AS BLOB)) FROM schedule_runs WHERE schedule_id = ?1 ORDER BY file DESC").map_err(|e| db_err("list runs", e))?;
-            let rows = q.query_map([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))).map_err(|e| db_err("list runs", e))?;
+            let mut q = conn.prepare("SELECT file, length(CAST(text AS BLOB)), substr(text, 1, 16) = (?2 || char(10)) FROM schedule_runs WHERE schedule_id = ?1 ORDER BY file DESC").map_err(|e| db_err("list runs", e))?;
+            let rows = q.query_map(params![id, ERROR_REPORT_MARK], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)? != 0))).map_err(|e| db_err("list runs", e))?;
             let mut out = Vec::new();
             for r in rows {
-                let (file, size) = r.map_err(|e| db_err("list runs", e))?;
-                out.push(ScheduleRun { started_at: run_started_at(&file), file, size_bytes: size as u64 });
+                let (file, size, failed) = r.map_err(|e| db_err("list runs", e))?;
+                out.push(ScheduleRun { started_at: run_started_at(&file), file, size_bytes: size as u64, failed });
             }
             Ok(out)
         })
