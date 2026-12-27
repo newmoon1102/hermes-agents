@@ -144,6 +144,42 @@ describe("SchedulesScreen", () => {
     expect(ipc.last("schedule_run_read")?.args).toEqual({ id: "s1", file: "20261221T010000.md" });
   });
 
+  it("a_failed_run_is_listed_with_a_tag_and_opens_as_an_error_report", async () => {
+    const report = "ERROR-REPORT v1\ncode: E_HTTP\nmessage: Anthropic returned an error\ndetail: invalid_request_error: model: claude-x not found\n";
+    installIpc((cmd, args) => {
+      if (cmd === "schedule_runs") return [{ file: "20261222T010000.md", startedAt: "2026-12-22T01:00", sizeBytes: 140, failed: true }, { file: "20261221T010000.md", startedAt: "2026-12-21T01:00", sizeBytes: 12 }];
+      if (cmd === "schedule_run_read") return args?.file === "20261222T010000.md" ? report : "kết quả tốt";
+      return handler(cmd, args);
+    });
+    render(<SchedulesScreen />);
+    fireEvent.click(await screen.findByRole("button", { name: "Xem kết quả Báo cáo" }));
+    const failed = await screen.findByRole("button", { name: /2026-12-22T01:00\s*Lỗi/ });
+    fireEvent.click(failed);
+    const article = await screen.findByRole("article", { name: "Lần chạy này bị lỗi" });
+    expect(article).toHaveTextContent("E_HTTP");
+    expect(article).toHaveTextContent("Anthropic returned an error");
+    expect(within(article).getByLabelText("Chi tiết từ nhà cung cấp")).toHaveTextContent("invalid_request_error: model: claude-x not found");
+    expect(article).toHaveTextContent("tên mô hình không đúng");
+    // an ordinary run still shows its text
+    fireEvent.click(screen.getByRole("button", { name: /2026-12-21T01:00\s*12 byte/ }));
+    expect(await screen.findByText("kết quả tốt")).toBeInTheDocument();
+    expect(screen.queryByRole("article", { name: "Lần chạy này bị lỗi" })).toBeNull();
+  });
+
+  it("an_error_report_without_detail_says_so_and_an_unknown_code_gets_the_general_advice", async () => {
+    installIpc((cmd, args) => {
+      if (cmd === "schedule_runs") return [{ file: "20261222T010000.md", startedAt: "2026-12-22T01:00", sizeBytes: 60, failed: true }];
+      if (cmd === "schedule_run_read") return "ERROR-REPORT v1\ncode: E_IO\nmessage: disk full\ndetail: \n";
+      return handler(cmd, args);
+    });
+    render(<SchedulesScreen />);
+    fireEvent.click(await screen.findByRole("button", { name: "Xem kết quả Báo cáo" }));
+    fireEvent.click(await screen.findByRole("button", { name: /2026-12-22T01:00/ }));
+    const article = await screen.findByRole("article", { name: "Lần chạy này bị lỗi" });
+    expect(article).toHaveTextContent("Nhà cung cấp không gửi thêm chi tiết.");
+    expect(article).toHaveTextContent("Đọc thông báo và chi tiết ở trên");
+  });
+
   it("delete_asks_first_says_data_is_kept_then_archives_and_reloads", async () => {
     let listed = [sched];
     const ipc = installIpc((cmd, args) => (cmd === "schedules_list" ? listed : cmd === "schedule_archive" ? ((listed = []), null) : handler(cmd, args)));

@@ -220,7 +220,11 @@ async fn a_failed_run_is_recorded_and_the_loop_continues() {
     assert_eq!(b.last_status, Some(ScheduleStatus::Error));
     assert_eq!(b.last_error.as_deref(), Some("no API key"));
     assert!(b.next_run_at.is_some(), "a failed schedule is retried at its next slot");
-    assert!(f.store.list_runs(&bad.id).unwrap().is_empty(), "no output file for a failed run");
+    let runs = f.store.list_runs(&bad.id).unwrap();
+    assert_eq!(runs.len(), 1, "a failed run is an entry of the run list, marked as failed");
+    assert!(runs[0].failed);
+    assert_eq!(f.store.read_run(&bad.id, &runs[0].file).unwrap(), "ERROR-REPORT v1\ncode: E_CONFIG\nmessage: no API key\ndetail: \n");
+    assert!(!f.store.list_runs(&good.id).unwrap()[0].failed);
     let g = get(&f, &good.id);
     assert_eq!(g.last_status, Some(ScheduleStatus::Ok));
     assert!(g.last_error.is_none());
@@ -417,4 +421,29 @@ async fn an_archived_schedule_leaves_the_list_and_never_runs_but_its_results_sta
     assert!(again.archived);
     assert!(f.store.list().unwrap().iter().all(|s| s.id == keep.id));
     assert!(f.store.archive("00000000-0000-4000-8000-000000000000").is_err());
+}
+
+#[tokio::test]
+async fn a_failed_run_keeps_the_providers_detail_in_its_report_and_in_the_last_error() {
+    let f = fix();
+    let s = f.interval("a", 5, true);
+    f.advance(5);
+    tick(&f.store, &f.clock, &f.gate, true, LONG, |_| async {
+        Err(err(ErrorCode::EHttp, "Anthropic returned an error").with_detail("invalid_request_error: model: claude-x\nnot found"))
+    })
+    .await
+    .unwrap();
+    assert_eq!(get(&f, &s.id).last_error.as_deref(), Some("Anthropic returned an error (invalid_request_error: model: claude-x\nnot found)"));
+    let run = &f.store.list_runs(&s.id).unwrap()[0];
+    assert!(run.failed);
+    assert_eq!(
+        f.store.read_run(&s.id, &run.file).unwrap(),
+        "ERROR-REPORT v1\ncode: E_HTTP\nmessage: Anthropic returned an error\ndetail: invalid_request_error: model: claude-x not found\n"
+    );
+    // a good run after it is not marked, and an answer that merely mentions the mark is not either
+    f.advance(5);
+    tick(&f.store, &f.clock, &f.gate, true, LONG, |_| async { Ok("ERROR-REPORT v1 is a phrase".to_string()) }).await.unwrap();
+    let runs = f.store.list_runs(&s.id).unwrap();
+    assert_eq!(runs.len(), 2);
+    assert!(!runs[0].failed && runs[1].failed);
 }

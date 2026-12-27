@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from "react";
 import { scheduleArchive, scheduleRunNow, scheduleRunRead, scheduleRuns, scheduleSave, schedulesList } from "../api/commands";
-import type { CommandError, Schedule, ScheduleInput, ScheduleKind } from "../api/types";
+import type { CommandError, ErrorCode, Schedule, ScheduleInput, ScheduleKind } from "../api/types";
 import { AsyncView } from "../components/AsyncView";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorPanel } from "../components/ErrorPanel";
@@ -9,7 +9,8 @@ import { MasterDetail } from "../components/MasterDetail";
 import { PlainText } from "../components/PlainText";
 import { Timestamp } from "../components/Timestamp";
 import { useLoad } from "../hooks/useLoad";
-import { t, toCommandError, type ViKey } from "../i18n/vi";
+import { errorText, t, toCommandError, vi, type ViKey } from "../i18n/vi";
+import { parseRunError, type RunErrorReport } from "../state/runReport";
 import "../styles/library.css";
 
 export const INTERVAL_MIN = 5;
@@ -131,8 +132,8 @@ function RunsPanel({ id }: { id: string }) {
                 {runs.map((r) => (
                   <li key={r.file}>
                     <button type="button" className="list-item" aria-current={file === r.file} onClick={() => { setFile(r.file); setOpen(true); }}>
-                      <strong>{r.startedAt}</strong>
-                      <span className="muted">{t("common.bytes", { n: r.sizeBytes })}</span>
+                      <strong>{r.startedAt}{r.failed && <span className="chip chip-failed"><span aria-hidden="true">✕ </span>{t("schedules.run.failed")}</span>}</strong>
+                      {!r.failed && <span className="muted">{t("common.bytes", { n: r.sizeBytes })}</span>}
                     </button>
                   </li>
                 ))}
@@ -146,11 +147,33 @@ function RunsPanel({ id }: { id: string }) {
   );
 }
 
+/** What a failed run says: the error in plain words, the message, the provider's own detail, and what to do about it. */
+function RunError({ report }: { report: RunErrorReport }) {
+  const code = report.code as ErrorCode;
+  const fixKey = `schedules.error.fix.${report.code}` as ViKey;
+  return (
+    <article className="run-error" aria-label={t("schedules.error.title")}>
+      <h3>{t("schedules.error.title")}</h3>
+      <h4>{t("schedules.error.what")}</h4>
+      <p><strong>{report.code}</strong>: {errorText(code)}</p>
+      <h4>{t("schedules.error.message")}</h4>
+      <p>{report.message}</p>
+      <h4>{t("schedules.error.detail")}</h4>
+      {report.detail ? <PlainText text={report.detail} label={t("schedules.error.detail")} /> : <p className="muted">{t("schedules.error.noDetail")}</p>}
+      <h4>{t("schedules.error.fix")}</h4>
+      <p>{fixKey in vi ? t(fixKey) : t("schedules.error.fix.other")}</p>
+    </article>
+  );
+}
+
 function RunViewer({ id, file }: { id: string; file: string }) {
   const load = useLoad(() => scheduleRunRead(id, file), [id, file]);
   return (
     <AsyncView load={load} isEmpty={() => false} empty={null}>
-      {(text) => <PlainText text={text} label={t("schedules.viewer")} />}
+      {(text) => {
+        const report = parseRunError(text);
+        return report ? <RunError report={report} /> : <PlainText text={text} label={t("schedules.viewer")} />;
+      }}
     </AsyncView>
   );
 }

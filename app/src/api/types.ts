@@ -152,7 +152,7 @@ export interface ScheduleInput {
   id: string | null; name: string; prompt: string; kind: ScheduleKind;
   everyMinutes: number | null; dailyAt: string | null; enabled: boolean;
 }
-export interface ScheduleRun { file: string; startedAt: string; sizeBytes: number; }
+export interface ScheduleRun { file: string; startedAt: string; sizeBytes: number; /** The run failed: its text is an error report. */ failed?: boolean; }
 
 // ---- Background tasks ----
 export type TaskStatus = "draft" | "queued" | "running" | "waiting" | "done" | "failed" | "stopped" | "interrupted";
