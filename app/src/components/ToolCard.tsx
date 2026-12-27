@@ -2,6 +2,7 @@ import { useState } from "react";
 import { t, toolLabel } from "../i18n/vi";
 import type { ToolItem } from "../state/agent";
 import { PlainText } from "./PlainText";
+import { ResultView } from "./ResultView";
 
 const SUMMARY_KEYS = ["command", "path", "pattern", "url", "name", "text", "target", "query", "question", "action"];
 
@@ -92,7 +93,7 @@ export function ToolCard({ tool }: { tool: ToolItem }) {
           {tool.output !== null && (
             <>
               <h4 className="tool-sub">{tool.isError ? t("tool.error") : t("tool.output")}</h4>
-              <PlainText text={tool.output} label={t("tool.output")} />
+              {tool.isError ? <PlainText text={tool.output} label={t("tool.output")} /> : <ResultView name={tool.name} output={tool.output} />}
             </>
           )}
         </div>
