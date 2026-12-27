@@ -4,6 +4,7 @@ import { SettingsScreen } from "../screens/SettingsScreen";
 import { storageSizeText } from "../state/attachments";
 import { defaultSettings } from "../test/fixtures";
 import { installIpc } from "../test/ipc";
+import { pickSection } from "../test/settings";
 
 const area = (key: string, bytes: number, files: number, truncated = false) => ({ key, path: `C:\\data\\agent\\${key}`, bytes, files, truncated });
 
@@ -19,8 +20,8 @@ describe("Settings storage section", () => {
       return null;
     });
     render(<SettingsScreen onSaved={() => undefined} />);
-    const legend = await screen.findByText("Dung lượng lưu trữ");
-    const box = legend.closest("fieldset")!;
+    await pickSection("Dung lượng lưu trữ");
+    const box = screen.getByRole("group", { name: "Dung lượng lưu trữ" });
     expect(within(box).getByText(/Bộ nhớ đệm tài liệu/)).toBeInTheDocument();
     expect(box).toHaveTextContent("2.0 MB, 12 tệp");
     expect(box).toHaveTextContent("4.0 KB, 3 tệp");

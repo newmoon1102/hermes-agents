@@ -5,6 +5,7 @@ import { ChatScreen } from "../screens/ChatScreen";
 import { SettingsScreen } from "../screens/SettingsScreen";
 import { defaultSettings } from "../test/fixtures";
 import { installIpc } from "../test/ipc";
+import { pickSection } from "../test/settings";
 
 function settingsIpc(check: unknown, initial = defaultSettings()) {
   return installIpc((cmd, args) => {
@@ -22,6 +23,7 @@ describe("Settings backend section", () => {
   it("renders_backend_section_with_api_default", async () => {
     settingsIpc(null);
     render(<SettingsScreen onSaved={() => undefined} />);
+    await pickSection("Backend");
     expect(await screen.findByRole("radio", { name: /^API \(Anthropic hoặc FPT/ })).toBeChecked();
     expect(screen.getByRole("radio", { name: "Claude Code CLI" })).not.toBeChecked();
     expect(screen.queryByRole("button", { name: "Kiểm tra Claude Code" })).toBeNull();
@@ -30,6 +32,7 @@ describe("Settings backend section", () => {
   it("claudeCode_shows_mode_path_and_check_button", async () => {
     settingsIpc(null);
     render(<SettingsScreen onSaved={() => undefined} />);
+    await pickSection("Backend");
     fireEvent.click(await screen.findByRole("radio", { name: "Claude Code CLI" }));
     expect(screen.getByLabelText("Chế độ Claude Code")).toBeInTheDocument();
     expect(screen.getByLabelText(/Đường dẫn tới claude/)).toBeInTheDocument();
@@ -40,6 +43,7 @@ describe("Settings backend section", () => {
   it("cli_check_found_shows_path_and_version", async () => {
     const ipc = settingsIpc({ found: true, path: "/usr/bin/claude", version: "2.1.0", message: null });
     render(<SettingsScreen onSaved={() => undefined} />);
+    await pickSection("Backend");
     fireEvent.click(await screen.findByRole("radio", { name: "Claude Code CLI" }));
     fireEvent.click(screen.getByRole("button", { name: "Kiểm tra Claude Code" }));
     expect(await screen.findByText(/\/usr\/bin\/claude.*2\.1\.0/)).toBeInTheDocument();
@@ -49,6 +53,7 @@ describe("Settings backend section", () => {
   it("cli_check_not_found_shows_message", async () => {
     settingsIpc({ found: false, path: null, version: null, message: "claude not on PATH" });
     render(<SettingsScreen onSaved={() => undefined} />);
+    await pickSection("Backend");
     fireEvent.click(await screen.findByRole("radio", { name: "Claude Code CLI" }));
     fireEvent.click(screen.getByRole("button", { name: "Kiểm tra Claude Code" }));
     expect(await screen.findByText(/Không tìm thấy Claude Code\. claude not on PATH/)).toBeInTheDocument();
@@ -57,6 +62,7 @@ describe("Settings backend section", () => {
   it("check_button_disabled_while_cliPath_dirty", async () => {
     const ipc = settingsIpc({ found: true, path: "/x", version: "1", message: null });
     render(<SettingsScreen onSaved={() => undefined} />);
+    await pickSection("Backend");
     fireEvent.click(await screen.findByRole("radio", { name: "Claude Code CLI" }));
     const btn = screen.getByRole("button", { name: "Kiểm tra Claude Code" });
     expect(btn).toBeEnabled();
@@ -72,6 +78,7 @@ describe("Settings backend section", () => {
   it("save_sends_new_backend_fields", async () => {
     const ipc = settingsIpc(null);
     render(<SettingsScreen onSaved={() => undefined} />);
+    await pickSection("Backend");
     fireEvent.click(await screen.findByRole("radio", { name: "Claude Code CLI" }));
     fireEvent.change(screen.getByLabelText("Chế độ Claude Code"), { target: { value: "acceptEdits" } });
     fireEvent.change(screen.getByLabelText(/Đường dẫn tới claude/), { target: { value: "/opt/claude" } });

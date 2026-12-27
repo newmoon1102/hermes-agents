@@ -5,6 +5,7 @@ import type { AppSettings } from "../api/types";
 import { SettingsScreen } from "../screens/SettingsScreen";
 import { addRoot, removeRoot, validateSettings } from "../state/settings";
 import { installIpc } from "../test/ipc";
+import { pickSection } from "../test/settings";
 
 const base: AppSettings = {
   anthropicModel: "claude-opus-5-5", allowedRoots: ["C:\\w"], shellEnabled: true, shellTimeoutSecs: 60,
@@ -48,6 +49,7 @@ describe("1-hour cache for tasks in Settings", () => {
       return cmd === "settings_save" ? args!.settings : null;
     });
     render(createElement(SettingsScreen, { onSaved }));
+    await pickSection("Giao việc");
     const box = await screen.findByRole("checkbox", { name: "Giữ bộ nhớ đệm 1 giờ cho việc nền" });
     expect((box as HTMLInputElement).checked).toBe(from);
     expect(box).toHaveAccessibleDescription(/quá 5 phút.*2 lần.*1,25 lần.*Không áp dụng cho Chat/);
@@ -115,6 +117,7 @@ describe("shell sandbox in Settings", () => {
       return cmd === "settings_save" ? args!.settings : null;
     });
     render(createElement(SettingsScreen, { onSaved: vi.fn() }));
+    await pickSection("Sandbox shell");
     return { ipc, toggle: await screen.findByRole("checkbox", { name: "Chạy lệnh trong sandbox" }) };
   };
   const save = () => fireEvent.click(screen.getByRole("button", { name: "Lưu cài đặt" }));

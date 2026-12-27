@@ -2,11 +2,13 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { cliCheck, secretClear, secretSet, secretStatus, settingsGet, settingsSave, storageInfo } from "../api/commands";
 import type { StorageArea, AppSettings, Backend, CliCheck, CliMode, CommandError, HookEvent, HookRule, Provider, SandboxEngine, SecretSlotName, SecretStatus, Theme } from "../api/types";
 import { ErrorPanel } from "../components/ErrorPanel";
+import { MasterDetail } from "../components/MasterDetail";
 import { Loading } from "../components/Loading";
 import { useNotifyDenied } from "../hooks/useTasks";
 import { t, toCommandError, type ViKey } from "../i18n/vi";
 import { FPT_MODELS, MODEL_PRESETS } from "../state/composerOptions";
 import { storageSizeText } from "../state/attachments";
+import { sectionOfError, sectionsWithErrors, sectionSummary, SETTINGS_GROUPS, type SectionId } from "../state/settingsSections";
 import { addHook, addRoot, HOOK_COMMAND_MAX, HOOKS_MAX, LIMITS, validHook, removeRoot, validateSettings, type FieldErrors } from "../state/settings";
 
 interface Props {
@@ -88,6 +90,8 @@ export function SettingsScreen({ onSaved }: Props) {
   const [check, setCheck] = useState<CliCheck | null>(null);
   const [checking, setChecking] = useState(false);
   const [storage, setStorage] = useState<StorageArea[] | null>(null);
+  const [picked, setPicked] = useState<SectionId | null>(null);
+  const [open, setOpen] = useState(false);
   const [savedCliPath, setSavedCliPath] = useState("");
   const ids = {
     model: useId(), root: useId(), shellTimeout: useId(), rounds: useId(),
@@ -128,7 +132,12 @@ export function SettingsScreen({ onSaved }: Props) {
     setFieldErrors(errs);
     setSaveError(null);
     setSaved(false);
-    if (Object.keys(errs).length > 0) return;
+    if (Object.keys(errs).length > 0) {
+      // The refused field may be in a section that is not on screen: show that one.
+      const first = sectionOfError(Object.keys(errs));
+      if (first) { setPicked(first); setOpen(true); }
+      return;
+    }
     setSaving(true);
     try {
       const s = await settingsSave(draft);
@@ -162,13 +171,44 @@ export function SettingsScreen({ onSaved }: Props) {
   const showFpt = fpt || fieldErrors.fptBaseUrl !== undefined || fieldErrors.fptModel !== undefined;
   const noKey = !cli && secrets !== null && !(fpt ? secrets.fptKey : secrets.anthropicKey)?.present;
   const firstRun = noKey || draft.allowedRoots.length === 0;
+  // Until one is picked, the section that a new user has to fill in first (or the model).
+  const active: SectionId = picked ?? (noKey ? "secrets" : draft.allowedRoots.length === 0 ? "workspace" : "model");
+  const withErrors = sectionsWithErrors(Object.keys(fieldErrors));
 
   return (
-    <section className="screen" aria-labelledby="settings-title">
+    <section className="screen screen-fixed" aria-labelledby="settings-title">
       <header className="screen-head"><h1 id="settings-title">{t("settings.title")}</h1></header>
       {firstRun && <p className="notice" role="status">{t("settings.firstRun", { provider: t(`settings.provider.${fpt ? "fpt" : "anthropic"}`) })}</p>}
 
-      <fieldset>
+      <MasterDetail
+        open={open} onBack={() => setOpen(false)} backLabel={t("settings.nav.back")}
+        listLabel={t("settings.nav.label")} detailLabel={t("settings.nav.pane")} detailKey={active}
+        list={
+          <>
+            {SETTINGS_GROUPS.map((g) => (
+              <section key={g.title} className="settings-group" aria-label={t(g.title)}>
+                <h2>{t(g.title)}</h2>
+                <ul className="list">
+                  {g.sections.filter((id) => id !== "storage" || storage !== null).map((id) => (
+                    <li key={id}>
+                      <button type="button" className="list-item" aria-current={active === id ? "true" : undefined}
+                        onClick={() => { setPicked(id); setOpen(true); }}>
+                        <span className="settings-nav-top">
+                          <strong>{t(`settings.nav.${id}` as ViKey)}</strong>
+                          {withErrors.has(id) && <span className="chip chip-invalid">{t("settings.nav.hasError")}</span>}
+                        </span>
+                        <span className="muted">{sectionSummary(id, draft, secrets, storage)}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ))}
+          </>
+        }
+        detail={
+          <>
+      <fieldset hidden={active !== "secrets"}>
         <legend>{t("settings.section.secrets")}</legend>
         <p className="muted">{t("settings.apiKeyHint")}</p>
         <p className="muted">{t("settings.apiKeyOnlyApi")}</p>
@@ -182,7 +222,7 @@ export function SettingsScreen({ onSaved }: Props) {
       </fieldset>
 
       <form id={ids.form} ref={formRef} className="form" onSubmit={(e) => { e.preventDefault(); void save(); }} noValidate>
-        <fieldset>
+        <fieldset hidden={active !== "backend"}>
           <legend>{t("settings.section.backend")}</legend>
           <div role="radiogroup" aria-label={t("settings.backend.legend")} className="field">
             {(["api", "claudeCode"] as Backend[]).map((b) => (
@@ -224,7 +264,7 @@ export function SettingsScreen({ onSaved }: Props) {
           )}
         </fieldset>
 
-        <fieldset>
+        <fieldset hidden={active !== "model"}>
           <legend>{t("settings.section.claude")}</legend>
           <Field id={ids.provider} label={t("settings.provider")}>
             <select id={ids.provider} value={fpt ? "fpt" : "anthropic"} aria-describedby={`${ids.provider}-hint`}
@@ -261,7 +301,7 @@ export function SettingsScreen({ onSaved }: Props) {
           </Field>
         </fieldset>
 
-        <fieldset>
+        <fieldset hidden={active !== "workspace"}>
           <legend>{t("settings.section.workspace")}</legend>
           <div className="field">
             <span id={`${ids.root}-label`} className="label">{t("settings.allowedRoots")}</span>
@@ -294,7 +334,7 @@ export function SettingsScreen({ onSaved }: Props) {
           </div>
         </fieldset>
 
-        <fieldset>
+        <fieldset hidden={active !== "tools"}>
           <legend>{t("settings.section.tools")}</legend>
           <div className="field">
             <label className="check">
@@ -349,7 +389,7 @@ export function SettingsScreen({ onSaved }: Props) {
           </Field>
         </fieldset>
 
-        <fieldset data-testid="hooks-section">
+        <fieldset data-testid="hooks-section" hidden={active !== "hooks"}>
           <legend>{t("settings.section.hooks")}</legend>
           <p className="muted">{t("settings.hooks.note")}</p>
           <p className="muted">{t("settings.hooks.how")}</p>
@@ -391,7 +431,7 @@ export function SettingsScreen({ onSaved }: Props) {
           <button type="button" className="btn" disabled={draft.hooks.length >= HOOKS_MAX} onClick={() => setDraft(addHook(draft))}>{t("settings.hooks.add")}</button>
         </fieldset>
 
-        <fieldset>
+        <fieldset hidden={active !== "sandbox"}>
           <legend>{t("settings.section.sandbox")}</legend>
           <div className="field">
             <label className="check">
@@ -437,7 +477,7 @@ export function SettingsScreen({ onSaved }: Props) {
         </fieldset>
 
         {storage && (
-          <fieldset>
+          <fieldset hidden={active !== "storage"}>
             <legend>{t("settings.section.storage")}</legend>
             <p className="muted">{t("settings.storage.hint")}</p>
             <ul className="storage-list">
@@ -454,7 +494,7 @@ export function SettingsScreen({ onSaved }: Props) {
           </fieldset>
         )}
 
-        <fieldset>
+        <fieldset hidden={active !== "memory"}>
           <legend>{t("settings.section.memory")}</legend>
           <div className="field">
             <label className="check">
@@ -470,7 +510,7 @@ export function SettingsScreen({ onSaved }: Props) {
           </div>
         </fieldset>
 
-        <fieldset>
+        <fieldset hidden={active !== "tasks"}>
           <legend>{t("settings.section.tasks")}</legend>
           <div className="field">
             <label className="check">
@@ -491,7 +531,7 @@ export function SettingsScreen({ onSaved }: Props) {
           </div>
         </fieldset>
 
-        <fieldset>
+        <fieldset hidden={active !== "network"}>
           <legend>{t("settings.section.network")}</legend>
           <Field id={ids.ct} label={t("settings.connectTimeout")} error={fieldErrors.connectTimeoutSecs}>
             <input id={ids.ct} type="number" min={1} value={numValue(draft.connectTimeoutSecs)}
@@ -503,7 +543,7 @@ export function SettingsScreen({ onSaved }: Props) {
           </Field>
         </fieldset>
 
-        <fieldset>
+        <fieldset hidden={active !== "appearance"}>
           <legend>{t("settings.section.appearance")}</legend>
           <Field id={ids.theme} label={t("settings.theme")}>
             <select id={ids.theme} value={draft.theme} onChange={(e) => set("theme", e.target.value as Theme)}>
@@ -512,6 +552,9 @@ export function SettingsScreen({ onSaved }: Props) {
           </Field>
         </fieldset>
       </form>
+          </>
+        }
+      />
 
       {/* Outside the form, so that it stays in view from the first section on. */}
       <div className="sticky-foot">

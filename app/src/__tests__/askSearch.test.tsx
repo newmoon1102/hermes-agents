@@ -9,6 +9,7 @@ import { SettingsScreen } from "../screens/SettingsScreen";
 import { agentReducer, initialAgentState, isRunning, type AgentAction, type AgentState, type PendingQuestion, type ToolItem } from "../state/agent";
 import { defaultSettings } from "../test/fixtures";
 import { installIpc } from "../test/ipc";
+import { pickSection } from "../test/settings";
 
 const R = "run-1";
 const run = (actions: AgentAction[], from: AgentState = initialAgentState) => actions.reduce(agentReducer, from);
@@ -198,6 +199,7 @@ describe("Settings: Brave key and web search", () => {
   it("Brave key field is write-only: password input, empty after saving, value not re-displayed", async () => {
     const h = ipc();
     render(<SettingsScreen onSaved={() => undefined} />);
+    await pickSection("Khóa bí mật");
     const input = await screen.findByLabelText("Khóa API Brave Search (chỉ ghi)");
     expect(input).toHaveAttribute("type", "password");
     fireEvent.change(input, { target: { value: "BSA-secret" } });
@@ -255,6 +257,7 @@ describe("Settings: GitHub MCP", () => {
   it("the token field is write-only and goes to its own slot", async () => {
     const h = ipc();
     render(<SettingsScreen onSaved={() => undefined} />);
+    await pickSection("Khóa bí mật");
     const input = await screen.findByLabelText("Token GitHub (chỉ ghi)");
     expect(input).toHaveAttribute("type", "password");
     fireEvent.change(input, { target: { value: "ghp_secret" } });

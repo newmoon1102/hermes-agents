@@ -9,6 +9,7 @@ import { validateSettings } from "../state/settings";
 import { toDraft, validateTask } from "../state/tasks";
 import { defaultSettings, task } from "../test/fixtures";
 import { installIpc } from "../test/ipc";
+import { pickSection } from "../test/settings";
 
 const none: SecretSlot = { present: false, storage: "none" };
 const stored: SecretSlot = { present: true, storage: "keychain" };
@@ -79,6 +80,7 @@ describe("FPT provider: Settings", () => {
     fireEvent.change(select, { target: { value: "fpt" } });
     expect(screen.getByText(/nhập khóa API FPT Smart Cloud/)).toBeInTheDocument();
     expect(select).toHaveAccessibleDescription(/Claude Code CLI bỏ qua/);
+    await pickSection("Mô hình");
     const notes = screen.getByRole("list", { name: /Cần biết khi dùng FPT/ });
     expect(notes).toHaveTextContent(/nội dung file agent đọc và kết quả công cụ được gửi tới FPT.*chưa được kiểm chứng.*Không có bộ nhớ đệm/);
     // One model field for every provider: its value and suggestions follow the provider.
@@ -103,6 +105,7 @@ describe("FPT provider: Settings", () => {
 
   it.each(["button", "Enter"])("stores the key with the %s without saving the settings, never shows it again, and clears it", async (how) => {
     const { ipc } = await open(fpt());
+    await pickSection("Khóa bí mật");
     const input = screen.getByLabelText(KEY);
     expect(input).toHaveAttribute("type", "password");
     await waitFor(() => expect(input).toHaveAccessibleDescription(/Chưa có/));
