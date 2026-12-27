@@ -235,7 +235,9 @@ pub enum ScheduleStatus { Ok, Error }
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
 pub struct Schedule { pub id: String, pub name: String, pub prompt: String, pub kind: ScheduleKind, pub every_minutes: Option<u32>,
   pub daily_at: Option<String>, pub enabled: bool, pub last_run_at: Option<String>, pub next_run_at: Option<String>,
-  pub last_status: Option<ScheduleStatus>, pub last_error: Option<String> }
+  pub last_status: Option<ScheduleStatus>, pub last_error: Option<String>,
+  /// "Deleted" by the user: kept in the database (the app never deletes data) but not listed and never run.
+  #[serde(default)] pub archived: bool }
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
 pub struct ScheduleInput { pub id: Option<String>, pub name: String, pub prompt: String, pub kind: ScheduleKind,
   pub every_minutes: Option<u32>, pub daily_at: Option<String>, pub enabled: bool }

@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from "react";
-import { scheduleRunNow, scheduleRunRead, scheduleRuns, scheduleSave, schedulesList } from "../api/commands";
+import { scheduleArchive, scheduleRunNow, scheduleRunRead, scheduleRuns, scheduleSave, schedulesList } from "../api/commands";
 import type { CommandError, Schedule, ScheduleInput, ScheduleKind } from "../api/types";
 import { AsyncView } from "../components/AsyncView";
 import { EmptyState } from "../components/EmptyState";
@@ -184,6 +184,24 @@ export function SchedulesScreen() {
     }
   };
 
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const [deleted, setDeleted] = useState<string | null>(null);
+  const remove = async (s: Schedule) => {
+    setError(null); setNotice(false); setDeleted(null);
+    try {
+      await scheduleArchive(s.id);
+      setDeleting(null);
+      setDeleted(s.name);
+      // What was open for the deleted schedule closes.
+      if (editing !== null && editing !== "new" && editing.id === s.id) { setEditing(null); setOpen(false); }
+      if (runsFor?.id === s.id) { setRunsFor(null); setOpen(false); }
+      load.reload();
+    } catch (e) {
+      setDeleting(null);
+      setError(toCommandError(e));
+    }
+  };
+
   const edit = (s: Schedule | "new") => {
     // A form that was saved is done: the next "new" starts empty.
     if (s === "new" && newSaved.current) { newSaved.current = false; setNewId((n) => n + 1); }
@@ -197,6 +215,7 @@ export function SchedulesScreen() {
     <section className="screen screen-fixed" aria-labelledby="schedules-title">
       <header className="screen-head"><h1 id="schedules-title">{t("schedules.title")}</h1></header>
       {notice && <p className="notice" role="status">{t("schedules.started")}</p>}
+      {deleted !== null && <p className="notice" role="status">{t("schedules.deleted", { n: deleted })}</p>}
       {error && <ErrorPanel error={error} />}
       <MasterDetail
         stack="always" bare={view === "runs"}
@@ -244,6 +263,18 @@ export function SchedulesScreen() {
                           <button type="button" className="btn" aria-label={`${t("common.edit")} ${s.name}`} onClick={() => edit(s)}>{t("common.edit")}</button>
                           <button type="button" className="btn" aria-label={`${t("schedules.runNow")} ${s.name}`} onClick={() => void runNow(s.id)}>{t("schedules.runNow")}</button>
                           <button type="button" className="btn" aria-label={`${t("schedules.viewRuns")} ${s.name}`} onClick={() => showRuns(s.id)}>{t("schedules.viewRuns")}</button>
+                          {deleting !== s.id && (
+                            <button type="button" className="btn btn-danger" aria-label={`${t("schedules.delete")} ${s.name}`} onClick={() => { setDeleting(s.id); setDeleted(null); }}>{t("schedules.delete")}</button>
+                          )}
+                        </div>
+                        <div className="lib-row-actions">
+                          {deleting === s.id && (
+                            <div role="group" aria-label={`${t("schedules.delete")} ${s.name}`} className="skill-delete-ask">
+                              <p>{t("schedules.deleteAsk", { n: s.name })}</p>
+                              <button type="button" className="btn btn-danger" onClick={() => void remove(s)}>{t("schedules.deleteYes")}</button>
+                              <button type="button" className="btn" autoFocus onClick={() => setDeleting(null)}>{t("schedules.deleteCancel")}</button>
+                            </div>
+                          )}
                         </div>
                       </td>
                     </tr>

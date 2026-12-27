@@ -12,6 +12,7 @@ const input = { id: null, name: "n", prompt: "p", kind: "interval", everyMinutes
 const task: TaskInput = { title: "t", request: "r", workspace: "/w", permission: "edit" };
 const table: [string, () => Promise<unknown>, string, Record<string, unknown> | undefined][] = [
   ["appInfo", () => api.appInfo(), "app_info", undefined],
+  ["scheduleArchive", () => api.scheduleArchive("s1"), "schedule_archive", { id: "s1" }],
   ["storageInfo", () => api.storageInfo(), "storage_info", undefined],
   ["settingsGet", () => api.settingsGet(), "settings_get", undefined],
   ["settingsSave", () => api.settingsSave(settings), "settings_save", { settings }],
@@ -64,11 +65,11 @@ const table: [string, () => Promise<unknown>, string, Record<string, unknown> | 
 ];
 
 describe("commands contract", () => {
-  it("covers_all_50_wrappers", () => {
+  it("covers_all_51_wrappers", () => {
     const wrappers = Object.keys(api).sort();
-    expect(table).toHaveLength(50);
+    expect(table).toHaveLength(51);
     expect(table.map((r) => r[0]).sort()).toEqual(wrappers);
-    expect(new Set(table.map((r) => r[2])).size).toBe(50);
+    expect(new Set(table.map((r) => r[2])).size).toBe(51);
   });
 
   it.each(table)("every_wrapper_invokes_expected_command: %s", async (_name, call, cmd, args) => {

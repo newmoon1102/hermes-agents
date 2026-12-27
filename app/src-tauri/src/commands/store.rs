@@ -129,6 +129,15 @@ pub async fn schedules_list(state: State<'_, AppState>) -> Result<Vec<Schedule>,
     state.schedules.list()
 }
 
+/// "Delete" of a schedule: it leaves the list and stops running; its data and run results stay in the database. Audit-logged.
+#[tauri::command]
+pub async fn schedule_archive(state: State<'_, AppState>, id: String) -> Result<(), CommandError> {
+    let s = state.schedules.archive(&id)?;
+    let path = state.sessions.db_path();
+    audit_user_edit(&state, &path, "archived", format!("schedule '{}' ({}) removed from the list and switched off (data kept)", s.name, s.id))?;
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn schedule_save(state: State<'_, AppState>, input: ScheduleInput) -> Result<Schedule, CommandError> {
     state.schedules.save(&input)
@@ -140,6 +149,9 @@ pub async fn schedule_save(state: State<'_, AppState>, input: ScheduleInput) -> 
 pub async fn schedule_run_now(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<AgentStarted, CommandError> {
     validate_schedule_id(&id)?;
     let s = state.schedules.get(&id)?;
+    if s.archived {
+        return Err(err(ErrorCode::ENotFound, "schedule not found"));
+    }
     let token = state.scheduler_gate.try_acquire().ok_or_else(|| err(ErrorCode::EBusy, "a scheduled run is already in progress"))?;
     let run = crate::scheduler::launch_scheduled(&app, &s)?; // the token is released if this fails
     let started = run.started.clone();

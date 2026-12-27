@@ -1,4 +1,4 @@
-// Typed invoke wrappers for the 50 Tauri commands (T1 contract section 3).
+// Typed invoke wrappers for the 51 Tauri commands (T1 contract section 3).
 // JS arg keys are camelCase; Tauri maps them to snake_case Rust parameters.
 import { invoke } from "@tauri-apps/api/core";
 import type {
@@ -59,6 +59,8 @@ export const skillImport = (fileName: string, dataBase64: string, overwrite: boo
   invoke<SkillImportReport>("skill_import", { fileName, dataBase64, overwrite, dryRun });
 
 export const schedulesList = (): Promise<Schedule[]> => invoke<Schedule[]>("schedules_list");
+/** "Delete": the schedule leaves the list and stops running; its data and run results are kept. */
+export const scheduleArchive = (id: string): Promise<void> => invoke<void>("schedule_archive", { id });
 export const scheduleSave = (input: ScheduleInput): Promise<Schedule> =>
   invoke<Schedule>("schedule_save", { input });
 export const scheduleRunNow = (id: string): Promise<AgentStarted> =>
