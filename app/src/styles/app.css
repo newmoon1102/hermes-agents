@@ -227,3 +227,7 @@ main > .screen > .sticky-foot { bottom: -1rem; margin: 0 -6px -1rem; padding: 0.
 .inbox-clear { padding: 1.2rem 0.4rem; text-align: center; }
 .inbox-from { margin: 0 0 0.2rem; font-size: 0.85rem; }
 .chip-rejected, .chip-undone { color: var(--muted); }
+.settings-group + .settings-group { margin-top: 0.9rem; }
+.settings-group h2 { font-size: 0.8rem; margin: 0 0 0.3rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.settings-nav-top { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }
+.settings-nav-top .chip { margin-left: 0; }

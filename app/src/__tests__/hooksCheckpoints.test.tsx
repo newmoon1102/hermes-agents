@@ -6,6 +6,7 @@ import { SettingsScreen } from "../screens/SettingsScreen";
 import { addHook, validHook, validateSettings } from "../state/settings";
 import { defaultSettings } from "../test/fixtures";
 import { installIpc } from "../test/ipc";
+import { pickSection } from "../test/settings";
 
 const view = (over: CheckpointView["states"] = []): CheckpointView => ({
   checkpoint: {
@@ -39,6 +40,7 @@ describe("hooks in settings", () => {
       return null;
     });
     render(<SettingsScreen onSaved={() => undefined} />);
+    await pickSection("Hooks");
     const section = await screen.findByTestId("hooks-section");
     expect(within(section).getByText("Chưa có hook nào.")).toBeInTheDocument();
     fireEvent.click(within(section).getByRole("button", { name: "Thêm hook" }));
@@ -54,6 +56,7 @@ describe("hooks in settings", () => {
   it("does not save a hook without a command", async () => {
     const h = installIpc((cmd) => (cmd === "settings_get" ? defaultSettings() : cmd === "secret_status" ? { anthropicKey: { present: true, storage: "env" }, braveKey: { present: false, storage: "none" } } : null));
     render(<SettingsScreen onSaved={() => undefined} />);
+    await pickSection("Hooks");
     const section = await screen.findByTestId("hooks-section");
     fireEvent.click(within(section).getByRole("button", { name: "Thêm hook" }));
     fireEvent.click(screen.getByRole("button", { name: "Lưu cài đặt" }));
