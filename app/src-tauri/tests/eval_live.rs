@@ -4,11 +4,11 @@
 //!
 //! Optional: ATHENA_EVAL_CASES (case file, default ../eval/cases.json), ATHENA_EVAL_MODEL, ATHENA_EVAL_ONLY (a
 //! comma-separated list of case ids), ATHENA_EVAL_REPEAT (runs per case, default 1; use 3 to see flaky cases),
-//! ATHENA_EVAL_OUT (JSON report, default ../eval/last-report.json). The key is read from the environment only and is
+//! ATHENA_EVAL_OUT (JSON report, default ../eval/last-report.json; the score card is written next to it as .md). The key is read from the environment only and is
 //! never printed or written.
 
 use hermes_companion_lib::anthropic::AnthropicConfig;
-use hermes_companion_lib::eval::{load_cases, run_case, table};
+use hermes_companion_lib::eval::{load_cases, load_categories, report_md, run_case, table};
 use hermes_companion_lib::settings::default_settings;
 
 #[tokio::test]
@@ -34,6 +34,9 @@ async fn live_accuracy_eval() {
     println!("\n{}", table(&results));
     let out = std::env::var("ATHENA_EVAL_OUT").unwrap_or_else(|_| "../eval/last-report.json".into());
     std::fs::write(&out, serde_json::to_vec_pretty(&results).unwrap()).expect("write report");
-    println!("report: {out}");
+    let md = std::path::Path::new(&out).with_extension("md");
+    let cats = load_categories(std::path::Path::new(&path)).expect("categories");
+    std::fs::write(&md, report_md(&model, &cats, &results)).expect("write score card");
+    println!("report: {out}\nscore card: {}", md.display());
     assert!(results.iter().all(|r| r.passed), "some cases failed: see the table above");
 }

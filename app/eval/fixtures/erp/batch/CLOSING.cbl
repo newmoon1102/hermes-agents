@@ -1,0 +1,13 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. CLOSING.
+       PROCEDURE DIVISION.
+       MAIN-PROC.
+           PERFORM READ-ORDERS.
+           PERFORM CALC-TOTAL.
+           STOP RUN.
+       READ-ORDERS.
+           DISPLAY 'READ'.
+       CALC-TOTAL.
+           PERFORM ROUND-AMOUNT.
+       ROUND-AMOUNT.
+           DISPLAY 'ROUND'.

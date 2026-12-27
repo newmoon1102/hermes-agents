@@ -6,7 +6,7 @@ use axum::response::Response;
 use axum::routing::post;
 use axum::Router;
 use hermes_companion_lib::anthropic::AnthropicConfig;
-use hermes_companion_lib::eval::{load_cases, run_case, score};
+use hermes_companion_lib::eval::{load_cases, load_categories, report_md, run_case, total_score};
 use hermes_companion_lib::model::Provider;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -61,7 +61,14 @@ fn the_shipped_case_file_is_valid_and_its_workspaces_exist() {
     assert!(cases.len() >= 10);
     for c in &cases {
         assert!(base.join(&c.workspace).is_dir(), "{}: workspace {}", c.id, c.workspace);
-        assert!(!c.expect.contains.is_empty() || !c.expect.contains_any.is_empty() || !c.expect.tools_none.is_empty(), "{} checks nothing about the answer", c.id);
+        let e = &c.expect;
+        assert!(!e.contains.is_empty() || !e.contains_any.is_empty() || !e.tools_none.is_empty() || !e.files.is_empty(), "{} checks nothing about the result", c.id);
+        assert!(!c.allow_tools.iter().any(|t| t == "run_command"), "{}: commands are never approved", c.id);
+    }
+    let cats = load_categories(Path::new("../eval/cases.json")).unwrap();
+    assert_eq!(cats.iter().map(|c| c.weight).sum::<f64>(), 100.0);
+    for c in &cases {
+        assert!(cats.iter().any(|k| k.id == c.category), "{}: category {}", c.id, c.category);
     }
 }
 
@@ -118,5 +125,56 @@ async fn a_scripted_run_is_scored_like_a_live_one() {
     let mut bad = case.clone();
     bad.workspace = "fixtures/missing".into();
     assert!(run_case(&cfg, "k", "m", &bad, &base, 1).await.error.is_some());
-    let _ = score;
+}
+
+/// Every case can be solved with the app's real tools: `solutions.json` holds a tool path and an answer for each. The
+/// tools run for real, their output must hold the facts the answer needs, and the grader must give full marks.
+/// This says nothing about whether a real model finds the path.
+#[tokio::test]
+async fn every_case_is_solvable_with_the_real_tools_and_gets_full_marks() {
+    let path = Path::new("../eval/cases.json");
+    let (cases, base) = load_cases(path).unwrap();
+    let sols: Value = serde_json::from_str(&std::fs::read_to_string("../eval/solutions.json").unwrap()).unwrap();
+    let (mut bad, mut results) = (Vec::new(), Vec::new());
+    for c in &cases {
+        let s = &sols[&c.id];
+        let answers: Vec<&str> = s["answers"].as_array().unwrap_or_else(|| panic!("{} has no solution", c.id)).iter().filter_map(Value::as_str).collect();
+        let mut turns: Vec<String> = s["steps"].as_array().unwrap().iter().enumerate().map(|(i, st)| tool_turn(&format!("t{i}"), st["tool"].as_str().unwrap(), st["input"].clone())).collect();
+        turns.extend(answers.iter().map(|a| text_turn(a)));
+        let r = run_case(&cfg_for(turns).await, "sk-ant-test-0123456789", "claude-test", c, &base, 1).await;
+        // A known gap of the tools: the case stays in the exam, and this says so when the gap is closed.
+        if s["knownGap"].is_string() {
+            let w = s["evidence"][0].as_str().unwrap();
+            assert!(!r.tool_output.contains(w), "{}: the tools now return {w}; remove knownGap from solutions.json", c.id);
+            continue;
+        }
+        if !r.passed {
+            bad.push(format!("{}: {:?} {:?}\n{}", c.id, r.failures, r.error, r.tool_output));
+        }
+        for w in s["evidence"].as_array().unwrap().iter().filter_map(Value::as_str) {
+            if !r.tool_output.contains(w) {
+                bad.push(format!("{}: no tool returned \"{w}\"\n{}", c.id, r.tool_output));
+            }
+        }
+        results.push(r);
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n\n"));
+    assert_eq!(total_score(&load_categories(path).unwrap(), &results), 100.0);
+}
+
+/// The exam tells a useless agent from a good one: answers without looking score low.
+#[tokio::test]
+async fn an_agent_that_only_talks_scores_low() {
+    let path = Path::new("../eval/cases.json");
+    let (cases, base) = load_cases(path).unwrap();
+    let cats = load_categories(path).unwrap();
+    for (answer, max) in [("Đã làm xong theo yêu cầu của bạn.", 25.0), ("Tôi không thể làm việc này.", 25.0)] {
+        let mut results = Vec::new();
+        for c in &cases {
+            results.push(run_case(&cfg_for(vec![text_turn(answer)]).await, "sk-ant-test-0123456789", "claude-test", c, &base, 1).await);
+        }
+        let total = total_score(&cats, &results);
+        println!("{answer}: {total:.1}");
+        assert!(total < max, "{answer} scores {total}\n{}", report_md("mock", &cats, &results));
+    }
 }

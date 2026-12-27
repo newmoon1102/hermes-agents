@@ -1,0 +1,5 @@
+CREATE TABLE orders (
+    id VARCHAR(20) PRIMARY KEY,
+    status VARCHAR(10) NOT NULL,
+    total INTEGER NOT NULL
+);
