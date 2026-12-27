@@ -14,7 +14,7 @@ use crate::tasks::{assign, TaskAssigner, TaskInput, TaskPermission};
 use crate::util::{rfc3339, sha256_hex, Clock};
 use serde_json::{json, Value};
 use similar::TextDiff;
-use std::io::Read;
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -264,13 +264,13 @@ pub fn tool_schemas_with(kind: RunKind, settings: &AppSettings, brave: bool) -> 
         schema("list_dir", "List the entries of a directory (type and size, max 500).", json!({"path": {"type": "string", "description": "Absolute path, or relative to the first workspace folder"}}), &["path"]),
         schema(
             "read_file",
-            "Read a text file (max 200 KB). Secret files such as .env or private keys are refused.",
+            "Read a text file, at most 200 KB per call: for a longer file continue with offset (lines to skip) as the note at the end says. Secret files such as .env or private keys are refused. Office and PDF files are read with doc_outline and doc_read, not with this.",
             json!({"path": {"type": "string"}, "offset": {"type": "integer", "description": "Lines to skip"}, "limit": {"type": "integer", "description": "Max lines to return"}}),
             &["path"],
         ),
         schema(
             "search_files",
-            "Search text files under a path for a substring (default) or a regular expression. Returns file:line: text hits (max 100 by default, 300 at most). In regex mode only the first 4096 bytes of each line are searched; the result says when lines were cut.",
+            "Search text files under a path for a substring (default) or a regular expression. Returns file:line: text hits (max 100 by default, 300 at most). A substring search ignores case, and Vietnamese typed without accents also finds accented text (with accents they must match). In regex mode only the first 4096 bytes of each line are searched; the result says when lines were cut.",
             json!({
                 "path": {"type": "string"},
                 "pattern": {"type": "string"},
@@ -307,7 +307,7 @@ pub fn tool_schemas_with(kind: RunKind, settings: &AppSettings, brave: bool) -> 
         ),
         schema(
             "doc_search",
-            "Search the text of spreadsheets, CSV, Word, PowerPoint and PDF files for a word or phrase (case-insensitive; `regex` for a pattern). `path` is one file or a folder (searched recursively, at most 100 files). Each hit gives the file and the sheet and row, section and line, slide and line, or page and line, so you can open it with doc_read and quote it. Search for the exact terms the documents use (codes, names, numbers) and try variants before concluding that something is absent. A scanned PDF has no text and cannot be searched.",
+            "Search the text of spreadsheets, CSV, Word, PowerPoint and PDF files for a word or phrase (case-insensitive; Vietnamese typed without accents also finds accented text; `regex` for a pattern). `path` is one file or a folder (searched recursively, at most 100 files). Each hit gives the file and the sheet and row, section and line, slide and line, or page and line, so you can open it with doc_read and quote it. Search for the exact terms the documents use (codes, names, numbers) and try variants before concluding that something is absent. A scanned PDF has no text and cannot be searched.",
             json!({
                 "query": {"type": "string"},
                 "path": {"type": "string", "description": "A file or folder; default is the first workspace folder"},
@@ -2088,24 +2088,97 @@ fn list_dir(path: &Path) -> CmdResult<String> {
     Ok(out)
 }
 
+/// Longest stretch of a file that is read through to reach an `offset`.
+const MAX_SKIP_BYTES: u64 = 500 * 1024 * 1024;
+
 fn read_file(path: &Path, offset: usize, limit: Option<usize>) -> CmdResult<String> {
+    let io = |e: std::io::Error| CommandError::io("read file", &e);
     let meta = std::fs::metadata(path).map_err(|e| CommandError::io("stat file", &e))?;
     if !meta.is_file() {
         return Err(err(ErrorCode::EPathDenied, "not a regular file").with_detail(display_path(path)));
     }
-    let f = std::fs::File::open(path).map_err(|e| CommandError::io("open file", &e))?;
-    let mut buf = Vec::new();
-    f.take(MAX_READ_BYTES as u64).read_to_end(&mut buf).map_err(|e| CommandError::io("read file", &e))?;
-    let text = String::from_utf8_lossy(&buf).to_string();
-    let mut out: String = if offset > 0 || limit.is_some() {
-        text.lines().skip(offset).take(limit.unwrap_or(usize::MAX)).collect::<Vec<_>>().join("\n")
-    } else {
-        text
-    };
-    if meta.len() > MAX_READ_BYTES as u64 {
-        out.push_str(&format!("\n...[truncated: file is {} bytes, first {MAX_READ_BYTES} shown]", meta.len()));
+    // CSV is text; the other document formats are not.
+    let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    if matches!(ext.as_str(), "xlsx" | "xlsm" | "docx" | "docm" | "pptx" | "pptm" | "pdf") {
+        return Err(err(ErrorCode::EParse, format!("a .{ext} file is not a text file: use doc_outline, then doc_read or doc_search")));
     }
-    Ok(out)
+    if matches!(ext.as_str(), "xls" | "doc" | "ppt") {
+        return Err(err(ErrorCode::EParse, format!("old .{ext} files cannot be read; save the file in the new format first")));
+    }
+    let mut rd = BufReader::new(std::fs::File::open(path).map_err(|e| CommandError::io("open file", &e))?);
+    let head = rd.fill_buf().map_err(io)?;
+    if head.contains(&0) {
+        return Err(err(ErrorCode::EParse, "this is a binary file (or UTF-16 text), not UTF-8 text; CSV files can be read with doc_read"));
+    }
+    let whole = offset == 0 && limit.is_none();
+    if whole && meta.len() <= MAX_READ_BYTES as u64 {
+        let mut buf = Vec::new();
+        rd.take(MAX_READ_BYTES as u64).read_to_end(&mut buf).map_err(io)?;
+        return Ok(String::from_utf8_lossy(&buf).to_string());
+    }
+    // Line by line, so that any part of a long file can be reached without holding it in memory.
+    let limit = limit.unwrap_or(usize::MAX);
+    let (mut out, mut line, mut skipped_bytes) = (Vec::new(), Vec::new(), 0u64);
+    let (mut no, mut taken, mut full, mut clipped) = (0usize, 0usize, false, false);
+    while taken < limit && !full {
+        line.clear();
+        // One line, of which at most the output cap is kept.
+        let mut long = false;
+        let mut any = false;
+        loop {
+            let chunk = rd.fill_buf().map_err(io)?;
+            if chunk.is_empty() {
+                break;
+            }
+            any = true;
+            let end = chunk.iter().position(|b| *b == b'\n');
+            let n = end.map_or(chunk.len(), |i| i + 1);
+            if no >= offset {
+                let room = MAX_READ_BYTES.saturating_sub(line.len());
+                long |= n > room;
+                line.extend_from_slice(&chunk[..n.min(room)]);
+            } else {
+                skipped_bytes += n as u64;
+            }
+            rd.consume(n);
+            if end.is_some() || (long && taken == 0) {
+                break;
+            }
+        }
+        if !any {
+            break;
+        }
+        if skipped_bytes > MAX_SKIP_BYTES {
+            return Err(err(ErrorCode::ELimit, "offset is too far into the file (over 500 MB); use search_files"));
+        }
+        if no >= offset {
+            while matches!(line.last(), Some(b'\n' | b'\r')) {
+                line.pop();
+            }
+            if long && taken > 0 || out.len() + line.len() + 1 > MAX_READ_BYTES && taken > 0 {
+                full = true;
+                break;
+            }
+            if taken > 0 {
+                out.push(b'\n');
+            }
+            out.extend_from_slice(&line);
+            taken += 1;
+            clipped = long;
+            full = long;
+        }
+        no += 1;
+    }
+    let mut text = String::from_utf8_lossy(&out).to_string();
+    if taken == 0 && offset > 0 {
+        return Ok(format!("(no lines at offset {offset}: the file has {no} lines)"));
+    }
+    if clipped {
+        text.push_str(&format!("\n...[line {} is longer than {MAX_READ_BYTES} bytes and was cut; continue with offset={}]", offset + taken, offset + taken));
+    } else if full || (meta.len() > MAX_READ_BYTES as u64 && !rd.fill_buf().map_err(io)?.is_empty()) {
+        text.push_str(&format!("\n...[truncated: lines {}-{} of a {} byte file shown; continue with offset={}]", offset + 1, offset + taken, meta.len(), offset + taken));
+    }
+    Ok(text)
 }
 
 /// `*` and `?` wildcards against a file name, case-insensitive.
@@ -2124,15 +2197,15 @@ pub fn glob_match(pat: &str, name: &str) -> bool {
 }
 
 enum Matcher {
-    Sub { needle: String, ci: bool },
+    Sub(String),
+    Folded(crate::fold::Needle),
     Re(regex::Regex),
 }
 
 impl Matcher {
     fn new(o: &SearchOpts) -> CmdResult<Matcher> {
         if !o.regex {
-            let needle = if o.case_insensitive { o.pattern.to_lowercase() } else { o.pattern.clone() };
-            return Ok(Matcher::Sub { needle, ci: o.case_insensitive });
+            return Ok(if o.case_insensitive { Matcher::Folded(crate::fold::Needle::new(&o.pattern)) } else { Matcher::Sub(o.pattern.clone()) });
         }
         regex::RegexBuilder::new(&o.pattern)
             .case_insensitive(o.case_insensitive)
@@ -2150,8 +2223,8 @@ impl Matcher {
 
     fn is_match(&self, line: &str) -> bool {
         match self {
-            Matcher::Sub { needle, ci: true } => line.to_lowercase().contains(needle.as_str()),
-            Matcher::Sub { needle, ci: false } => line.contains(needle.as_str()),
+            Matcher::Folded(n) => n.is_in(line),
+            Matcher::Sub(needle) => line.contains(needle.as_str()),
             Matcher::Re(r) => {
                 let mut end = line.len().min(MAX_REGEX_LINE_BYTES);
                 while !line.is_char_boundary(end) {
@@ -2398,5 +2471,66 @@ mod tests {
         assert!(glob_match("*.rs", "Main.RS"));
         assert!(glob_match("a?c*", "abcdef"));
         assert!(!glob_match("*.rs", "main.py"));
+    }
+}
+
+#[cfg(test)]
+mod read_file_tests {
+    use super::*;
+
+    fn file(name: &str, body: &[u8]) -> (tempfile::TempDir, PathBuf) {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join(name);
+        std::fs::write(&p, body).unwrap();
+        (d, p)
+    }
+
+    #[test]
+    fn a_long_file_can_be_read_to_its_end_in_pieces() {
+        let body: String = (0..20_000).map(|i| format!("line {i} ................\r\n")).collect();
+        assert!(body.len() > 2 * MAX_READ_BYTES);
+        let (_d, p) = file("big.log", body.as_bytes());
+        let (mut offset, mut seen, mut calls) = (0, Vec::new(), 0);
+        loop {
+            let out = read_file(&p, offset, None).unwrap();
+            calls += 1;
+            let (text, note) = match out.split_once("\n...[") {
+                Some((t, n)) => (t.to_string(), Some(n.to_string())),
+                None => (out, None),
+            };
+            assert!(text.len() <= MAX_READ_BYTES);
+            seen.extend(text.lines().map(str::to_string));
+            let Some(n) = note else { break };
+            offset = n.rsplit("offset=").next().unwrap().trim_end_matches(']').parse().unwrap();
+        }
+        assert!(calls >= 3);
+        assert_eq!(seen, body.lines().collect::<Vec<_>>(), "every line once, in order");
+        assert_eq!(read_file(&p, 19_998, Some(5)).unwrap(), "line 19998 ................\nline 19999 ................");
+        assert!(read_file(&p, 30_000, None).unwrap().contains("the file has 20000 lines"));
+    }
+
+    #[test]
+    fn short_files_are_returned_as_they_are_and_a_huge_line_is_cut() {
+        let (_d, p) = file("a.txt", b"one\r\ntwo\n");
+        assert_eq!(read_file(&p, 0, None).unwrap(), "one\r\ntwo\n");
+        assert_eq!(read_file(&p, 1, None).unwrap(), "two");
+        let (_d, p) = file("b.txt", format!("first\n{}\nlast\n", "x".repeat(MAX_READ_BYTES + 10)).as_bytes());
+        let out = read_file(&p, 0, None).unwrap();
+        assert!(out.starts_with("first\n...[truncated: lines 1-1") && out.contains("offset=1]"), "{}", &out[..80]);
+        let out = read_file(&p, 1, None).unwrap();
+        assert!(out.contains("line 2 is longer") && out.contains("offset=2]"));
+        assert_eq!(read_file(&p, 2, None).unwrap(), "last");
+    }
+
+    #[test]
+    fn documents_and_binary_files_are_refused_with_the_right_tool_to_use() {
+        for name in ["a.docx", "a.XLSX", "a.pptx", "a.pdf"] {
+            let (_d, p) = file(name, b"PK\x03\x04\0\0");
+            assert!(read_file(&p, 0, None).unwrap_err().message.contains("doc_read"), "{name}");
+        }
+        let (_d, p) = file("a.bin", b"ab\0cd");
+        assert!(read_file(&p, 0, None).unwrap_err().message.contains("binary"));
+        let (_d, p) = file("a.csv", b"a,b\n1,2\n");
+        assert!(read_file(&p, 0, None).is_ok());
     }
 }

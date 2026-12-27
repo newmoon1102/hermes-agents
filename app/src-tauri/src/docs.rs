@@ -31,7 +31,7 @@ const MAX_PDF_PAGES: usize = 2000;
 const CELL_CLIP: usize = 300;
 /// A cache entry larger than this is not written (the file is simply read again next time).
 const MAX_CACHE_BYTES: usize = 30 * 1024 * 1024;
-const CACHE_VERSION: u32 = 2;
+const CACHE_VERSION: u32 = 3;
 const MAX_MERGES: usize = 20_000;
 const MAX_MERGED_CELLS: usize = 1_000_000;
 
@@ -746,10 +746,13 @@ fn decode_text(bytes: &[u8]) -> (String, Option<String>) {
     }
     match std::str::from_utf8(bytes) {
         Ok(t) => (t.to_string(), None),
-        Err(_) => (
-            encoding_rs::SHIFT_JIS.decode_without_bom_handling(bytes).0.into_owned(),
-            Some("the file is not valid UTF-8; it was decoded as Shift_JIS (common for Japanese files): if characters look wrong, say so".to_string()),
-        ),
+        Err(_) => {
+            let (japanese, bad) = encoding_rs::SHIFT_JIS.decode_without_bom_handling(bytes);
+            match crate::fold::decode_windows_1258(bytes, !bad) {
+                Some(t) => (t, Some("the file is not valid UTF-8; it was decoded as Windows-1258 (Vietnamese): if characters look wrong, say so".to_string())),
+                None => (japanese.into_owned(), Some("the file is not valid UTF-8; it was decoded as Shift_JIS (common for Japanese files): if characters look wrong, say so".to_string())),
+            }
+        }
     }
 }
 
@@ -2084,7 +2087,7 @@ pub fn query(doc: &Document, q: &Query) -> CmdResult<String> {
 }
 
 pub enum Matcher {
-    Plain(String),
+    Plain(crate::fold::Needle),
     Pattern(regex::Regex),
 }
 
@@ -2097,13 +2100,13 @@ impl Matcher {
             let r = regex::RegexBuilder::new(query).case_insensitive(true).size_limit(1 << 20).build().map_err(|e| parse_err(format!("bad regular expression: {e}")))?;
             Ok(Matcher::Pattern(r))
         } else {
-            Ok(Matcher::Plain(query.to_lowercase()))
+            Ok(Matcher::Plain(crate::fold::Needle::new(query)))
         }
     }
 
     fn is_match(&self, line: &str) -> bool {
         match self {
-            Matcher::Plain(q) => line.to_lowercase().contains(q.as_str()),
+            Matcher::Plain(q) => q.is_in(line),
             Matcher::Pattern(r) => r.is_match(line),
         }
     }
