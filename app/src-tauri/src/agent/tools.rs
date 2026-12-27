@@ -290,13 +290,13 @@ pub fn tool_schemas_with(kind: RunKind, settings: &AppSettings, brave: bool) -> 
         ),
         schema(
             "doc_outline",
-            "Map of a document without reading its content: spreadsheet (.xlsx, .xlsm) sheets with row counts, columns and the first row (the header); CSV/TSV (one table, delimiter and encoding detected, Shift_JIS handled); Word (.docx) sections split at headings; PowerPoint (.pptx) slides with their first line; PDF pages with their first line and the pages that have no text. ALWAYS call this first for such a file, then doc_search or doc_read. Old .xls, .doc and .ppt must be saved as the new format first. Plain text and code: use read_file.",
+            "Map of a document without reading its content: spreadsheet (.xlsx, .xlsm) sheets with row counts, columns and the first row (the header); CSV/TSV (one table, delimiter and encoding detected, Shift_JIS handled); Word (.docx) sections split at headings, with headers/footers, footnotes, comments and chart figures as extra sections at the end; PowerPoint (.pptx) slides with their first line; PDF pages with their first line and the pages that have no text. ALWAYS call this first for such a file, then doc_search or doc_read. Old .xls, .doc and .ppt must be saved as the new format first. Plain text and code: use read_file.",
             json!({"path": {"type": "string"}}),
             &["path"],
         ),
         schema(
             "doc_read",
-            "Read a slice of a document. Spreadsheet/CSV: `unit` is the sheet name (or its number) and from/to are row numbers; rows come as `R<row> | col | col ...` from the first used column, with the header row repeated first. At most 300 rows per call: continue with from=<next row>. PDF: `unit` is a page or a range like 3-5 (at most 5 pages per call). Word: `unit` is a section number, name or range (at most 5 sections; # lines are headings, `| a | b |` lines are table rows). PowerPoint: `unit` is a slide number or range (at most 10; [notes] lines are speaker notes). Values are what the file stores: a formula shows its stored result. Quote the sheet, row, section, slide or page when you answer.",
+            "Read a slice of a document. Spreadsheet/CSV: `unit` is the sheet name (or its number) and from/to are row numbers; rows come as `R<row> | col | col ...` from the first used column, with the header row repeated first. At most 300 rows per call: continue with from=<next row>. PDF: `unit` is a page or a range like 3-5 (at most 5 pages per call). Word: `unit` is a section number, name or range (at most 5 sections; # lines are headings, `| a | b |` lines are table rows). PowerPoint: `unit` is a slide number or range (at most 10; [notes] lines are speaker notes, [chart] lines are the figures of a chart). Values are what the file stores: a formula shows its stored result. Quote the sheet, row, section, slide or page when you answer.",
             json!({
                 "path": {"type": "string"},
                 "unit": {"type": "string", "description": "Sheet name or number; PDF page, Word section or PowerPoint slide: a number, name or range (3-5). Optional when there is one sheet (or CSV)"},
@@ -318,7 +318,7 @@ pub fn tool_schemas_with(kind: RunKind, settings: &AppSettings, brave: bool) -> 
         ),
         schema(
             "sheet_query",
-            "Filter, count, sum, average, min/max or group the rows of ONE sheet of a spreadsheet or a CSV file, computed in code (exact; never add up numbers yourself). Columns are named by their header text (case-insensitive; a part of it works when unique) or by letter (A, B...). Examples: rows where Region = North and Qty > 4: where=[{column:\"Region\",op:\"eq\",value:\"North\"},{column:\"Qty\",op:\"gt\",value:4}]; total per customer: group_by=\"Customer\", aggregate=\"sum\", aggregate_column=\"Amount\". The answer says how many rows matched and which rows had no number to add. Without aggregate it lists matching rows (default 20, max 100). Use doc_outline first to see the sheets and the header row; values are as in doc_read (dates are ISO text).",
+            "Filter, count, sum, average, min/max or group the rows of ONE sheet of a spreadsheet or a CSV file, computed in code (exact; never add up numbers yourself). Columns are named by their header text (case-insensitive; a part of it works when unique) or by letter (A, B...). Examples: rows where Region = North and Qty > 4: where=[{column:\"Region\",op:\"eq\",value:\"North\"},{column:\"Qty\",op:\"gt\",value:4}]; total per customer: group_by=\"Customer\", aggregate=\"sum\", aggregate_column=\"Amount\". A value merged over several rows applies to each of them for conditions and grouping, and is added once. Rows labelled Total / Tổng cộng / 合計 are left out of aggregates unless include_total_rows. Amounts stored as text are read by their separators (1.200,50 or 1,200.50); pass on any warning about that to the user. The answer says how many rows matched and which rows had no number to add. Without aggregate it lists matching rows (default 20, max 100). Use doc_outline first to see the sheets and the header row; values are as in doc_read (dates are ISO text).",
             json!({
                 "path": {"type": "string"},
                 "sheet": {"type": "string", "description": "Sheet name or number; optional when the workbook has one sheet"},
@@ -330,6 +330,7 @@ pub fn tool_schemas_with(kind: RunKind, settings: &AppSettings, brave: bool) -> 
                 }, "required": ["column", "op"]}},
                 "select": {"type": "array", "items": {"type": "string"}, "description": "Columns to list (default: all)"},
                 "group_by": {"type": "string", "description": "Column to group by; gives one result per value"},
+                "include_total_rows": {"type": "boolean", "description": "Count rows labelled Total / Tổng cộng / 合計 in aggregates (left out by default)"},
                 "aggregate": {"type": "string", "enum": ["count", "sum", "avg", "min", "max"], "description": "Default count"},
                 "aggregate_column": {"type": "string", "description": "Needed for sum, avg, min, max"},
                 "limit": {"type": "integer", "description": "Rows to list, 1..100 (default 20)"}
