@@ -13,7 +13,7 @@ import { PlainText } from "../components/PlainText";
 import { errorText, t, toCommandError, type ViKey } from "../i18n/vi";
 import {
   approveDecision, approveLabelKey, backupNamePattern, blockSummary, canApproveStatus, canRejectStatus, findBlock,
-  historyItems, inboxItems, initialInbox, inboxReducer, isCurator, isOpenStatus, STATUS_FILTERS, type InboxItem, type StatusFilter,
+  historyItems, inboxItems, initialInbox, inboxReducer, isCurator, isOpenStatus, openCount, STATUS_FILTERS, type InboxItem, type StatusFilter,
 } from "../state/inbox";
 
 const STATUS_ICON: Record<string, string> = {
@@ -80,7 +80,7 @@ function BlockCard({ item, current, onSelect }: { item: InboxItem; current: bool
 
 type Tab = "open" | "history";
 
-export function InboxScreen() {
+export function InboxScreen({ onOpenCount }: { onOpenCount?: (n: number) => void } = {}) {
   const [state, dispatch] = useReducer(inboxReducer, initialInbox);
   const [listLoading, setListLoading] = useState(true);
   const [listError, setListError] = useState<CommandError | null>(null);
@@ -134,6 +134,11 @@ export function InboxScreen() {
   useEffect(() => {
     void loadList();
   }, [loadList]);
+
+  // The badge beside "Hộp đề xuất" in the sidebar follows what is listed here (after the first read, then each decision or import).
+  useEffect(() => {
+    if (!listLoading && !listError) onOpenCount?.(openCount(state.docs));
+  }, [state.docs, listLoading, listError, onOpenCount]);
 
   useEffect(() => {
     if (message !== null || error !== null) setOutcome((n) => n + 1);

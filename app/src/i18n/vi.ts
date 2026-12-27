@@ -9,6 +9,7 @@ export const vi = {
   "nav.label": "Điều hướng chính",
   "nav.chat": "Trò chuyện",
   "nav.tasks": "Giao việc",
+  "nav.inboxOpen": "{n} đề xuất cần xử lý",
   "nav.tasksWaiting": "{n} việc đang chờ bạn",
   "nav.sessions": "Phiên làm việc",
   "nav.memory": "Bộ nhớ",

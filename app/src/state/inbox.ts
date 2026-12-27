@@ -143,6 +143,9 @@ export function backupNamePattern(targetPath: string | null): string {
   return `${base}.bak.YYYYMMDD-HHMMSS`;
 }
 
+/** Proposals still waiting for a decision (pending, invalid, failed) according to the document summaries. */
+export const openCount = (docs: ProposalDocSummary[]): number => docs.reduce((n, d) => n + Math.max(0, d.total - d.done), 0);
+
 /** A proposal that still needs a decision: not yet approved, rejected or acknowledged. These are what the main view lists. */
 export const isOpenStatus = (s: BlockStatus) => s === "pending" || s === "invalid" || s === "failed";
 
