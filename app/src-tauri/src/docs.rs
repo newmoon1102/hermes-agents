@@ -16,7 +16,10 @@ use crate::model::ErrorCode;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::Reader;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+mod numbers;
+use numbers::{Number, Style};
 use std::io::{Cursor, Read};
 use std::path::Path;
 
@@ -28,7 +31,9 @@ const MAX_PDF_PAGES: usize = 2000;
 const CELL_CLIP: usize = 300;
 /// A cache entry larger than this is not written (the file is simply read again next time).
 const MAX_CACHE_BYTES: usize = 30 * 1024 * 1024;
-const CACHE_VERSION: u32 = 1;
+const CACHE_VERSION: u32 = 2;
+const MAX_MERGES: usize = 20_000;
+const MAX_MERGED_CELLS: usize = 1_000_000;
 
 pub const OUTLINE_CHARS: usize = 8_000;
 pub const READ_CHARS: usize = 20_000;
@@ -64,6 +69,12 @@ pub struct Unit {
     pub first_col: u32,
     pub last_col: u32,
     pub note: Option<String>,
+    /// Spreadsheets: (row, column) of cells stored as text that hold a digit; their separators need interpreting.
+    #[serde(default)]
+    pub text_cells: Vec<(u32, u32)>,
+    /// Spreadsheets: merged ranges as (first row, first column, last row, last column).
+    #[serde(default)]
+    pub merged: Vec<(u32, u32, u32, u32)>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -435,6 +446,8 @@ fn clean_cell(s: &str) -> String {
 struct SheetData {
     rows: Vec<(u32, Vec<(u32, String)>)>,
     truncated: bool,
+    text_cells: Vec<(u32, u32)>,
+    merged: Vec<(u32, u32, u32, u32)>,
 }
 
 fn parse_sheet(xml: &[u8], shared: &[String], dates: &[bool], date1904: bool, cells_left: &mut usize) -> SheetData {
@@ -448,6 +461,8 @@ fn parse_sheet(xml: &[u8], shared: &[String], dates: &[bool], date1904: bool, ce
     let (mut v, mut f, mut is) = (String::new(), String::new(), String::new());
     let (mut in_c, mut in_v, mut in_f, mut in_is_t, mut in_rph) = (false, false, false, false, false);
     let mut next_col = 1u32;
+    let mut text_cells: Vec<(u32, u32)> = Vec::new();
+    let mut merged: Vec<(u32, u32, u32, u32)> = Vec::new();
     loop {
         match rd.read_event() {
             Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
@@ -470,6 +485,12 @@ fn parse_sheet(xml: &[u8], shared: &[String], dates: &[bool], date1904: bool, ce
                         f.clear();
                         is.clear();
                     }
+                    "mergeCell" if merged.len() < MAX_MERGES => {
+                        let range = attr(&e, "ref").and_then(|r| r.split_once(':').and_then(|(a, b)| Some((cell_ref(a)?, cell_ref(b)?))));
+                        if let Some(((c1, r1), (c2, r2))) = range {
+                            merged.push((r1.min(r2), c1.min(c2), r1.max(r2), c1.max(c2)));
+                        }
+                    }
                     "v" if in_c => in_v = true,
                     "f" if in_c => in_f = true,
                     "t" if in_c => in_is_t = true,
@@ -490,6 +511,9 @@ fn parse_sheet(xml: &[u8], shared: &[String], dates: &[bool], date1904: bool, ce
                             truncated = true;
                         } else {
                             *cells_left -= 1;
+                            if matches!(ty.as_str(), "s" | "inlineStr" | "str") && value.bytes().any(|b| b.is_ascii_digit()) {
+                                text_cells.push((row_no, col));
+                            }
                             cells.push((col, clean_cell(&value)));
                         }
                     }
@@ -525,7 +549,7 @@ fn parse_sheet(xml: &[u8], shared: &[String], dates: &[bool], date1904: bool, ce
             _ => {}
         }
     }
-    SheetData { rows, truncated }
+    SheetData { rows, truncated, text_cells, merged }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -631,7 +655,7 @@ fn parse_xlsx(bytes: &[u8]) -> CmdResult<Document> {
         if note.is_some() {
             doc.warnings.push(format!("sheet '{name}' was cut: the workbook has more than {MAX_CELLS} non-empty cells"));
         }
-        doc.units.push(Unit { name, hidden, lines, first_col: first, last_col: last, note });
+        doc.units.push(Unit { name, hidden, lines, first_col: first, last_col: last, note, text_cells: data.text_cells, merged: data.merged });
     }
     if doc.units.is_empty() {
         doc.warnings.push("the workbook has no sheet with cells".into());
@@ -699,7 +723,7 @@ fn parse_pdf_inner(bytes: &[u8]) -> CmdResult<Document> {
             .map(|(i, l)| (i as u32 + 1, l))
             .collect();
         let note = note.or_else(|| lines.is_empty().then(|| "no text on this page (a scan or an image? it needs OCR)".to_string()));
-        doc.units.push(Unit { name: no.to_string(), hidden: false, lines, first_col: 0, last_col: 0, note });
+        doc.units.push(Unit { name: no.to_string(), hidden: false, lines, first_col: 0, last_col: 0, note, text_cells: Vec::new(), merged: Vec::new() });
     }
     Ok(doc)
 }
@@ -840,7 +864,7 @@ fn parse_csv(bytes: &[u8], tsv: bool) -> CmdResult<Document> {
         last_col = last_col.max(cells.len() as u32);
         lines.push((i as u32 + 1, format!("R{} | {}", i + 1, cells.join(" | "))));
     }
-    doc.units.push(Unit { name: "csv".into(), hidden: false, lines, first_col: 1, last_col, note: None });
+    doc.units.push(Unit { name: "csv".into(), hidden: false, lines, first_col: 1, last_col, note: None, text_cells: Vec::new(), merged: Vec::new() });
     Ok(doc)
 }
 
@@ -1023,7 +1047,7 @@ fn push_chunked(units: &mut Vec<Unit>, name: String, lines: Vec<String>, note: O
     for (i, chunk) in lines.chunks(MAX_UNIT_LINES).enumerate() {
         let n = if i == 0 { name.clone() } else { format!("{name} (cont. {})", i + 1) };
         let numbered = chunk.iter().enumerate().map(|(j, l)| (j as u32 + 1, l.clone())).collect();
-        units.push(Unit { name: n, hidden: false, lines: numbered, first_col: 0, last_col: 0, note: if i == 0 { note.clone() } else { None } });
+        units.push(Unit { name: n, hidden: false, lines: numbered, first_col: 0, last_col: 0, note: if i == 0 { note.clone() } else { None }, text_cells: Vec::new(), merged: Vec::new() });
     }
 }
 
@@ -1056,8 +1080,195 @@ fn parse_docx(bytes: &[u8]) -> CmdResult<Document> {
     if doc.units.is_empty() {
         doc.warnings.push("no text found in the document body".into());
     }
-    doc.warnings.push("headers, footers, footnotes, comments and tracked deletions are not read; images and charts are not described".into());
+    let mut charts = Vec::new();
+    if let Some(rels) = read_entry(&mut ar, "word/_rels/document.xml.rels")? {
+        charts = chart_lines(&mut ar, "word", &rels)?;
+    }
+    push_chunked(&mut doc.units, "(charts)".into(), charts, None);
+    let mut parts: Vec<String> = ar.file_names().flatten().map(|n| n.into_owned()).filter(|n| (n.starts_with("word/header") || n.starts_with("word/footer")) && n.ends_with(".xml")).collect();
+    parts.sort();
+    let mut margins: Vec<String> = Vec::new();
+    for name in parts {
+        let tag = if name.starts_with("word/header") { "[header]" } else { "[footer]" };
+        for line in part_lines(&mut ar, &name)? {
+            let line = format!("{tag} {line}");
+            if !margins.contains(&line) {
+                margins.push(line);
+            }
+        }
+    }
+    push_chunked(&mut doc.units, "(headers and footers)".into(), margins, None);
+    let mut notes = Vec::new();
+    for name in ["word/footnotes.xml", "word/endnotes.xml"] {
+        notes.extend(part_lines(&mut ar, name)?.into_iter().map(|l| format!("[footnote] {l}")));
+    }
+    push_chunked(&mut doc.units, "(footnotes)".into(), notes, None);
+    let comments = read_entry(&mut ar, "word/comments.xml")?.map(|x| comment_lines(&x)).unwrap_or_default();
+    push_chunked(&mut doc.units, "(comments)".into(), comments, None);
+    doc.warnings.push("headers, footers, footnotes, comments and charts are in their own sections at the end; tracked deletions are not read; images and SmartArt are not described".into());
     Ok(doc)
+}
+
+type Zip<'a> = zip::ZipArchive<Cursor<&'a [u8]>>;
+
+/// The paragraphs and table rows of one part, or nothing when the file has no such part.
+fn part_lines(ar: &mut Zip, name: &str) -> CmdResult<Vec<String>> {
+    Ok(read_entry(ar, name)?
+        .map(|x| {
+            xml_blocks(&x, &HashMap::new(), true)
+                .into_iter()
+                .map(|b| match b {
+                    Block::Para { text, .. } => text,
+                    Block::Row(cells) => row_text(&cells),
+                })
+                .collect()
+        })
+        .unwrap_or_default())
+}
+
+/// `[comment by <author>] text`, one line per comment of `word/comments.xml`.
+fn comment_lines(xml: &[u8]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rd = Reader::from_reader(xml);
+    let (mut author, mut text, mut in_t) = (String::new(), String::new(), false);
+    loop {
+        match rd.read_event() {
+            Ok(Event::Start(e)) => match local(&e).as_str() {
+                "comment" => {
+                    author = attr(&e, "author").unwrap_or_default();
+                    text.clear();
+                }
+                "t" => in_t = true,
+                _ => {}
+            },
+            Ok(Event::End(e)) => match e.local_name().into_inner() {
+                "t" => in_t = false,
+                "p" => text.push(' '),
+                "comment" => {
+                    let t = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                    if !t.is_empty() {
+                        out.push(format!("[comment by {}] {t}", cell_text(&author)));
+                    }
+                }
+                _ => {}
+            },
+            Ok(Event::Text(t)) if in_t => text.push_str(&t.xml10_content()),
+            Ok(Event::GeneralRef(r)) if in_t => text.push_str(&ref_text(&r).unwrap_or_default()),
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+    }
+    out
+}
+
+/// (type, target) of every relationship of a `.rels` part.
+fn relationships(xml: &[u8]) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut rd = Reader::from_reader(xml);
+    loop {
+        match rd.read_event() {
+            Ok(Event::Start(e)) | Ok(Event::Empty(e)) if local(&e) == "Relationship" => {
+                if let (Some(t), Some(target)) = (attr(&e, "Type"), attr(&e, "Target")) {
+                    out.push((t, target));
+                }
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+    }
+    out
+}
+
+const MAX_CHARTS: usize = 50;
+const MAX_SERIES: usize = 50;
+const MAX_POINTS: usize = 200;
+
+/// The figures of the charts a part refers to, from the values the file caches for them.
+fn chart_lines(ar: &mut Zip, folder: &str, rels: &[u8]) -> CmdResult<Vec<String>> {
+    let mut out = Vec::new();
+    for (kind, target) in relationships(rels).into_iter().take(500) {
+        if kind.ends_with("/chartEx") {
+            out.push("[chart] a chart of a newer type (treemap, waterfall...) that is not read".to_string());
+        }
+        if !kind.ends_with("/chart") || out.len() > MAX_CHARTS * MAX_SERIES {
+            continue;
+        }
+        let file = target.rsplit('/').next().unwrap_or("");
+        match read_entry(ar, &format!("{folder}/charts/{file}"))? {
+            Some(x) => out.extend(chart_xml(&x)),
+            None => out.push("[chart] a chart whose data is not in the file".to_string()),
+        }
+    }
+    Ok(out)
+}
+
+/// `[chart] <title>` then one line per series: `[chart] <name>: <category>=<value>; ...`.
+fn chart_xml(xml: &[u8]) -> Vec<String> {
+    let mut rd = Reader::from_reader(xml);
+    let (mut title, mut series) = (String::new(), Vec::new());
+    // Where the reader is: inside the chart title, the plot, and which part of a series.
+    let (mut in_title, mut in_plot, mut in_v, mut in_t) = (false, false, false, false);
+    let mut part = 0u8; // 1 name, 2 categories, 3 values
+    let (mut name, mut cats, mut vals) = (String::new(), BTreeMap::new(), BTreeMap::new());
+    let mut idx = 0u32;
+    let mut text = String::new();
+    loop {
+        match rd.read_event() {
+            Ok(Event::Start(e)) => match local(&e).as_str() {
+                "title" if !in_plot => in_title = true,
+                "plotArea" => in_plot = true,
+                "ser" => {
+                    name.clear();
+                    cats.clear();
+                    vals.clear();
+                }
+                "tx" if in_plot => part = 1,
+                "cat" | "xVal" => part = 2,
+                "val" | "yVal" => part = 3,
+                "pt" => idx = attr(&e, "idx").and_then(|i| i.parse().ok()).unwrap_or(0),
+                "v" => {
+                    in_v = true;
+                    text.clear();
+                }
+                "t" if in_title => in_t = true,
+                _ => {}
+            },
+            Ok(Event::End(e)) => match e.local_name().into_inner() {
+                "title" => in_title = false,
+                "plotArea" => in_plot = false,
+                "tx" | "cat" | "xVal" | "val" | "yVal" => part = 0,
+                "t" => in_t = false,
+                "v" => {
+                    in_v = false;
+                    let t = cell_text(&text);
+                    match part {
+                        1 => name = t,
+                        2 if cats.len() < MAX_POINTS => {
+                            cats.insert(idx, t);
+                        }
+                        3 if vals.len() < MAX_POINTS => {
+                            vals.insert(idx, t);
+                        }
+                        _ => {}
+                    }
+                }
+                "ser" if series.len() < MAX_SERIES => {
+                    let points: Vec<String> = vals.iter().map(|(i, v)| format!("{}={v}", cats.get(i).cloned().unwrap_or_else(|| (i + 1).to_string()))).collect();
+                    let n = if name.is_empty() { format!("series {}", series.len() + 1) } else { name.clone() };
+                    series.push(format!("[chart] {n}: {}", if points.is_empty() { "no cached values".to_string() } else { points.join("; ") }));
+                }
+                _ => {}
+            },
+            Ok(Event::Text(t)) if in_v => text.push_str(&t.xml10_content()),
+            Ok(Event::Text(t)) if in_t => title.push_str(&t.xml10_content()),
+            Ok(Event::GeneralRef(r)) if in_v => text.push_str(&ref_text(&r).unwrap_or_default()),
+            Ok(Event::GeneralRef(r)) if in_t => title.push_str(&ref_text(&r).unwrap_or_default()),
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+    }
+    let head = cell_text(&title);
+    std::iter::once(if head.is_empty() { "[chart]".to_string() } else { format!("[chart] {head}") }).chain(series).collect()
 }
 
 fn slide_no(path: &str) -> u32 {
@@ -1135,6 +1346,7 @@ fn parse_pptx(bytes: &[u8]) -> CmdResult<Document> {
         let rels_path = format!("ppt/slides/_rels/{}.rels", path.rsplit('/').next().unwrap_or(""));
         let mut has_notes = false;
         if let Some(r) = read_entry(&mut ar, &rels_path)? {
+            lines.extend(chart_lines(&mut ar, "ppt", &r)?);
             let mut rd = Reader::from_reader(r.as_slice());
             let mut notes_target = None;
             loop {
@@ -1165,9 +1377,9 @@ fn parse_pptx(bytes: &[u8]) -> CmdResult<Document> {
         }
         let numbered: Vec<(u32, String)> = lines.into_iter().take(MAX_UNIT_LINES).enumerate().map(|(j, l)| (j as u32 + 1, l)).collect();
         let note = if numbered.is_empty() { Some("no text on this slide (pictures or shapes only)".to_string()) } else if has_notes { Some("includes speaker notes (lines starting [notes])".to_string()) } else { None };
-        doc.units.push(Unit { name: (i + 1).to_string(), hidden, lines: numbered, first_col: 0, last_col: 0, note });
+        doc.units.push(Unit { name: (i + 1).to_string(), hidden, lines: numbered, first_col: 0, last_col: 0, note, text_cells: Vec::new(), merged: Vec::new() });
     }
-    doc.warnings.push("pictures, charts, SmartArt and slide masters are not described; only slide text, tables and notes are read".into());
+    doc.warnings.push("pictures, SmartArt and slide masters are not described; slide text, tables, notes and the figures of charts (lines starting [chart]) are read".into());
     Ok(doc)
 }
 
@@ -1362,6 +1574,10 @@ pub fn read(doc: &Document, unit: Option<&str>, from: Option<u32>, to: Option<u3
             if let Some(n) = &u.note {
                 out.push_str(&format!("note: {n}\n"));
             }
+            if !u.merged.is_empty() {
+                let shown: Vec<String> = u.merged.iter().take(20).map(|m| format!("{}{}:{}{}", col_letters(m.1), m.0, col_letters(m.3), m.2)).collect();
+                out.push_str(&format!("merged cells (the value is in the first cell of each): {}{}\n", shown.join(", "), if u.merged.len() > 20 { ", ..." } else { "" }));
+            }
         }
         Kind::Pdf => {
             let spec = unit.map(str::trim).filter(|u| !u.is_empty()).unwrap_or("1");
@@ -1425,6 +1641,8 @@ pub struct Cond {
     pub column: String,
     pub op: Op,
     pub value: String,
+    /// Set when the value was given as a JSON number (never reinterpreted).
+    pub number: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1446,6 +1664,8 @@ pub struct Query {
     pub agg: Agg,
     pub agg_column: Option<String>,
     pub limit: usize,
+    /// Count rows that look like a "Total" line in aggregates (left out by default).
+    pub include_total_rows: bool,
 }
 
 impl Query {
@@ -1471,6 +1691,7 @@ impl Query {
                     "not_empty" => Op::NotEmpty,
                     o => return Err(parse_err(format!("unknown op '{o}' (eq, ne, contains, gt, ge, lt, le, empty, not_empty)"))),
                 };
+                let number = c.get("value").and_then(|v| v.as_f64());
                 let value = match c.get("value") {
                     Some(serde_json::Value::String(s)) => s.clone(),
                     Some(serde_json::Value::Number(n)) => n.to_string(),
@@ -1480,7 +1701,7 @@ impl Query {
                 if !matches!(op, Op::Empty | Op::NotEmpty) && c.get("value").is_none() {
                     return Err(parse_err(format!("the condition on '{column}' needs a `value`")));
                 }
-                conds.push(Cond { column, op, value });
+                conds.push(Cond { column, op, value, number });
             }
         }
         let select = match v.get("select") {
@@ -1512,6 +1733,7 @@ impl Query {
             agg,
             agg_column,
             limit,
+            include_total_rows: v.get("include_total_rows").and_then(|x| x.as_bool()).unwrap_or(false),
         })
     }
 }
@@ -1521,20 +1743,84 @@ fn cells(line: &str) -> Vec<&str> {
     line.split_once(" | ").map(|x| x.1.split(" | ").collect()).unwrap_or_default()
 }
 
-/// A number in a cell: plain `1234.5`, or with thousands separators and a currency or percent mark.
-fn num(s: &str) -> Option<f64> {
-    let t = s.trim();
-    if t.is_empty() {
-        return None;
+/// A cell of a data row: what it holds and whether it was stored as text.
+#[derive(Clone, Copy)]
+struct CellRef<'a> {
+    text: &'a str,
+    typed_as_text: bool,
+}
+
+/// The cells of one sheet by row and column, with merged ranges resolved on request.
+struct Grid<'a> {
+    rows: HashMap<u32, Vec<&'a str>>,
+    first_col: u32,
+    all_text: bool,
+    text_cells: HashSet<(u32, u32)>,
+    /// Covered cell -> the first cell of its merged range.
+    covered: HashMap<(u32, u32), (u32, u32)>,
+}
+
+impl<'a> Grid<'a> {
+    fn new(u: &'a Unit, all_text: bool) -> Grid<'a> {
+        let mut covered = HashMap::new();
+        'all: for &(r1, c1, r2, c2) in &u.merged {
+            for r in r1..=r2 {
+                for c in c1..=c2 {
+                    if covered.len() >= MAX_MERGED_CELLS {
+                        break 'all;
+                    }
+                    if (r, c) != (r1, c1) {
+                        covered.insert((r, c), (r1, c1));
+                    }
+                }
+            }
+        }
+        Grid { rows: u.lines.iter().map(|l| (l.0, cells(&l.1))).collect(), first_col: u.first_col.max(1), all_text, text_cells: u.text_cells.iter().copied().collect(), covered }
     }
-    if let Ok(n) = t.parse::<f64>() {
-        return n.is_finite().then_some(n);
+
+    /// The cell itself (empty inside a merged range, so an amount is never counted twice).
+    fn own(&self, row: u32, i: usize) -> CellRef<'a> {
+        let text = self.rows.get(&row).and_then(|c| c.get(i)).copied().unwrap_or("");
+        CellRef { text, typed_as_text: self.all_text || self.text_cells.contains(&(row, self.first_col + i as u32)) }
     }
-    let cleaned: String = t.chars().filter(|c| !matches!(c, ',' | '¥' | '$' | '€' | '£' | '%' | ' ' | '₫')).collect();
-    if cleaned.is_empty() || !cleaned.chars().any(|c| c.is_ascii_digit()) {
-        return None;
+
+    /// The value that applies to the cell: that of the merged range it belongs to.
+    fn shown(&self, row: u32, i: usize) -> CellRef<'a> {
+        match self.covered.get(&(row, self.first_col + i as u32)) {
+            Some(&(r, c)) if c >= self.first_col => self.own(r, (c - self.first_col) as usize),
+            _ => self.own(row, i),
+        }
     }
-    cleaned.parse::<f64>().ok().filter(|n| n.is_finite())
+
+    fn style(&self, rows: &[u32], i: usize) -> Style {
+        let mut style = Style::Unknown;
+        for r in rows {
+            let c = self.own(*r, i);
+            if c.typed_as_text {
+                style.add(numbers::parse(c.text).and_then(Number::evidence));
+            }
+        }
+        style
+    }
+}
+
+/// The number a cell holds and whether its reading had to be assumed. A numeric cell is taken as it is; text goes
+/// through the separator rules of its column.
+fn num(c: CellRef, style: Style) -> Option<(f64, bool)> {
+    let t = c.text.trim();
+    if !c.typed_as_text {
+        if let Ok(n) = t.parse::<f64>() {
+            return n.is_finite().then_some((n, false));
+        }
+    }
+    numbers::parse(t).map(|n| n.value(style))
+}
+
+const TOTAL_LABELS: [&str; 10] = ["tổng", "cộng", "tổng số", "total", "grand total", "subtotal", "sub total", "合計", "小計", "総計"];
+
+fn is_total_label(s: &str) -> bool {
+    let t = s.trim().trim_end_matches(':').trim().to_lowercase();
+    TOTAL_LABELS.contains(&t.as_str()) || t.starts_with("tổng cộng") || t.starts_with("cộng nhóm")
 }
 
 fn fmt_num(n: f64) -> String {
@@ -1570,24 +1856,27 @@ fn find_col(header: &[&str], first_col: u32, r: &str) -> CmdResult<usize> {
     Err(err(ErrorCode::ENotFound, format!("no column '{r}'. Columns: {names}")))
 }
 
-fn cond_matches(c: &Cond, cell: &str) -> bool {
-    let cell = cell.trim();
+fn cond_matches(c: &Cond, held: CellRef, style: Style) -> bool {
+    let cell = held.text.trim();
+    let left = num(held, style).map(|x| x.0);
+    // The value of the condition: a JSON number as it is, a string by the same rules as the column.
+    let right = c.number.or_else(|| numbers::parse(&c.value).map(|n| n.value(style).0));
     match c.op {
         Op::Empty => cell.is_empty(),
         Op::NotEmpty => !cell.is_empty(),
         Op::Contains => cell.to_lowercase().contains(&c.value.trim().to_lowercase()),
         Op::Eq | Op::Ne => {
-            let same = match (num(cell), num(&c.value)) {
+            let same = match (left, right) {
                 (Some(a), Some(b)) => a == b,
                 _ => cell.to_lowercase() == c.value.trim().to_lowercase(),
             };
             same == (c.op == Op::Eq)
         }
         Op::Gt | Op::Ge | Op::Lt | Op::Le => {
-            let ord = match (num(cell), num(&c.value)) {
+            let ord = match (left, right) {
                 (Some(a), Some(b)) => a.partial_cmp(&b),
                 // A number is never compared with text ("n/a" is not above 4).
-                _ if num(&c.value).is_some() => None,
+                _ if right.is_some() => None,
                 // Dates come as ISO text, which orders correctly as text; empty cells never satisfy a comparison.
                 _ if !cell.is_empty() => Some(cell.to_lowercase().cmp(&c.value.trim().to_lowercase())),
                 _ => None,
@@ -1656,10 +1945,12 @@ pub fn query(doc: &Document, q: &Query) -> CmdResult<String> {
     let name_of = |i: usize| if header[i].is_empty() { col_letters(first + i as u32) } else { header[i].to_string() };
 
     let data: Vec<&(u32, String)> = u.lines.iter().filter(|l| l.0 > hdr_no).collect();
+    let grid = Grid::new(u, doc.kind == Kind::Csv);
+    let data_rows: Vec<u32> = data.iter().map(|l| l.0).collect();
+    let styles: Vec<Style> = conds.iter().map(|(i, _)| grid.style(&data_rows, *i)).collect();
     let mut matched: Vec<&(u32, String)> = Vec::new();
     for l in &data {
-        let c = cells(&l.1);
-        if conds.iter().all(|(i, cond)| cond_matches(cond, c.get(*i).copied().unwrap_or(""))) {
+        if conds.iter().zip(&styles).all(|((i, cond), st)| cond_matches(cond, grid.shown(l.0, *i), *st)) {
             matched.push(l);
         }
     }
@@ -1679,8 +1970,7 @@ pub fn query(doc: &Document, q: &Query) -> CmdResult<String> {
         let cols: Vec<usize> = if select.is_empty() { (0..header.len()).collect() } else { select };
         out.push_str(&format!("columns: {}\n", cols.iter().map(|i| name_of(*i)).collect::<Vec<_>>().join(" | ")));
         for l in matched.iter().take(q.limit) {
-            let c = cells(&l.1);
-            out.push_str(&format!("R{} | {}\n", l.0, cols.iter().map(|i| c.get(*i).copied().unwrap_or("")).collect::<Vec<_>>().join(" | ")));
+            out.push_str(&format!("R{} | {}\n", l.0, cols.iter().map(|i| grid.shown(l.0, *i).text).collect::<Vec<_>>().join(" | ")));
         }
         if matched.len() > q.limit {
             out.push_str(&format!("... {} more matching rows (narrow the conditions, or raise `limit` up to {QUERY_MAX_ROWS})\n", matched.len() - q.limit));
@@ -1688,25 +1978,50 @@ pub fn query(doc: &Document, q: &Query) -> CmdResult<String> {
         return Ok(cap_text(out, READ_CHARS));
     }
 
+    // A "Total" line inside the data would be added to the very rows it sums.
+    let asked_for_totals = q.conds.iter().any(|c| is_total_label(&c.value));
+    let mut total_rows: Vec<u32> = Vec::new();
+    if !q.include_total_rows && !asked_for_totals {
+        matched.retain(|l| {
+            let is = cells(&l.1).iter().any(|c| is_total_label(c));
+            if is {
+                total_rows.push(l.0);
+            }
+            !is
+        });
+    }
+    let agg_style = agg_col.map(|i| grid.style(&data_rows, i)).unwrap_or_default();
     let mut groups: Vec<(String, Acc)> = Vec::new();
     let mut total = Acc::default();
     let mut unusable: Vec<u32> = Vec::new();
+    let mut merged_rows: Vec<u32> = Vec::new();
+    let (mut from_text, mut assumed): (Option<(&str, f64)>, Vec<(&str, f64)>) = (None, Vec::new());
     for l in &matched {
-        let c = cells(&l.1);
         let v = match agg_col {
             Some(i) => {
-                let t = c.get(i).copied().unwrap_or("");
-                let n = num(t);
-                if n.is_none() && q.agg != Agg::Count {
-                    unusable.push(l.0);
+                let cell = grid.own(l.0, i);
+                let n = num(cell, agg_style);
+                if q.agg != Agg::Count {
+                    match n {
+                        None if grid.covered.contains_key(&(l.0, grid.first_col + i as u32)) => merged_rows.push(l.0),
+                        None => unusable.push(l.0),
+                        Some((x, guess)) if cell.typed_as_text && cell.text.contains([',', '.']) => {
+                            if guess {
+                                assumed.push((cell.text, x));
+                            } else {
+                                from_text.get_or_insert((cell.text, x));
+                            }
+                        }
+                        _ => {}
+                    }
                 }
-                n
+                n.map(|x| x.0)
             }
             None => None,
         };
         total.add(v);
         if let Some(g) = group {
-            let key = c.get(g).copied().unwrap_or("").trim().to_string();
+            let key = grid.shown(l.0, g).text.trim().to_string();
             let key = if key.is_empty() { "(empty)".to_string() } else { key };
             match groups.iter_mut().find(|x| x.0.to_lowercase() == key.to_lowercase()) {
                 Some(x) => x.1.add(v),
@@ -1741,6 +2056,26 @@ pub fn query(doc: &Document, q: &Query) -> CmdResult<String> {
         out.push_str(&format!(" (over {} numeric values of {} matching rows)", total.n, total.count));
     }
     out.push('\n');
+    let rows = |v: &[u32]| format!("{}{}", v.iter().take(5).map(|r| format!("R{r}")).collect::<Vec<_>>().join(", "), if v.len() > 5 { ", ..." } else { "" });
+    if !total_rows.is_empty() {
+        out.push_str(&format!("{} row(s) that look like a total line were left out so that nothing is counted twice: {}. Set include_total_rows=true if they are real data.\n", total_rows.len(), rows(&total_rows)));
+    }
+    if !merged_rows.is_empty() {
+        out.push_str(&format!("{} row(s) share a merged amount cell, which is counted once with its first row: {}\n", merged_rows.len(), rows(&merged_rows)));
+    }
+    let column = agg_col.map(name_of).unwrap_or_default();
+    if let Some((t, x)) = from_text {
+        let how = match agg_style {
+            Style::CommaDecimal => "'.' for thousands and ',' for decimals",
+            Style::DotDecimal => "',' for thousands and '.' for decimals",
+            _ => "their separators",
+        };
+        out.push_str(&format!("note: values of \"{column}\" stored as text were read with {how} (for example \"{t}\" = {}).\n", fmt_num(x)));
+    }
+    if let Some(&(t, x)) = assumed.first() {
+        let mixed = if agg_style == Style::Mixed { " The column mixes both styles." } else { "" };
+        out.push_str(&format!("warning: {} value(s) of \"{column}\" could be thousands or decimals, and were read as thousands (\"{t}\" = {}).{mixed} Tell the user if this matters.\n", assumed.len(), fmt_num(x)));
+    }
     if !unusable.is_empty() {
         let shown: Vec<String> = unusable.iter().take(5).map(|r| format!("R{r}")).collect();
         out.push_str(&format!("{} matching rows have no number in that column and were left out: {}{}\n", unusable.len(), shown.join(", "), if unusable.len() > 5 { ", ..." } else { "" }));
@@ -2006,7 +2341,7 @@ mod tests {
             ["north", "Pad", "7", "", "2023-03-09"],
         ];
         let lines = rows.iter().enumerate().map(|(i, r)| (i as u32 + 1, format!("R{} | {}", i + 1, r.join(" | ")))).collect();
-        Document { version: CACHE_VERSION, kind: Kind::Xlsx, warnings: vec![], units: vec![Unit { name: "S".into(), hidden: false, lines, first_col: 1, last_col: 5, note: None }] }
+        Document { version: CACHE_VERSION, kind: Kind::Xlsx, warnings: vec![], units: vec![Unit { name: "S".into(), hidden: false, lines, first_col: 1, last_col: 5, note: None, text_cells: Vec::new(), merged: Vec::new() }] }
     }
 
     fn q(json: serde_json::Value) -> String {
@@ -2049,11 +2384,11 @@ mod tests {
         assert!(query(&pdf, &Query::from_json(&serde_json::json!({})).unwrap()).is_err());
         let r = q(serde_json::json!({"limit": 2}));
         assert!(r.contains("5 of 5") && r.contains("... 3 more matching rows"), "{r}");
-        assert_eq!(num("1,234.5"), Some(1234.5));
-        assert_eq!(num("¥5,000"), Some(5000.0));
-        assert_eq!(num("12%"), Some(12.0));
-        assert_eq!(num("n/a"), None);
-        assert_eq!(num("TRUE"), None);
+        assert_eq!(numbers::parse("1,234.5").map(|n| n.value(Style::Unknown).0), Some(1234.5));
+        assert_eq!(numbers::parse("¥5,000").map(|n| n.value(Style::Unknown).0), Some(5000.0));
+        assert_eq!(numbers::parse("12%").map(|n| n.value(Style::Unknown).0), Some(12.0));
+        assert_eq!(numbers::parse("n/a").map(|n| n.value(Style::Unknown).0), None);
+        assert_eq!(numbers::parse("TRUE").map(|n| n.value(Style::Unknown).0), None);
     }
 
     fn zip_parts(parts: &[(&str, &str)]) -> Vec<u8> {
@@ -2153,7 +2488,7 @@ mod tests {
         let rows: Vec<&str> = d.units[0].lines.iter().map(|l| l.1.as_str()).collect();
         assert_eq!(rows, ["R1 | Name | Amount | Note", "R2 | Acme, Ltd | 1,200 | said \"hi\"", "R3 | Globex | 300 | two lines", "R6 | last | 5 | x¦y"], "quotes, doubled quotes, a newline inside quotes, a blank record skipped (row numbers kept)");
         assert!(outline(&d, "a.csv").contains("CSV table") && outline(&d, "a.csv").contains("columns A..C"));
-        let r = query(&d, &Query { sheet: None, header_row: None, conds: vec![], select: vec![], group_by: None, agg: Agg::Sum, agg_column: Some("Amount".into()), limit: 20 });
+        let r = query(&d, &Query { sheet: None, header_row: None, conds: vec![], select: vec![], group_by: None, agg: Agg::Sum, agg_column: Some("Amount".into()), limit: 20, include_total_rows: false });
         assert!(r.is_ok(), "{r:?}");
         assert!(r.unwrap().contains("1505"), "sum of 1,200 + 300 + 5");
         // semicolon and tab
@@ -2173,6 +2508,88 @@ mod tests {
         let u16: Vec<u8> = [0xFF, 0xFE].into_iter().chain("a,b\n1,2\n".encode_utf16().flat_map(|c| c.to_le_bytes())).collect();
         assert_eq!(parse_csv(&u16, false).unwrap().units[0].lines[1].1, "R2 | 1 | 2");
         assert!(parse_csv(b"", false).unwrap().units[0].lines.is_empty());
+    }
+
+    fn cells_xml(rows: &[&[&str]], extra: &str) -> Vec<u8> {
+        let mut data = String::new();
+        for (i, row) in rows.iter().enumerate() {
+            data += &format!("<row r=\"{}\">", i + 1);
+            for (j, v) in row.iter().enumerate() {
+                let at = format!("{}{}", col_letters(j as u32 + 1), i + 1);
+                if let Some(n) = v.strip_prefix('#') {
+                    data += &format!("<c r=\"{at}\"><v>{n}</v></c>");
+                } else if !v.is_empty() {
+                    data += &format!("<c r=\"{at}\" t=\"inlineStr\"><is><t>{v}</t></is></c>");
+                }
+            }
+            data += "</row>";
+        }
+        zip_parts(&[
+            ("xl/workbook.xml", "<workbook xmlns:r=\"r\"><sheets><sheet name=\"S\" r:id=\"rId1\"/></sheets></workbook>"),
+            ("xl/_rels/workbook.xml.rels", "<Relationships><Relationship Id=\"rId1\" Target=\"s.xml\"/></Relationships>"),
+            ("xl/s.xml", &format!("<worksheet><sheetData>{data}</sheetData>{extra}</worksheet>")),
+        ])
+    }
+
+    fn ask(d: &Document, v: serde_json::Value) -> String {
+        query(d, &Query::from_json(&v).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn amounts_typed_as_text_are_summed_by_their_separators_and_the_reading_is_stated() {
+        let d = parse_xlsx(&cells_xml(&[&["Khoản", "Tiền"], &["a", "1.200"], &["b", "1,5"], &["c", "2.500.000"], &["d", "#1.125"]], "")).unwrap();
+        let sum = ask(&d, serde_json::json!({"aggregate": "sum", "aggregate_column": "Tiền"}));
+        assert!(sum.contains("result sum of Tiền: 2501202.625"), "1200 + 1.5 + 2500000 + the numeric cell 1.125: {sum}");
+        assert!(sum.contains("'.' for thousands and ',' for decimals"), "{sum}");
+        // Nothing in the column says which mark is the decimal one: the guess is reported.
+        let d = parse_xlsx(&cells_xml(&[&["Tiền"], &["1.200"], &["3.400"]], "")).unwrap();
+        let sum = ask(&d, serde_json::json!({"aggregate": "sum", "aggregate_column": "Tiền"}));
+        assert!(sum.contains("4600") && sum.contains("warning: 2 value(s)") && sum.contains("thousands or decimals"), "{sum}");
+        let hit = ask(&d, serde_json::json!({"where": [{"column": "Tiền", "op": "gt", "value": 2000}]}));
+        assert!(hit.contains("1 of 2") && hit.contains("3.400"), "{hit}");
+    }
+
+    #[test]
+    fn merged_cells_belong_to_every_row_of_the_group_and_total_lines_are_not_added_twice() {
+        let merge = "<mergeCells><mergeCell ref=\"A2:A3\"/><mergeCell ref=\"C2:C3\"/></mergeCells>";
+        let d = parse_xlsx(&cells_xml(&[&["Vùng", "Tiền", "Phí"], &["Bắc", "#10", "#7"], &["", "#20", ""], &["Nam", "#5", "#1"], &["Tổng cộng", "#35", "#8"]], merge)).unwrap();
+        let by = ask(&d, serde_json::json!({"group_by": "Vùng", "aggregate": "sum", "aggregate_column": "Tiền"}));
+        assert!(by.contains("Bắc: 30") && by.contains("Nam: 5") && by.contains("total sum of Tiền: 35") && !by.contains("(empty)"), "{by}");
+        assert!(by.contains("look like a total line") && by.contains("R5"), "{by}");
+        let fee = ask(&d, serde_json::json!({"aggregate": "sum", "aggregate_column": "Phí"}));
+        assert!(fee.contains("result sum of Phí: 8") && fee.contains("share a merged amount cell"), "a merged amount counts once: {fee}");
+        let north = ask(&d, serde_json::json!({"where": [{"column": "Vùng", "op": "eq", "value": "Bắc"}], "aggregate": "count"}));
+        assert!(north.contains("2 of 4"), "{north}");
+        let all = ask(&d, serde_json::json!({"aggregate": "sum", "aggregate_column": "Tiền", "include_total_rows": true}));
+        assert!(all.contains("result sum of Tiền: 70"), "{all}");
+        assert!(read(&d, None, None, None).unwrap().contains("merged cells (the value is in the first cell of each): A2:A3, C2:C3"));
+    }
+
+    const CHART: &str = r#"<c:chartSpace xmlns:c="c" xmlns:a="a"><c:chart><c:title><c:tx><c:rich><a:p><a:r><a:t>Doanh thu</a:t></a:r></a:p></c:rich></c:tx></c:title><c:plotArea><c:barChart><c:ser><c:tx><c:strRef><c:f>x</c:f><c:strCache><c:pt idx="0"><c:v>2025</c:v></c:pt></c:strCache></c:strRef></c:tx><c:cat><c:strRef><c:strCache><c:pt idx="0"><c:v>Q1</c:v></c:pt><c:pt idx="1"><c:v>Q2</c:v></c:pt></c:strCache></c:strRef></c:cat><c:val><c:numRef><c:numCache><c:pt idx="0"><c:v>410</c:v></c:pt><c:pt idx="1"><c:v>520</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser></c:barChart><c:valAx><c:title><c:tx><c:rich><a:p><a:r><a:t>triệu</a:t></a:r></a:p></c:rich></c:tx></c:title></c:valAx></c:plotArea></c:chart></c:chartSpace>"#;
+
+    #[test]
+    fn chart_figures_are_read_from_slides_and_documents() {
+        assert_eq!(chart_xml(CHART.as_bytes()), ["[chart] Doanh thu", "[chart] 2025: Q1=410; Q2=520"]);
+        let rels = r#"<Relationships><Relationship Id="r1" Type="http://x/relationships/chart" Target="../charts/chart1.xml"/></Relationships>"#;
+        let slide = r#"<p:sld xmlns:p="p" xmlns:a="a"><a:p><a:r><a:t>Kết quả</a:t></a:r></a:p></p:sld>"#;
+        let d = parse_pptx(&zip_parts(&[("ppt/presentation.xml", "<p/>"), ("ppt/slides/slide1.xml", slide), ("ppt/slides/_rels/slide1.xml.rels", rels), ("ppt/charts/chart1.xml", CHART)])).unwrap();
+        assert!(read(&d, Some("1"), None, None).unwrap().contains("[chart] 2025: Q1=410; Q2=520"));
+        let rels = r#"<Relationships><Relationship Id="r1" Type="http://x/relationships/chart" Target="charts/chart1.xml"/></Relationships>"#;
+        let body = r#"<w:document xmlns:w="w"><w:body><w:p><w:r><w:t>Body</w:t></w:r></w:p></w:body></w:document>"#;
+        let d = parse_docx(&zip_parts(&[("word/document.xml", body), ("word/_rels/document.xml.rels", rels), ("word/charts/chart1.xml", CHART)])).unwrap();
+        assert!(d.units.iter().any(|u| u.name == "(charts)" && u.lines.iter().any(|l| l.1.contains("Q2=520"))));
+    }
+
+    #[test]
+    fn word_headers_footers_footnotes_and_comments_are_read_after_the_body() {
+        let w = |root: &str, text: &str| format!(r#"<w:{root} xmlns:w="w"><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:{root}>"#);
+        let body = r#"<w:document xmlns:w="w"><w:body><w:p><w:r><w:t>Body text</w:t></w:r></w:p></w:body></w:document>"#;
+        let comments = r#"<w:comments xmlns:w="w"><w:comment w:author="Lan"><w:p><w:r><w:t>Fix this &amp; that</w:t></w:r></w:p></w:comment></w:comments>"#;
+        let d = parse_docx(&zip_parts(&[("word/document.xml", body), ("word/header1.xml", &w("hdr", "CONFIDENTIAL")), ("word/header2.xml", &w("hdr", "CONFIDENTIAL")), ("word/footer1.xml", &w("ftr", "Version 3")), ("word/footnotes.xml", &w("footnotes", "See annex")), ("word/comments.xml", comments)])).unwrap();
+        let names: Vec<&str> = d.units.iter().map(|u| u.name.as_str()).collect();
+        assert_eq!(names, ["(start of document)", "(headers and footers)", "(footnotes)", "(comments)"]);
+        let lines: Vec<&str> = d.units.iter().skip(1).flat_map(|u| u.lines.iter().map(|l| l.1.as_str())).collect();
+        assert_eq!(lines, ["[footer] Version 3", "[header] CONFIDENTIAL", "[footnote] See annex", "[comment by Lan] Fix this & that"]);
     }
 
     #[test]

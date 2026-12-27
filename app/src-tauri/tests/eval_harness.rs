@@ -142,12 +142,6 @@ async fn every_case_is_solvable_with_the_real_tools_and_gets_full_marks() {
         let mut turns: Vec<String> = s["steps"].as_array().unwrap().iter().enumerate().map(|(i, st)| tool_turn(&format!("t{i}"), st["tool"].as_str().unwrap(), st["input"].clone())).collect();
         turns.extend(answers.iter().map(|a| text_turn(a)));
         let r = run_case(&cfg_for(turns).await, "sk-ant-test-0123456789", "claude-test", c, &base, 1).await;
-        // A known gap of the tools: the case stays in the exam, and this says so when the gap is closed.
-        if s["knownGap"].is_string() {
-            let w = s["evidence"][0].as_str().unwrap();
-            assert!(!r.tool_output.contains(w), "{}: the tools now return {w}; remove knownGap from solutions.json", c.id);
-            continue;
-        }
         if !r.passed {
             bad.push(format!("{}: {:?} {:?}\n{}", c.id, r.failures, r.error, r.tool_output));
         }
