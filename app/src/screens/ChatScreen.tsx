@@ -37,21 +37,43 @@ function errorText(e: CommandError, backend: Backend, provider: Provider): strin
   return t("chat.errorBubble", { message: e.message });
 }
 
+/** What the tab of a chat shows. */
+export interface ChatInfo {
+  sessionId: string | null;
+  title: string;
+  running: boolean;
+  /** An approval or a question waits for the user. */
+  waiting: boolean;
+  /** Nothing in it yet: it can be reused for another chat. */
+  blank: boolean;
+}
+
+export interface ChatScreenProps {
+  initialSessionId?: string | null;
+  backend?: Backend;
+  /** Folder and model choices appear once the settings are loaded. */
+  settings?: AppSettings | null;
+  /** The settings changed on the backend (a folder was added). */
+  onSettings?: (s: AppSettings) => void;
+  /** Leads to the Settings screen (the key is entered there). */
+  onOpenSettings?: () => void;
+  /** Leads to the "Giao việc" screen (the last welcome card). */
+  onOpenTasks?: () => void;
+  /** False while another screen or chat tab is shown; the key is looked up again when this one comes back. */
+  visible?: boolean;
+  /** Another chat tab is the current one. */
+  inactive?: boolean;
+  /** No further tab can be opened. */
+  full?: boolean;
+  onInfo?: (info: ChatInfo) => void;
+  /** With tabs: "new chat" opens one and leaves this chat (and its run) as it is. */
+  onNewChat?: () => void;
+  /** With tabs: true when another tab already shows the session, which it then brings up. */
+  onShowElsewhere?: (sessionId: string) => boolean;
+}
+
 export function ChatScreen(
-  { initialSessionId = null, backend = "api", settings = null, onSettings, onOpenSettings, onOpenTasks, visible = true }: {
-    initialSessionId?: string | null;
-    backend?: Backend;
-    /** Folder and model choices appear once the settings are loaded. */
-    settings?: AppSettings | null;
-    /** The settings changed on the backend (a folder was added). */
-    onSettings?: (s: AppSettings) => void;
-    /** Leads to the Settings screen (the key is entered there). */
-    onOpenSettings?: () => void;
-    /** Leads to the "Giao việc" screen (the last welcome card). */
-    onOpenTasks?: () => void;
-    /** False while another screen is shown; the key is looked up again when this one comes back. */
-    visible?: boolean;
-  } = {},
+  { initialSessionId = null, backend = "api", settings = null, onSettings, onOpenSettings, onOpenTasks, visible = true, inactive = false, full = false, onInfo, onNewChat, onShowElsewhere }: ChatScreenProps = {},
 ) {
   const agent = useAgent(initialSessionId);
   const { state, running } = agent;
@@ -79,6 +101,10 @@ export function ChatScreen(
   const pendingId = pendingCallId(state);
   const { scrollRef, away, following, toEnd, settle, onScroll, keepPlace, readerOpened } = useStickToEnd(pendingId !== null);
   const hintId = useId();
+  const uid = useId();
+  // One chat at a time owns the plain ids.
+  const titleId = inactive ? `${uid}-title` : "chat-title";
+  const inputId = inactive ? `${uid}-input` : "chat-input";
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const listId = useId();
   const [skills, setSkills] = useState<SkillInfo[]>([]);
@@ -311,6 +337,7 @@ export function ChatScreen(
   };
 
   const onSelect = async (id: string) => {
+    if (id !== "" && onShowElsewhere?.(id)) return;
     setLoadError(null);
     clearFiles();
     toEnd(); // a freshly opened session starts at its latest message
@@ -323,13 +350,34 @@ export function ChatScreen(
 
   const list = sessions.data ?? [];
 
+  const firstUser = state.items.find((i) => i.kind === "user");
+  const title = list.find((x) => x.id === state.sessionId)?.title || (firstUser?.kind === "user" ? firstUser.text.slice(0, 60) : "");
+  const waiting = pendingId !== null;
+  const blank = state.sessionId === null && state.items.length === 0 && !running && draft === "" && files.length === 0;
+  useEffect(() => {
+    onInfo?.({ sessionId: state.sessionId, title, running, waiting, blank });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.sessionId, title, running, waiting, blank]);
+
+  // A hidden chat cannot be measured or scrolled: catch up when it is shown again.
+  const wasVisible = useRef(visible);
+  useLayoutEffect(() => {
+    if (visible && !wasVisible.current) {
+      if (inputRef.current) autoGrow(inputRef.current);
+      if (following()) toEnd();
+      if (onInfo) sessions.reload(); // another tab may have added or renamed a chat
+    }
+    wasVisible.current = visible;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible]);
+
   const cache = cacheStats(state.usage);
   const roundLimit = state.runState === "done" && state.stopReason === "round_limit";
 
   return (
     <section
       className={dropping ? "chat chat-dropping" : "chat"}
-      aria-labelledby="chat-title"
+      aria-labelledby={titleId}
       onDragEnter={(e: DragEvent<HTMLElement>) => { if (hasFiles(e)) { e.preventDefault(); dragDepth.current++; setDropping(!running); } }}
       onDragOver={(e: DragEvent<HTMLElement>) => { if (hasFiles(e)) e.preventDefault(); }} // without this the browser refuses the drop
       onDragLeave={(e: DragEvent<HTMLElement>) => { if (hasFiles(e) && --dragDepth.current <= 0) { dragDepth.current = 0; setDropping(false); } }}
@@ -343,7 +391,7 @@ export function ChatScreen(
     >
       {dropping && <div className="drop-hint" aria-hidden="true">{t("attach.drop")}</div>}
       <header className="chat-head">
-        <h1 id="chat-title">{t("chat.title")}</h1>
+        <h1 id={titleId}>{t("chat.title")}</h1>
         <SessionBar
           sessions={list}
           currentId={state.sessionId && list.some((x) => x.id === state.sessionId) ? state.sessionId : null}
@@ -360,7 +408,7 @@ export function ChatScreen(
         )}
         {state.context && <ContextMeter context={state.context} />}
         <CheckpointPanel sessionId={state.sessionId} disabled={running} refreshKey={running} />
-        <button type="button" className="btn chat-new" disabled={running} onClick={() => void onSelect("")}>{t("chat.newChatButton")}</button>
+        <button type="button" className="btn chat-new" disabled={onNewChat ? full : running} title={full ? t("chat.tab.full") : undefined} onClick={() => (onNewChat ? onNewChat() : void onSelect(""))}>{t("chat.newChatButton")}</button>
       </header>
 
       <div className="chat-notices">
@@ -466,9 +514,9 @@ export function ChatScreen(
               inputRef.current?.focus();
             }}
           />
-          <label className="visually-hidden" htmlFor="chat-input">{t("chat.input")}</label>
+          <label className="visually-hidden" htmlFor={inputId}>{t("chat.input")}</label>
           <textarea
-            id="chat-input"
+            id={inputId}
             ref={inputRef}
             rows={1}
             value={draft}

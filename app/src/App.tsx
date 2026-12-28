@@ -7,7 +7,7 @@ import { Sidebar, type ScreenId } from "./components/Sidebar";
 import { usePageKeys } from "./hooks/usePageKeys";
 import { useTasks } from "./hooks/useTasks";
 import { AuditScreen } from "./screens/AuditScreen";
-import { ChatScreen } from "./screens/ChatScreen";
+import { ChatTabs, type OpenChat } from "./screens/ChatTabs";
 import { InboxScreen } from "./screens/InboxScreen";
 import { MemoryScreen } from "./screens/MemoryScreen";
 import { SchedulesScreen } from "./screens/SchedulesScreen";
@@ -29,8 +29,7 @@ export default function App() {
   const [screen, setScreen] = useState<ScreenId>("chat");
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [theme, setTheme] = useState<Theme>("system");
-  const [chatSession, setChatSession] = useState<string | null>(null);
-  const [chatKey, setChatKey] = useState(0);
+  const [openChat, setOpenChat] = useState<OpenChat | null>(null);
   const settingsRef = useRef<AppSettings | null>(null);
   settingsRef.current = settings;
   const tasks = useTasks();
@@ -94,8 +93,7 @@ export default function App() {
 
   const openInChat = (id: string) => {
     setOpenTask(null);
-    setChatSession(id);
-    setChatKey((k) => k + 1);
+    setOpenChat((o) => ({ id, seq: (o?.seq ?? 0) + 1 }));
     setScreen("chat");
   };
 
@@ -107,9 +105,8 @@ export default function App() {
         <main id="main" ref={mainRef} tabIndex={-1} className={screen === "chat" ? "main-chat" : undefined}>
           {/* Chat stays mounted so an active run survives navigation. */}
           <div className="chat-host" hidden={screen !== "chat"}>
-            <ChatScreen
-              key={chatKey}
-              initialSessionId={chatSession}
+            <ChatTabs
+              open={openChat}
               backend={settings?.backend ?? "api"}
               settings={settings}
               onSettings={setSettings}
