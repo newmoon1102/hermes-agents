@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { proposalsList, settingsGet, settingsSave } from "./api/commands";
+import { memoryNotes, proposalsList, settingsGet, settingsSave } from "./api/commands";
+import { MEMORY_CHANGED } from "./components/MemorySuggestionCard";
 import type { AppSettings, Theme } from "./api/types";
 import { Sidebar, type ScreenId } from "./components/Sidebar";
 import { usePageKeys } from "./hooks/usePageKeys";
@@ -37,6 +38,16 @@ export default function App() {
   const [openProposals, setOpenProposals] = useState(0);
   useEffect(() => {
     proposalsList().then((docs) => setOpenProposals(Array.isArray(docs) ? openCount(docs) : 0), () => undefined);
+  }, []);
+
+  const [pendingMemories, setPendingMemories] = useState(0);
+  useEffect(() => {
+    const count = () => {
+      memoryNotes().then((n) => setPendingMemories(n?.pending?.length ?? 0), () => undefined);
+    };
+    count();
+    window.addEventListener(MEMORY_CHANGED, count);
+    return () => window.removeEventListener(MEMORY_CHANGED, count);
   }, []);
 
   useEffect(() => {
@@ -87,7 +98,7 @@ export default function App() {
   return (
     <div className="app">
       <a className="skip-link" href="#main">{t("app.skipToContent")}</a>
-      <Sidebar current={screen} onNavigate={navigate} theme={theme} onTheme={changeTheme} waitingTasks={waitingCount(tasks.load.data)} openProposals={openProposals} />
+      <Sidebar current={screen} onNavigate={navigate} theme={theme} onTheme={changeTheme} waitingTasks={waitingCount(tasks.load.data)} openProposals={openProposals} pendingMemories={pendingMemories} />
       <div className="content">
         <main id="main" ref={mainRef} tabIndex={-1} className={screen === "chat" ? "main-chat" : undefined}>
           {/* Chat stays mounted so an active run survives navigation. */}

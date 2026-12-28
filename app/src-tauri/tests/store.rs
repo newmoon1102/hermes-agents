@@ -196,17 +196,15 @@ fn memory_add_appends_entries_and_enforces_caps() {
     assert_eq!(code(m.add("memory", "bad § entry")), ErrorCode::EParse);
     assert_eq!(code(m.add("memory", "   ")), ErrorCode::EParse);
     assert_eq!(code(m.add("nope", "x")), ErrorCode::EParse);
-    // caps are separate: MEMORY 8000, USER 4000
-    let mut mem = FileMemoryStore::new(tmp.path().join("b"), ticking_clock());
-    for _ in 0..4 {
-        mem.add("memory", &"a".repeat(1900)).unwrap();
+    // file caps are separate (MEMORY_CAP, USER_CAP)
+    for (dir, target, cap) in [("b", "memory", MEMORY_CAP), ("c", "user", USER_CAP)] {
+        let mem = FileMemoryStore::new(tmp.path().join(dir), ticking_clock());
+        for _ in 0..cap / 1903 {
+            mem.add(target, &"a".repeat(1900)).unwrap();
+        }
+        assert_eq!(code(mem.add(target, &"a".repeat(1900))), ErrorCode::ELimit);
+        assert!(mem.read(target).unwrap().chars().count() <= cap);
     }
-    assert_eq!(code(mem.add("memory", &"a".repeat(1900))), ErrorCode::ELimit);
-    mem = FileMemoryStore::new(tmp.path().join("c"), ticking_clock());
-    mem.add("user", &"u".repeat(1900)).unwrap();
-    mem.add("user", &"u".repeat(1900)).unwrap();
-    assert_eq!(code(mem.add("user", &"u".repeat(1900))), ErrorCode::ELimit);
-    assert!(mem.read("user").unwrap().chars().count() <= USER_CAP);
 }
 
 #[test]

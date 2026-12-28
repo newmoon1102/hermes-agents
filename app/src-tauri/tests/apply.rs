@@ -217,7 +217,7 @@ fn memory_append_and_limit() {
     let doc = env.import(&learning_doc(&format!(
         "{}{}",
         p_block(1, "MEMORY.md", "memory", "new entry", "`Third fact.`"),
-        p_block(2, "MEMORY.md", "memory", "new entry", &format!("`{}`", "x".repeat(2200)))
+        p_block(2, "MEMORY.md", "memory", "new entry", &format!("`{}`", "x".repeat(32_000)))
     )));
     let ctx = env.ctx.clone();
     let p = env.svc.preview(&doc.blocks[0].block_ref, &ctx).unwrap();
@@ -230,11 +230,11 @@ fn memory_append_and_limit() {
     assert_eq!(p2.deny_reasons[0].code, ErrorCode::ELimit);
     assert_eq!(std::fs::read_to_string(&mem).unwrap(), after);
 
-    // Exactly at the limit is fine; one more char (2,201) is E_LIMIT.
+    // Exactly at the limit is fine; one more char is E_LIMIT.
     let mut env2 = Env::new();
-    let base = "y".repeat(2190);
+    let base = "y".repeat(31_990);
     let mem2 = env2.write("memories/MEMORY.md", &base);
-    // base + "\n§\n" (3 chars) + new: 2190 + 3 + 7 = 2200 ok; + 8 = 2201 refused.
+    // base + "\n§\n" (3 chars) + new: 31990 + 3 + 7 = 32000 ok; + 8 = 32001 refused.
     let doc2 = env2.import(&learning_doc(&format!(
         "{}{}",
         p_block(1, "MEMORY.md", "memory", "new entry", "`1234567`"),
@@ -245,7 +245,7 @@ fn memory_append_and_limit() {
     assert!(ok.allowed, "{:?}", ok.deny_reasons);
     let bad = env2.svc.preview(&doc2.blocks[1].block_ref, &ctx2).unwrap();
     assert_eq!(bad.deny_reasons[0].code, ErrorCode::ELimit);
-    assert!(bad.deny_reasons[0].message.contains("2201"));
+    assert!(bad.deny_reasons[0].message.contains("32001"));
     assert_eq!(std::fs::read_to_string(&mem2).unwrap(), base);
 }
 

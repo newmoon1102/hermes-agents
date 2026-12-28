@@ -187,6 +187,7 @@ describe("Page keys on every kind of screen", () => {
     render(<App />);
     const nav = screen.getByRole("button", { name: "Bộ nhớ" });
     fireEvent.click(nav);
+    fireEvent.click(screen.getByRole("button", { name: "Sửa dạng văn bản" }));
     const editor = await screen.findByLabelText("Nội dung MEMORY");
     size(editor, 2000, 400);
     fireEvent.keyDown(nav, { key: "PageDown" });

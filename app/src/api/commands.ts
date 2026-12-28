@@ -3,7 +3,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   AgentSendRequest, AgentStarted, ApplyPreview, ApplyResult, ApprovalDecision, AppInfo,
-  AppSettings, AuditPage, CliCheck, DecisionResult, MemoryDoc, ProposalDocSummary, ProposalDocument,
+  AppSettings, AuditPage, CliCheck, DecisionResult, MemoryDoc, MemoryNotes, MemorySuggestion, NoteDraft, ProposalDocSummary, ProposalDocument,
   Schedule, ScheduleInput, ScheduleRun, SecretSlotName, SecretStatus, SessionSummary,
   SessionView, SkillDoc, SkillHit, SkillImportReport, SkillInfo,
   CheckpointView, GitOverview, RepoInfo, RewindResult, StorageArea, TaskInput, TaskNotifyCheck, TaskRecord,
@@ -47,6 +47,15 @@ export const sessionArchive = (sessionId: string): Promise<void> => invoke<void>
 export const memoryGet = (): Promise<MemoryDoc[]> => invoke<MemoryDoc[]>("memory_get");
 export const memorySave = (name: string, content: string): Promise<MemoryDoc> =>
   invoke<MemoryDoc>("memory_save", { name, content });
+export const memoryNotes = (): Promise<MemoryNotes> => invoke<MemoryNotes>("memory_notes");
+export const memoryNoteSave = (id: string | null, note: NoteDraft): Promise<void> =>
+  invoke<void>("memory_note_save", { id, ...note });
+export const memoryNoteArchive = (id: string, archived: boolean): Promise<void> =>
+  invoke<void>("memory_note_archive", { id, archived });
+export const memoryDecide = (id: string, save: boolean, changed?: NoteDraft): Promise<void> =>
+  invoke<void>("memory_decide", { id, save, ...changed });
+export const memorySuggestion = (id: string): Promise<MemorySuggestion | null> =>
+  invoke<MemorySuggestion | null>("memory_suggestion", { id });
 
 export const skillsList = (): Promise<SkillInfo[]> => invoke<SkillInfo[]>("skills_list");
 export const skillGet = (name: string): Promise<SkillDoc> => invoke<SkillDoc>("skill_get", { name });

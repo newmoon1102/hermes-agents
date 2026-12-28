@@ -23,6 +23,7 @@ pub(crate) mod sub;
 pub mod tools;
 pub mod web;
 
+use crate::store::notes::{Note, NoteKind};
 use crate::anthropic::{is_server_tool, stream_turn, summarize, AnthropicConfig, TurnRequest};
 use crate::error::{err, redact, redact_error, CmdResult};
 use crate::model::*;
@@ -133,6 +134,27 @@ pub trait MemoryStore: Send + Sync {
     fn read(&self, target: &str) -> CmdResult<String>;
     /// Append one `§` entry (cap enforced by the store, ELimit when exceeded). Returns a short confirmation.
     fn add(&self, target: &str, text: &str) -> CmdResult<String>;
+    /// The notes in use, read from both documents.
+    fn notes(&self) -> CmdResult<Vec<Note>> {
+        let mut v = crate::store::notes::parse("MEMORY", &self.read("memory")?);
+        v.extend(crate::store::notes::parse("USER", &self.read("user")?));
+        Ok(v)
+    }
+    /// Keep a proposed memory until the user decides; returns its id.
+    fn suggest(&self, _new: NewSuggestion) -> CmdResult<String> {
+        Err(crate::error::err(crate::model::ErrorCode::EInvalidState, "memory suggestions are not available here"))
+    }
+}
+
+/// What the agent proposes to remember.
+#[derive(Debug, Clone)]
+pub struct NewSuggestion {
+    pub kind: NoteKind,
+    pub scope: Option<String>,
+    pub text: String,
+    pub why: String,
+    pub replaces: Option<String>,
+    pub from: Option<String>,
 }
 
 /// Skill library access.

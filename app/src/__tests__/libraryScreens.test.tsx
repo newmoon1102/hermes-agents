@@ -48,6 +48,7 @@ describe("MemoryScreen", () => {
       return null;
     });
     render(<MemoryScreen />);
+    fireEvent.click(screen.getByRole("button", { name: "Sửa dạng văn bản" }));
     const ta = (await screen.findByLabelText(/Nội dung MEMORY/)) as HTMLTextAreaElement;
     expect(screen.getByText("Dung lượng: 3/8000 ký tự")).toBeInTheDocument();
     fireEvent.change(ta, { target: { value: "abcde" } });
@@ -68,6 +69,7 @@ describe("MemoryScreen", () => {
       throw { code: "E_LIMIT", message: "MEMORY vượt 8000", detail: null };
     });
     render(<MemoryScreen />);
+    fireEvent.click(screen.getByRole("button", { name: "Sửa dạng văn bản" }));
     fireEvent.change(await screen.findByLabelText(/Nội dung MEMORY/), { target: { value: "xyz" } });
     fireEvent.click(screen.getByRole("button", { name: "Lưu bộ nhớ" }));
     const alert = await screen.findByRole("alert");

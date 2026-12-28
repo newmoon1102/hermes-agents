@@ -1,125 +1,223 @@
-import { useEffect, useId, useState } from "react";
-import { memoryGet, memorySave } from "../api/commands";
-import type { CommandError, MemoryDoc, MemoryName } from "../api/types";
+import { useState } from "react";
+import { memoryDecide, memoryNoteArchive, memoryNoteSave, memoryNotes } from "../api/commands";
+import type { CommandError, MemoryNote, MemoryNotes, NoteDraft, NoteKind } from "../api/types";
 import { AsyncView } from "../components/AsyncView";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorPanel } from "../components/ErrorPanel";
+import { MemoryRaw } from "../components/MemoryRaw";
+import { announceMemory } from "../components/MemorySuggestionCard";
+import { KINDS, NoteForm, scopeLabel } from "../components/noteUi";
 import { useLoad } from "../hooks/useLoad";
 import { t, toCommandError } from "../i18n/vi";
 import "../styles/library.css";
 
+type Tab = "active" | "pending" | "archive";
+/** The note or suggestion being edited ("new" for a note that does not exist yet). */
+type Editing = string | null;
+
+const EVERY = "*";
+
+function sourceLine(n: MemoryNote): string {
+  const source = n.from
+    ? t("memory.fromChat", { title: n.from })
+    : t(n.source === "user" ? "memory.source.user" : n.source === "suggestion" ? "memory.source.suggestion" : "memory.source.hand");
+  return n.added ? `${t("memory.added", { date: n.added })} · ${source}` : source;
+}
+
 export function MemoryScreen() {
-  const areaId = useId();
-  const load = useLoad(memoryGet, []);
-  const [active, setActive] = useState<MemoryName>("MEMORY");
-  const [drafts, setDrafts] = useState<Partial<Record<MemoryName, string>>>({});
-  const [saved, setSaved] = useState<Partial<Record<MemoryName, MemoryDoc>>>({});
-  const [pending, setPending] = useState<MemoryName | null>(null);
-  const [error, setError] = useState<CommandError | null>(null);
-  const [ok, setOk] = useState(false);
+  const [raw, setRaw] = useState(false);
+  const [adding, setAdding] = useState(false);
+  return (
+    <section className={raw ? "screen screen-fixed" : "screen"} aria-labelledby="memory-title">
+      <header className="screen-head">
+        <h1 id="memory-title">{t("memory.title")}</h1>
+        <div className="note-row">
+          <button type="button" className="btn" onClick={() => { setRaw(!raw); setAdding(false); }}>
+            {t(raw ? "memory.rawBack" : "memory.raw")}
+          </button>
+          {!raw && <button type="button" className="btn btn-primary" onClick={() => setAdding(true)}>{t("memory.addNote")}</button>}
+        </div>
+      </header>
+      {raw ? <MemoryRaw /> : <Notes adding={adding} onAdded={() => setAdding(false)} />}
+    </section>
+  );
+}
+
+function Notes({ adding, onAdded }: { adding: boolean; onAdded: () => void }) {
+  const load = useLoad(memoryNotes, []);
+  const [fresh, setFresh] = useState<MemoryNotes | null>(null);
+  const [tab, setTab] = useState<Tab>("active");
+  const [query, setQuery] = useState("");
+  const [scope, setScope] = useState(EVERY);
+  const [kind, setKind] = useState<NoteKind | typeof EVERY>(EVERY);
+  const [editing, setEditing] = useState<Editing>(null);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<CommandError | null>(null);
 
-  const docs = load.data;
-  const doc = docs?.find((d) => d.name === active);
-  const base = doc ? (saved[active] ?? doc) : null;
-  const draft = drafts[active] ?? base?.content ?? "";
-  const dirty = base !== null && draft !== base.content;
-  const anyDirty = (Object.keys(drafts) as MemoryName[]).some((n) => {
-    const d = docs?.find((x) => x.name === n);
-    return d !== undefined && drafts[n] !== undefined && drafts[n] !== (saved[n] ?? d).content;
-  });
-
-  useEffect(() => {
-    if (!anyDirty) return;
-    const h = (e: BeforeUnloadEvent) => { e.preventDefault(); };
-    window.addEventListener("beforeunload", h);
-    return () => window.removeEventListener("beforeunload", h);
-  }, [anyDirty]);
-
-  const switchTo = (n: MemoryName) => {
-    if (n === active) return;
-    if (dirty) { setPending(n); return; }
-    setActive(n); setError(null); setOk(false);
-  };
-  const discardAndSwitch = () => {
-    if (!pending) return;
-    setDrafts((d) => ({ ...d, [active]: undefined }));
-    setActive(pending); setPending(null); setError(null); setOk(false);
-  };
-
-  const save = async () => {
-    if (!base) return;
-    setBusy(true); setError(null); setOk(false);
+  /** Run a change, then read the notes again. */
+  const change = async (what: () => Promise<void>, done?: () => void) => {
+    setBusy(true); setError(null);
     try {
-      const res = await memorySave(active, draft);
-      setSaved((s) => ({ ...s, [active]: res }));
-      setDrafts((d) => ({ ...d, [active]: undefined }));
-      setOk(true);
+      await what();
+      done?.();
     } catch (e) {
       setError(toCommandError(e));
-    } finally {
-      setBusy(false);
     }
+    try {
+      setFresh(await memoryNotes());
+      announceMemory();
+    } catch (e) {
+      setError(toCommandError(e));
+    }
+    setBusy(false);
   };
 
-  const used = [...draft].length;
-  const limit = base?.charLimit ?? 0;
+  const matches = (n: { text: string; kind: NoteKind; scope: string | null }) =>
+    (kind === EVERY || n.kind === kind) &&
+    (scope === EVERY || (n.scope ?? "") === scope) &&
+    n.text.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
 
   return (
-    <section className="screen screen-fixed" aria-labelledby="memory-title">
-      <header className="screen-head"><h1 id="memory-title">{t("memory.title")}</h1></header>
-      <AsyncView load={load} isEmpty={(d) => d.length === 0} empty={<EmptyState>{t("memory.empty")}</EmptyState>}>
-        {(list) => (
+    <AsyncView load={load} isEmpty={() => false} empty={null}>
+      {(first) => {
+        const data = fresh ?? first;
+        const scopes = [...new Set([...data.folders, ...data.notes.flatMap((n) => (n.scope === null ? [] : [n.scope]))])];
+        const shown = data.notes.filter(matches);
+        const groups = [...new Set(shown.map((n) => n.scope))].sort((a, b) => (a === null ? -1 : b === null ? 1 : a.localeCompare(b)));
+        const counts: Record<Tab, number> = { active: data.notes.length, pending: data.pending.length, archive: data.archived.length };
+        const blank: NoteDraft = { kind: "project", scope: null, text: "" };
+        return (
           <>
+            {adding && (
+              <div className="note-card">
+                <NoteForm
+                  initial={blank} folders={data.folders} busy={busy} onCancel={onAdded}
+                  onSave={(d) => void change(() => memoryNoteSave(null, d), onAdded)}
+                />
+              </div>
+            )}
             <div className="tabs" role="tablist" aria-label={t("memory.tabs")}>
-              {list.map((d) => (
-                <button
-                  key={d.name} type="button" role="tab" className="tab" aria-selected={d.name === active}
-                  onClick={() => switchTo(d.name)}
-                >
-                  {t(d.name === "MEMORY" ? "memory.MEMORY" : "memory.USER")}
+              {(["active", "pending", "archive"] as Tab[]).map((x) => (
+                <button key={x} type="button" role="tab" className="tab" aria-selected={tab === x} onClick={() => { setTab(x); setEditing(null); }}>
+                  {t(`memory.tab.${x}`)} <span className="badge">{counts[x]}</span>
                 </button>
               ))}
             </div>
-            {pending && (
-              <div className="notice notice-warn" role="alert">
-                <p>{t("memory.unsavedSwitch")}</p>
-                <button type="button" className="btn" onClick={discardAndSwitch}>{t("memory.discard")}</button>{" "}
-                <button type="button" className="btn" onClick={() => setPending(null)}>{t("memory.stay")}</button>
+            {error && <ErrorPanel error={error} />}
+
+            {tab === "active" && (
+              <div role="tabpanel" className="note-list">
+                <div className="lib-toolbar">
+                  <input type="search" aria-label={t("memory.search")} placeholder={t("memory.search")} value={query} onChange={(e) => setQuery(e.target.value)} />
+                  <label>
+                    {t("memory.filterScope")}{" "}
+                    <select value={scope} onChange={(e) => setScope(e.target.value)}>
+                      <option value={EVERY}>{t("memory.all")}</option>
+                      <option value="">{t("memory.everywhere")}</option>
+                      {scopes.map((f) => <option key={f} value={f}>{scopeLabel(f)}</option>)}
+                    </select>
+                  </label>
+                  <label>
+                    {t("memory.filterKind")}{" "}
+                    <select value={kind} onChange={(e) => setKind(e.target.value as NoteKind | typeof EVERY)}>
+                      <option value={EVERY}>{t("memory.all")}</option>
+                      {KINDS.map((k) => <option key={k} value={k}>{t(`memory.kind.${k}`)}</option>)}
+                    </select>
+                  </label>
+                </div>
+                {data.inject ? (
+                  <div className="gauge">
+                    <progress value={data.used} max={data.budget} aria-label={t("memory.sentUsage", { used: data.used, budget: data.budget })} />
+                    <span className="muted">{t("memory.sentUsage", { used: data.used, budget: data.budget })}</span>
+                  </div>
+                ) : <p className="notice notice-warn">{t("memory.injectOff")}</p>}
+                {shown.length === 0 && <EmptyState>{t("memory.noNotes")}</EmptyState>}
+                {groups.map((g) => (
+                  <section key={g ?? ""} className="note-list" aria-label={scopeLabel(g)}>
+                    <h2 className="note-group">{scopeLabel(g)}</h2>
+                    {shown.filter((n) => n.scope === g).map((n) => (
+                      <article key={n.id} className="note-card">
+                        {editing === n.id ? (
+                          <NoteForm
+                            initial={n} folders={data.folders} busy={busy} onCancel={() => setEditing(null)}
+                            onSave={(d) => void change(() => memoryNoteSave(n.id, d), () => setEditing(null))}
+                          />
+                        ) : (
+                          <>
+                            <span className="badge">{t(`memory.kind.${n.kind}`)}</span>
+                            <div className="note-body">
+                              <p>{n.text}</p>
+                              <p className="note-meta">{sourceLine(n)}</p>
+                              {n.cut && <p className="note-meta lib-over">{t("memory.sentPart")}</p>}
+                              {data.inject && !n.sent && (
+                                <p className="note-meta lib-over">
+                                  {t(n.scope !== null && !data.folders.includes(n.scope) ? "memory.notSentFolder" : "memory.notSentBudget")}
+                                </p>
+                              )}
+                            </div>
+                            <div className="note-row">
+                              <button type="button" className="btn" onClick={() => setEditing(n.id)}>{t("common.edit")}</button>
+                              <button type="button" className="btn" disabled={busy} onClick={() => void change(() => memoryNoteArchive(n.id, true))}>{t("memory.archive")}</button>
+                            </div>
+                          </>
+                        )}
+                      </article>
+                    ))}
+                  </section>
+                ))}
               </div>
             )}
-            {base && (
-              <div role="tabpanel" className="memory-panel">
-                <p className="muted">{t("memory.hint")}</p>
-                {!base.exists && <p className="muted">{t("memory.missing")}</p>}
-                <label htmlFor={areaId}>{t("memory.editor", { name: base.name })}</label>
-                <textarea
-                  id={areaId} className="lib-textarea" value={draft} data-page-scroll
-                  onChange={(e) => { setDrafts((d) => ({ ...d, [active]: e.target.value })); setOk(false); }}
-                />
-                <div className="gauge">
-                  <progress
-                    value={Math.min(used, limit)} max={limit || 1}
-                    aria-label={t("memory.gaugeLabel", { name: base.name })}
-                  />
-                  <span className={used > limit ? "lib-over" : "muted"}>
-                    {t("memory.gauge", { used, limit })}
-                  </span>
-                  {used > limit && <span className="field-error">{t("memory.overLimit")}</span>}
-                </div>
-                {dirty && <p className="muted" role="status">{t("memory.dirty")}</p>}
-                {ok && <p className="notice" role="status">{t("common.saved")}</p>}
-                {error && <ErrorPanel error={error} />}
-                <div className="lib-actions">
-                  <button type="button" className="btn btn-primary" disabled={busy || !dirty} onClick={() => void save()}>
-                    {t("memory.save")}
-                  </button>
-                </div>
+
+            {tab === "pending" && (
+              <div role="tabpanel" className="note-list">
+                <p className="notice">{t("memory.pendingHint")}</p>
+                {data.pending.length === 0 && <EmptyState>{t("memory.noPending")}</EmptyState>}
+                {data.pending.map((s) => (
+                  <article key={s.id} className="note-card">
+                    {editing === s.id ? (
+                      <NoteForm
+                        initial={s} folders={data.folders} busy={busy} onCancel={() => setEditing(null)}
+                        onSave={(d) => void change(() => memoryDecide(s.id, true, d), () => setEditing(null))}
+                      />
+                    ) : (
+                      <>
+                        <span className="badge">{s.replaces ? t("memory.replaces") : t(`memory.kind.${s.kind}`)}</span>
+                        <div className="note-body">
+                          <p className="note-meta">{s.why}</p>
+                          {s.replaces && <p className="muted"><s>{s.replaces}</s></p>}
+                          <p><strong>{s.text}</strong></p>
+                          <p className="note-meta">{scopeLabel(s.scope)}{s.replaces ? ` · ${t("memory.oldKept")}` : ""}</p>
+                        </div>
+                        <div className="note-row">
+                          <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void change(() => memoryDecide(s.id, true))}>{t("common.save")}</button>
+                          <button type="button" className="btn" onClick={() => setEditing(s.id)}>{t("memory.editThenSave")}</button>
+                          <button type="button" className="btn" disabled={busy} onClick={() => void change(() => memoryDecide(s.id, false))}>{t("memory.reject")}</button>
+                        </div>
+                      </>
+                    )}
+                  </article>
+                ))}
+              </div>
+            )}
+
+            {tab === "archive" && (
+              <div role="tabpanel" className="note-list">
+                {data.archived.length === 0 && <EmptyState>{t("memory.noArchive")}</EmptyState>}
+                {data.archived.map((n) => (
+                  <article key={n.id} className="note-card">
+                    <span className="badge">{t(`memory.kind.${n.kind}`)}</span>
+                    <div className="note-body">
+                      <p>{n.text}</p>
+                      <p className="note-meta">{scopeLabel(n.scope)} · {sourceLine(n)}</p>
+                    </div>
+                    <button type="button" className="btn" disabled={busy} onClick={() => void change(() => memoryNoteArchive(n.id, false))}>{t("memory.restore")}</button>
+                  </article>
+                ))}
               </div>
             )}
           </>
-        )}
-      </AsyncView>
-    </section>
+        );
+      }}
+    </AsyncView>
   );
 }

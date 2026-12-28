@@ -129,6 +129,24 @@ export interface SessionView { id: string; title: string; createdAt: string; upd
 // ---- Memory / skills ----
 export type MemoryName = "MEMORY" | "USER";
 export interface MemoryDoc { name: MemoryName; content: string; charCount: number; charLimit: number; exists: boolean; }
+export type NoteKind = "preference" | "project" | "lesson";
+export interface MemoryNote {
+  id: string; file: MemoryName; kind: NoteKind;
+  /** A workspace folder, or null for every folder. */
+  scope: string | null;
+  added: string | null; source: string | null; from: string | null; text: string;
+}
+export interface MemorySuggestion {
+  id: string; created: string; kind: NoteKind; scope: string | null; text: string; why: string;
+  replaces: string | null; from: string | null; status: "pending" | "saved" | "rejected";
+}
+export interface MemoryNotes {
+  /** `sent`: chats in the current workspace are given this note (`cut`: only its start). */
+  notes: (MemoryNote & { sent: boolean; cut: boolean })[];
+  archived: MemoryNote[]; pending: MemorySuggestion[];
+  used: number; budget: number; folders: string[]; inject: boolean;
+}
+export interface NoteDraft { kind: NoteKind; scope: string | null; text: string; }
 export interface SkillInfo { name: string; description: string; sizeBytes: number; updatedAt: string | null; }
 /** A skill that matched a search; `snippet` is a piece of its text around the match (field "body"). */
 export interface SkillHit { name: string; field: "name" | "description" | "body"; snippet?: string; }

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-memory-notes"
+description = "Enables the memory_notes command without any pre-configured scope."
+commands.allow = ["memory_notes"]
+
+[[permission]]
+identifier = "deny-memory-notes"
+description = "Denies the memory_notes command without any pre-configured scope."
+commands.deny = ["memory_notes"]

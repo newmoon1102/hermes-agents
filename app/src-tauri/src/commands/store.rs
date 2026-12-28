@@ -3,6 +3,9 @@
 use crate::audit::AuditLog;
 use crate::error::{err, CmdResult};
 use crate::model::*;
+use crate::store::memory::Suggestion;
+use crate::store::notes::{self, Note, NoteKind};
+use serde::Serialize;
 use crate::state::AppState;
 use crate::store::schedules::validate_schedule_id;
 use crate::store::sessions::flatten;
@@ -10,6 +13,27 @@ use crate::util::{rfc3339, sha256_hex};
 use tauri::{AppHandle, State};
 
 pub const SESSIONS_CAP: usize = 500;
+
+#[derive(Debug, Serialize)]
+pub struct ListedNote {
+    #[serde(flatten)]
+    pub note: Note,
+    /// Chats in the current workspace are given this note.
+    pub sent: bool,
+    /// Only the start of it is sent.
+    pub cut: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct MemoryNotes {
+    pub notes: Vec<ListedNote>,
+    pub archived: Vec<Note>,
+    pub pending: Vec<Suggestion>,
+    pub used: u32,
+    pub budget: u32,
+    pub folders: Vec<String>,
+    pub inject: bool,
+}
 
 #[tauri::command]
 pub async fn sessions_list(state: State<'_, AppState>, query: Option<String>) -> Result<Vec<SessionSummary>, CommandError> {
@@ -74,6 +98,90 @@ pub async fn memory_save(state: State<'_, AppState>, name: String, content: Stri
     let path = state.agent_home.join("memories").join(format!("{}.md", doc.name));
     audit_user_edit(&state, &path, &content, format!("memory {} saved ({} chars)", doc.name, doc.char_count))?;
     Ok(doc)
+}
+
+/// The notes screen: every note, the archive, and the suggestions that wait.
+#[tauri::command]
+pub async fn memory_notes(state: State<'_, AppState>) -> Result<MemoryNotes, CommandError> {
+    let settings = state.settings();
+    let roots = settings.allowed_roots.clone();
+    let notes = state.memory.active_notes()?;
+    let sent = notes::select(&notes, &roots);
+    let used = sent.iter().sum::<usize>();
+    let pending = state.memory.suggestions()?.into_iter().filter(|s| s.status == "pending").collect();
+    Ok(MemoryNotes {
+        notes: notes
+            .into_iter()
+            .zip(sent)
+            .map(|(note, given)| {
+                let cut = given > 0 && given < note.text.chars().count();
+                ListedNote { note, sent: given > 0 && settings.inject_memory, cut }
+            })
+            .collect(),
+        archived: state.memory.archived_notes()?,
+        pending,
+        used: used as u32,
+        budget: notes::SENT_CAP as u32,
+        folders: roots,
+        inject: settings.inject_memory,
+    })
+}
+
+fn audit_note(state: &AppState, text: &str, message: String) -> CmdResult<()> {
+    audit_user_edit(state, &state.agent_home.join("memories"), text, message)
+}
+
+fn note_fields(kind: &str, scope: Option<String>, text: &str) -> CmdResult<(NoteKind, Option<String>)> {
+    let kind = NoteKind::parse(kind).ok_or_else(|| err(ErrorCode::EParse, "unknown kind of note"))?;
+    if notes::looks_secret(text) {
+        return Err(err(ErrorCode::EParse, "a note must not contain a key or password"));
+    }
+    Ok((kind, scope.filter(|s| !s.trim().is_empty())))
+}
+
+/// Add a note (no `id`) or change one.
+#[tauri::command]
+pub async fn memory_note_save(state: State<'_, AppState>, id: Option<String>, kind: String, scope: Option<String>, text: String) -> Result<(), CommandError> {
+    let (kind, scope) = note_fields(&kind, scope, &text)?;
+    match &id {
+        Some(id) => state.memory.edit_note(id, kind, scope, &text)?,
+        None => state.memory.create_note(kind, scope, &text, "user", None)?,
+    }
+    audit_note(&state, &text, format!("memory note {}", if id.is_some() { "changed" } else { "added" }))
+}
+
+/// Out of use (`archived` true) or back into use. The note's text is kept either way.
+#[tauri::command]
+pub async fn memory_note_archive(state: State<'_, AppState>, id: String, archived: bool) -> Result<(), CommandError> {
+    if archived {
+        state.memory.archive_note(&id)?;
+    } else {
+        state.memory.restore_note(&id)?;
+    }
+    audit_note(&state, &id, format!("memory note {}", if archived { "archived" } else { "restored" }))
+}
+
+/// Save or drop a suggestion. `text` (with `kind` and `scope`) is set when the user changed it first.
+#[tauri::command]
+pub async fn memory_decide(state: State<'_, AppState>, id: String, save: bool, kind: Option<String>, scope: Option<String>, text: Option<String>) -> Result<(), CommandError> {
+    let found = state.memory.suggestions()?.into_iter().find(|s| s.id == id);
+    let found = found.ok_or_else(|| err(ErrorCode::ENotFound, "no such suggestion"))?;
+    let changed = match text {
+        Some(text) => {
+            let (kind, scope) = note_fields(kind.as_deref().unwrap_or(""), scope, &text)?;
+            Some((kind, scope, text))
+        }
+        None => None,
+    };
+    let from = found.from.as_deref().and_then(|s| state.sessions.get(s).ok().flatten()).map(|s| s.title).filter(|t| !t.is_empty());
+    state.memory.decide(&id, save, changed, from)?;
+    audit_note(&state, &found.text, format!("memory suggestion {}", if save { "saved" } else { "rejected" }))
+}
+
+/// Where a suggestion stands, for its card in the chat.
+#[tauri::command]
+pub async fn memory_suggestion(state: State<'_, AppState>, id: String) -> Result<Option<Suggestion>, CommandError> {
+    Ok(state.memory.suggestions()?.into_iter().find(|s| s.id == id))
 }
 
 #[tauri::command]

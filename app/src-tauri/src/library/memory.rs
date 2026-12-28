@@ -1,7 +1,7 @@
 //! Memory file names and caps used by the proposal apply engine (entries separated by `§`).
 
-pub const MEMORY_LIMIT: u32 = 2200;
-pub const USER_LIMIT: u32 = 1375;
+pub const MEMORY_LIMIT: u32 = crate::store::memory::MEMORY_CAP as u32;
+pub const USER_LIMIT: u32 = crate::store::memory::USER_CAP as u32;
 
 /// Char limit for a memory file name, if it is one.
 pub fn char_limit(file_name: &str) -> Option<u32> {

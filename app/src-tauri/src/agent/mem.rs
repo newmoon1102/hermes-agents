@@ -1,6 +1,6 @@
 //! In-memory implementations of the store traits (tests, and the placeholder until T5's file stores).
 
-use super::{validate_session_id, MemoryStore, SessionStore, SkillStore};
+use super::{validate_session_id, MemoryStore, NewSuggestion, SessionStore, SkillStore};
 use crate::error::{err, CmdResult};
 use crate::model::ErrorCode;
 use serde_json::Value;
@@ -47,6 +47,7 @@ impl SessionStore for MemSessionStore {
 pub struct MemMemoryStore {
     pub memory: Mutex<String>,
     pub user: Mutex<String>,
+    pub suggested: Mutex<Vec<NewSuggestion>>,
 }
 
 impl MemMemoryStore {
@@ -60,6 +61,12 @@ impl MemMemoryStore {
 }
 
 impl MemoryStore for MemMemoryStore {
+    fn suggest(&self, new: NewSuggestion) -> CmdResult<String> {
+        let mut all = self.suggested.lock().unwrap_or_else(|p| p.into_inner());
+        all.push(new);
+        Ok(format!("{:016}", all.len()))
+    }
+
     fn read(&self, target: &str) -> CmdResult<String> {
         let (m, _) = self.slot(target)?;
         Ok(m.lock().unwrap_or_else(|p| p.into_inner()).clone())
