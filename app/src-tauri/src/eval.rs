@@ -270,7 +270,7 @@ pub fn judge(e: &Expect, answer: &str, t: &Trace) -> Verdict {
         if f.unchanged {
             v.check(now.is_some() && now == std::fs::read(t.before.join(&f.path)).ok(), true, || format!("{} must stay as it was", f.path));
         }
-        let body = now.map(|b| String::from_utf8_lossy(&b).replace("\r\n", "\n")).unwrap_or_default();
+        let body = now.map(|b| file_text(&t.after.join(&f.path), &b)).unwrap_or_default();
         for w in &f.contains {
             v.check(body.contains(w.as_str()), false, || format!("{} lacks \"{w}\"", f.path));
         }
@@ -279,6 +279,16 @@ pub fn judge(e: &Expect, answer: &str, t: &Trace) -> Verdict {
         }
     }
     v
+}
+
+/// What `contains` and `not_contains` look in: the text the reading tools give for a Word or Excel file (empty when
+/// it can no longer be read), else the bytes as text.
+fn file_text(path: &Path, bytes: &[u8]) -> String {
+    if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("docx") || e.eq_ignore_ascii_case("xlsx")) {
+        return String::from_utf8_lossy(bytes).replace("\r\n", "\n");
+    }
+    let Ok(cache) = tempfile::tempdir() else { return String::new() };
+    crate::docs::load(path, cache.path()).map(|d| d.units.iter().flat_map(|u| u.lines.iter().map(|l| l.1.as_str())).collect::<Vec<_>>().join("\n")).unwrap_or_default()
 }
 
 /// What is wrong with an answer and its tool calls, as short sentences; empty means it passed.
