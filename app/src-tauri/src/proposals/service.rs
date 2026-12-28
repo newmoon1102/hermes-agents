@@ -282,7 +282,7 @@ impl ProposalService {
             return Err(err(ErrorCode::EInvalidState, format!("block status is {:?}", block.status)));
         }
         let target_s = entry.target_path.clone().ok_or_else(|| err(ErrorCode::EInvalidState, "audit entry has no targetPath"))?;
-        let target = fs_guard::guard_write_existing(Path::new(&target_s), &ctx.write_roots())?;
+        let target = fs_guard::guard_write_existing_in(Path::new(&target_s), &ctx.write_roots(), Some(&ctx.agent_home.join("skills")))?;
         let current = std::fs::read(&target).map_err(|e| CommandError::io("read target", &e))?;
         let current_hash = crate::util::sha256_hex(&current);
         if Some(&current_hash) != entry.hash_after.as_ref() {

@@ -151,7 +151,19 @@ pub fn guard_read(candidate: &Path, roots: &[PathBuf]) -> CmdResult<PathBuf> {
     Ok(canon)
 }
 
-fn write_name_checks(canon: &Path) -> CmdResult<()> {
+/// Text files of a skill (besides `.md`) that an approved proposal may write, below the app's skills folder only.
+const SKILL_FILE_EXTS: &[&str] = &[
+    "py", "js", "mjs", "cjs", "ts", "sh", "ps1", "bat", "cmd", "json", "yaml", "yml", "toml", "txt", "csv", "html", "css", "sql", "xml",
+];
+
+/// True for `<skills>/<name>/...<file>.<ext>` with a listed extension.
+pub fn is_skill_text_file(canon: &Path, skills_dir: &Path) -> bool {
+    let ext = canon.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let Ok(base) = std::fs::canonicalize(skills_dir) else { return false };
+    SKILL_FILE_EXTS.contains(&ext.as_str()) && canon.strip_prefix(&base).is_ok_and(|rel| rel.components().count() >= 2)
+}
+
+fn write_name_checks(canon: &Path, skills_dir: Option<&Path>) -> CmdResult<()> {
     let name = canon.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
     let denied_names = [".env", "auth.json", "config.yaml"];
     if denied_names.contains(&name.as_str())
@@ -162,8 +174,8 @@ fn write_name_checks(canon: &Path) -> CmdResult<()> {
         return Err(err(ErrorCode::EPathDenied, format!("file name '{name}' is never writable")));
     }
     let ext_ok = canon.extension().map(|e| e.to_string_lossy().eq_ignore_ascii_case("md")).unwrap_or(false);
-    if !ext_ok {
-        return Err(err(ErrorCode::EPathDenied, "only .md files are writable").with_detail(display_path(canon)));
+    if !ext_ok && !skills_dir.is_some_and(|d| is_skill_text_file(canon, d)) {
+        return Err(err(ErrorCode::EPathDenied, "only .md files are writable (and text scripts inside the app's own skills)").with_detail(display_path(canon)));
     }
     Ok(())
 }
@@ -175,6 +187,11 @@ fn synced_error(p: &Path) -> CommandError {
 
 /// Write rules for an existing file. Returns the canonical path.
 pub fn guard_write_existing(candidate: &Path, roots: &[PathBuf]) -> CmdResult<PathBuf> {
+    guard_write_existing_in(candidate, roots, None)
+}
+
+/// `guard_write_existing` that also accepts the text files of a skill below `skills_dir`.
+pub fn guard_write_existing_in(candidate: &Path, roots: &[PathBuf], skills_dir: Option<&Path>) -> CmdResult<PathBuf> {
     if is_synced_skill_path(candidate) {
         return Err(synced_error(candidate));
     }
@@ -190,7 +207,7 @@ pub fn guard_write_existing(candidate: &Path, roots: &[PathBuf]) -> CmdResult<Pa
     if !within_any(&canon, &roots_c) {
         return Err(err(ErrorCode::EPathDenied, "target is outside the allowed roots").with_detail(display_path(&canon)));
     }
-    write_name_checks(&canon)?;
+    write_name_checks(&canon, skills_dir)?;
     let meta = std::fs::metadata(&canon).map_err(|e| CommandError::io("stat target", &e))?;
     if !meta.is_file() {
         return Err(err(ErrorCode::EPathDenied, "target is not a regular file"));
@@ -204,6 +221,11 @@ pub fn guard_write_existing(candidate: &Path, roots: &[PathBuf]) -> CmdResult<Pa
 /// Write rules for a file to be created. The nearest existing ancestor is canonicalized and must lie
 /// under a root; the remaining components are appended. Returns the canonical (to-be) path.
 pub fn guard_write_new(candidate: &Path, roots: &[PathBuf]) -> CmdResult<PathBuf> {
+    guard_write_new_in(candidate, roots, None)
+}
+
+/// `guard_write_new` that also accepts the text files of a skill below `skills_dir`.
+pub fn guard_write_new_in(candidate: &Path, roots: &[PathBuf], skills_dir: Option<&Path>) -> CmdResult<PathBuf> {
     if is_synced_skill_path(candidate) {
         return Err(synced_error(candidate));
     }
@@ -239,7 +261,7 @@ pub fn guard_write_new(candidate: &Path, roots: &[PathBuf]) -> CmdResult<PathBuf
     if !within_any(&canon, &roots_c) {
         return Err(err(ErrorCode::EPathDenied, "target is outside the allowed roots").with_detail(display_path(&canon)));
     }
-    write_name_checks(&canon)?;
+    write_name_checks(&canon, skills_dir)?;
     Ok(canon)
 }
 
@@ -251,6 +273,12 @@ pub fn atomic_write(target: &Path, bytes: &[u8]) -> CmdResult<()> {
     let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(|e| CommandError::io("create temp file", &e))?;
     tmp.write_all(bytes).map_err(|e| CommandError::io("write temp file", &e))?;
     tmp.as_file().sync_all().map_err(|e| CommandError::io("sync temp file", &e))?;
+    // The new file takes the place of the old one: keep its permissions (a script stays executable).
+    if let Ok(meta) = std::fs::metadata(target) {
+        if !meta.permissions().readonly() {
+            tmp.as_file().set_permissions(meta.permissions()).map_err(|e| CommandError::io("set file permissions", &e))?;
+        }
+    }
     tmp.persist(target).map_err(|e| CommandError::io("rename temp file over target", &e.error))?;
     Ok(())
 }
