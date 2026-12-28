@@ -166,7 +166,7 @@ impl Finished {
     }
 
     pub fn stderr_text(&self) -> String {
-        String::from_utf8_lossy(&self.er.buf).into_owned()
+        decode(&self.er.buf, oem_code_page())
     }
 
     #[cfg(test)]
@@ -211,6 +211,59 @@ pub(super) async fn drive(mut child: Child, timeout: Duration) -> CmdResult<Fini
     Ok(Finished { end, out, er })
 }
 
+/// The code page `cmd` and most console programs write in on this Windows (932 for Japanese, 1258 for Vietnamese).
+#[cfg(windows)]
+fn oem_code_page() -> Option<u32> {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetOEMCP() -> u32;
+    }
+    // SAFETY: takes no arguments, only reads a system setting.
+    Some(unsafe { GetOEMCP() })
+}
+
+#[cfg(not(windows))]
+fn oem_code_page() -> Option<u32> {
+    None
+}
+
+/// Output of a command as text. Each line is read as UTF-8 and, when it is not, in the system's code page: one
+/// stream can hold both (a `cmd` message next to the output of a UTF-8 program). The US and Western European DOS
+/// pages (437, 850) are not supported; their accented letters stay unreadable.
+fn decode(bytes: &[u8], code_page: Option<u32>) -> String {
+    use encoding_rs as e;
+    let legacy = code_page.and_then(|cp| {
+        Some(match cp {
+            866 => e::IBM866,
+            874 => e::WINDOWS_874,
+            932 => e::SHIFT_JIS,
+            936 => e::GBK,
+            949 => e::EUC_KR,
+            950 => e::BIG5,
+            1250 => e::WINDOWS_1250,
+            1251 => e::WINDOWS_1251,
+            1252 => e::WINDOWS_1252,
+            1253 => e::WINDOWS_1253,
+            1254 => e::WINDOWS_1254,
+            1255 => e::WINDOWS_1255,
+            1256 => e::WINDOWS_1256,
+            1257 => e::WINDOWS_1257,
+            1258 => e::WINDOWS_1258,
+            _ => return None,
+        })
+    });
+    let Some(legacy) = legacy else { return String::from_utf8_lossy(bytes).into_owned() };
+    bytes
+        .split_inclusive(|b| *b == b'\n')
+        .map(|line| match std::str::from_utf8(line) {
+            Ok(s) => s.into(),
+            // Only the last character is incomplete: UTF-8 output cut at the size limit.
+            Err(x) if x.error_len().is_none() && !line.ends_with(b"\n") => String::from_utf8_lossy(line),
+            Err(_) => legacy.decode_without_bom_handling(line).0,
+        })
+        .collect()
+}
+
 /// The text for the model: how it ended, an optional extra header line, then the capped output.
 pub(super) fn render(done: Finished, timeout: Duration, extra: Option<&str>) -> ShellOutput {
     let Finished { end, out, er } = done;
@@ -223,8 +276,8 @@ pub(super) fn render(done: Finished, timeout: Duration, extra: Option<&str>) -> 
         header.push('\n');
         header.push_str(line);
     }
-    let (so, so_cut) = cap_chars(&String::from_utf8_lossy(&out.buf), OUTPUT_CAP);
-    let (se, se_cut) = cap_chars(&String::from_utf8_lossy(&er.buf), OUTPUT_CAP);
+    let (so, so_cut) = cap_chars(&decode(&out.buf, oem_code_page()), OUTPUT_CAP);
+    let (se, se_cut) = cap_chars(&decode(&er.buf, oem_code_page()), OUTPUT_CAP);
     let (mut text, cut) = cap_chars(&format!("{header}\n--- stdout ---\n{so}\n--- stderr ---\n{se}"), OUTPUT_CAP);
     if cut || so_cut || se_cut || out.dropped || er.dropped {
         text.push('\n');
@@ -265,6 +318,19 @@ mod tests {
         let out = child_env(vars);
         let names: Vec<&str> = out.iter().map(|(k, _)| k.as_str()).collect();
         assert_eq!(names, ["PATH", "HOME", "LANG", "AppData", "LOCALAPPDATA"]);
+    }
+
+    #[test]
+    fn output_in_the_windows_code_page_is_readable() {
+        let japanese = "指定されたパスが見つかりません。\r\n";
+        let mut bytes = encoding_rs::SHIFT_JIS.encode(japanese).0.into_owned();
+        assert!(decode(&bytes, None).contains('\u{fffd}'), "what the app showed before");
+        assert_eq!(decode(&bytes, Some(932)), japanese);
+        // A UTF-8 line in the same stream stays as it is, also when the size limit cut its last character.
+        bytes.extend_from_slice("Đã xong\n".as_bytes());
+        bytes.extend_from_slice(&"ệ".as_bytes()[..2]);
+        assert_eq!(decode(&bytes, Some(932)), format!("{japanese}Đã xong\n\u{fffd}"));
+        assert_eq!(decode(b"ok\n", Some(437)), "ok\n");
     }
 
     #[test]
