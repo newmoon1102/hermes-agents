@@ -286,6 +286,11 @@ export function SkillsScreen({ prefill }: { prefill?: string } = {}) {
                 key={skill} name={skill} file={file} version={version} flash={flash} files={files} filesError={filesError}
                 info={list.data?.find((x) => x.name === skill)}
                 onEdit={() => { setFlash(null); setEditing(true); }}
+                onFileSaved={() => {
+                  setFlash(t("common.saved"));
+                  setVersion((n) => n + 1);
+                  list.reload();
+                }}
                 onDeleted={(n) => {
                   list.reload();
                   select(null);

@@ -266,6 +266,14 @@ pub async fn skill_file(state: State<'_, AppState>, name: String, path: String) 
     state.skills.view_file(&name, &path)
 }
 
+/// Saves the user's edit of a supporting file of a skill (the previous version is kept); audit-logged.
+#[tauri::command]
+pub async fn skill_file_save(state: State<'_, AppState>, name: String, path: String, content: String) -> Result<(), CommandError> {
+    let (target, text) = state.skills.save_file(&name, &path, &content)?;
+    audit_user_edit(&state, &target, &text, format!("skill '{name}' file '{path}' saved"))?;
+    Ok(())
+}
+
 /// Saves the skill as `<name>.skill` where the user picks in the native save dialog (opened from Rust, so the
 /// webview needs no dialog or file permission). `None` when the user cancels.
 #[tauri::command]

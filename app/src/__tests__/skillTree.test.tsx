@@ -15,6 +15,7 @@ function backend() {
       case "skill_file":
         if (a.path === "assets/logo.png") throw { code: "E_PARSE", message: "not text", detail: null };
         return `nội dung ${a.name}/${a.path}`;
+      case "skill_file_save": return null;
       case "skill_get": return { name: a.name, description: "d", body: "thân", path: "p" };
       default: return null;
     }
@@ -42,7 +43,7 @@ describe("skills: folder tree", () => {
     expect(await screen.findByText("nội dung alpha/scripts/lib/util.py")).toBeInTheDocument();
     expect(ipc.last("skill_file")?.args).toEqual({ name: "alpha", path: "scripts/lib/util.py" });
     expect(screen.getByText("alpha/scripts/lib/util.py")).toBeInTheDocument();
-    expect(screen.getByText(/2 KB · chỉ xem/)).toBeInTheDocument();
+    expect(screen.getByText("2 KB")).toBeInTheDocument();
   });
 
   it("folds a folder, and folds the tree on a second click of its skill", async () => {
@@ -66,6 +67,27 @@ describe("skills: folder tree", () => {
     const other = await tree("beta");
     expect(within(other).getAllByRole("button")).toHaveLength(1);
     expect(await screen.findByText("nội dung beta/SKILL.md")).toBeInTheDocument();
+  });
+
+  it("edits and saves another text file, and reads it again", async () => {
+    const { ipc, t } = await open();
+    fireEvent.click(within(t).getByRole("button", { name: "run.py" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Sửa file" }));
+    fireEvent.change(screen.getByLabelText("Nội dung file scripts/run.py"), { target: { value: "print(2)\n" } });
+    const reads = ipc.count("skill_file");
+    fireEvent.click(screen.getByRole("button", { name: "Lưu file" }));
+    expect(await screen.findByText("Đã lưu.")).toBeInTheDocument();
+    expect(ipc.last("skill_file_save")?.args).toEqual({ name: "alpha", path: "scripts/run.py", content: "print(2)\n" });
+    await waitFor(() => expect(ipc.count("skill_file")).toBeGreaterThan(reads));
+  });
+
+  it("offers no file editing for SKILL.md or a binary file", async () => {
+    const { t } = await open();
+    expect(await screen.findByText("nội dung alpha/SKILL.md")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Sửa file" })).toBeNull();
+    fireEvent.click(within(t).getByRole("button", { name: "logo.png" }));
+    expect(await screen.findByText(/2 KB · chỉ xem/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Sửa file" })).toBeNull();
   });
 
   it("Hủy leaves editing without saving", async () => {

@@ -81,7 +81,7 @@ Limits: 4 MiB upload, 200 files, 2 MiB per file, 10 MiB unpacked (enforced while
 
 ## Browsing a skill
 
-A click on a skill in the Skills screen opens its folder as a tree under it; a click on a file shows it on the right as stored (`SKILL.md` first). Only `SKILL.md` can be edited ("Sửa SKILL.md": description and body). Files that are not text, or over 200 KiB, are listed but not shown. Links, the app's `.bak` files and files with unsafe names are not listed. Checked with mock data in Chromium on Linux and with tests; the real app window and Windows are not checked.
+A click on a skill in the Skills screen opens its folder as a tree under it; a click on a file shows it on the right as stored (`SKILL.md` first). `SKILL.md` is edited with "Sửa SKILL.md" (description and body). Every other text file has "Sửa file": the previous version is kept as a `.bak` copy, CRLF line endings stay, and no file can be added or removed there. Files that are not text, or over 200 KiB, are listed but not shown or edited. Links, the app's `.bak` files and files with unsafe names are not listed. Checked with mock data in Chromium on Linux and with tests; the real app window and Windows are not checked.
 
 ## Exporting skills
 
