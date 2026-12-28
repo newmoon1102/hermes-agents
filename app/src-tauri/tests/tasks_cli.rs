@@ -100,7 +100,7 @@ impl TaskHost for Host {
 }
 
 fn cli_env(st: &AppState) -> CliEnv {
-    CliEnv { sessions: st.sessions.clone(), audit: st.audit.clone(), clock: st.clock.clone() }
+    CliEnv { sessions: st.sessions.clone(), audit: st.audit.clone(), memory: st.memory.clone(), clock: st.clock.clone() }
 }
 
 struct Fix {

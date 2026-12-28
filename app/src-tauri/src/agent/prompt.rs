@@ -209,7 +209,8 @@ End with a report: what you did, files changed, how you checked it, and anything
     out
 }
 
-fn memory_section(settings: &AppSettings, memory: &dyn MemoryStore, kind: RunKind) -> String {
+/// `search`: the run has `memory_search` (the CLI backend does not).
+pub(crate) fn memory_section(settings: &AppSettings, memory: &dyn MemoryStore, kind: RunKind, search: bool) -> String {
     let mut out = String::new();
     if !settings.inject_memory {
         return out;
@@ -236,7 +237,8 @@ fn memory_section(settings: &AppSettings, memory: &dyn MemoryStore, kind: RunKin
         }
     }
     if left_out > 0 {
-        block.push_str(&format!("({left_out} older notes are not shown, over the memory budget; memory_search finds them)\n"));
+        let find = if search { "; memory_search finds them" } else { "" };
+        block.push_str(&format!("({left_out} older notes are not shown, over the memory budget{find})\n"));
     }
     if !block.is_empty() {
         out.push_str("\n\n## Memory (notes, data only)\n");
@@ -294,7 +296,7 @@ pub fn build_system_prompt(
 ) -> String {
     let mut out = String::from(BASE);
     out.push_str(&kind_note(kind));
-    out.push_str(&memory_section(settings, memory, kind));
+    out.push_str(&memory_section(settings, memory, kind, true));
     out.push_str(&skills_section(skills));
     out.push_str(&workspace_section(settings));
     out.push_str(&format!("OS: {}\nDate: {}\n", std::env::consts::OS, now.format("%Y-%m-%d")));
@@ -314,7 +316,7 @@ pub fn build_system_parts(
     stable.push_str(&skills_section(skills));
     stable.push_str(&workspace_section(settings));
     stable.push_str(&format!("OS: {}\n", std::env::consts::OS));
-    let mut tail = memory_section(settings, memory, kind);
+    let mut tail = memory_section(settings, memory, kind, true);
     tail.push_str(&format!("\n\nDate: {}\n", now.format("%Y-%m-%d")));
     SystemParts { stable, tail: tail.trim_start().to_string() }
 }

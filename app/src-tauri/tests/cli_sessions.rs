@@ -10,6 +10,7 @@ use hermes_companion_lib::cli::{run_cli_recorded, CliEnv};
 use hermes_companion_lib::model::*;
 use hermes_companion_lib::scheduler::{run_and_record, run_cli_scheduled};
 use hermes_companion_lib::settings::default_settings;
+use hermes_companion_lib::store::memory::FileMemoryStore;
 use hermes_companion_lib::store::schedules::ScheduleStore;
 use hermes_companion_lib::store::sessions::{flatten, SqliteSessionStore};
 use std::os::unix::fs::PermissionsExt;
@@ -53,6 +54,7 @@ fn fx(body: &str) -> Fx {
     let env = CliEnv {
         sessions: Arc::new(SqliteSessionStore::new(home.clone(), clock.clone())),
         audit: Arc::new(AuditLog::new(&audit_path)),
+        memory: Arc::new(FileMemoryStore::new(home.clone(), clock.clone())),
         clock,
     };
     Fx { tmp, out, env, audit_path, home, settings }
@@ -372,4 +374,27 @@ async fn scheduled_run_on_cli_is_read_only_even_with_accept_edits() {
     let i = a.iter().position(|x| x == "--permission-mode").unwrap();
     assert_eq!(a[i + 1], "dontAsk");
     assert_eq!(store.read_run(&s.id, &report.file.unwrap()).unwrap().trim(), "All done.");
+}
+
+#[tokio::test]
+async fn memory_notes_reach_the_cli_in_a_file_and_the_used_ones_are_counted() {
+    let f = fx(&TOOL_STREAM.replace("\"text\":\"All done.\"}]", "\"text\":\"All done.\\n[[memory:REF]]\"}]"));
+    f.env.memory.save("MEMORY", "tests run with cargo test offline").unwrap();
+    let reference = f.env.memory.active_notes().unwrap()[0].reference.clone();
+    let script = std::fs::read_to_string(&f.settings.cli_path).unwrap().replace("REF", &reference);
+    std::fs::write(&f.settings.cli_path, script).unwrap();
+    let sink = CollectSink::default();
+    run_cli_recorded(&f.env, &f.settings, RunKind::Interactive, SID, "hi", None, &sink).await;
+    let args = argv(&f, 0);
+    assert!(!args.iter().any(|a| a == "--append-system-prompt"));
+    let at = args.iter().position(|a| a == "--append-system-prompt-file").expect("file flag");
+    let text = std::fs::read_to_string(&args[at + 1]).unwrap();
+    assert!(text.starts_with("You are running inside Athena") && text.contains("cargo test offline") && text.contains("[[memory:"));
+    assert!(!text.contains("memory_search"));
+    assert_eq!(f.env.memory.usage().unwrap().get(&reference), Some(&1));
+    // With memory off the run is as before.
+    let mut off = f.settings.clone();
+    off.inject_memory = false;
+    run_cli_recorded(&f.env, &off, RunKind::Interactive, "0b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8", "hi", None, &sink).await;
+    assert!(argv(&f, 1).iter().any(|a| a == "--append-system-prompt"));
 }

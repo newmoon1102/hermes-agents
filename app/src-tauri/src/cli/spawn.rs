@@ -132,6 +132,13 @@ pub fn build_args(mode: CliMode, model: Option<&str>, resume: Option<&str>, extr
     a
 }
 
+fn use_prompt_file(args: &mut [String], file: &Path) {
+    if let Some(i) = args.iter().position(|a| a == "--append-system-prompt") {
+        args[i] = "--append-system-prompt-file".to_string();
+        args[i + 1] = file.display().to_string();
+    }
+}
+
 /// Validate a configured path: absolute path to a regular file.
 fn configured_path(p: &str) -> Result<PathBuf, CommandError> {
     let path = PathBuf::from(p);
@@ -278,6 +285,8 @@ pub struct CliRun<'a> {
     pub model: Option<&'a str>,
     /// The CLI conversation id stored in the app session, if any.
     pub resume: Option<&'a str>,
+    /// Replaces the inline app note with a file holding the note and the memory notes.
+    pub prompt_file: Option<&'a Path>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -370,7 +379,10 @@ pub async fn run_cli(run: &CliRun<'_>, sink: &dyn AgentSink) -> CliOutcome {
     // The first folder is the working directory. A task names its (only) folder explicitly as well.
     let skip = if matches!(run.kind, RunKind::Task(_)) { 0 } else { 1 };
     let extra: Vec<String> = roots.iter().skip(skip).map(|s| s.to_string()).collect();
-    let args = build_args(effective_mode(run.kind, run.settings.cli_mode), run.model, run.resume, &extra);
+    let mut args = build_args(effective_mode(run.kind, run.settings.cli_mode), run.model, run.resume, &extra);
+    if let Some(file) = run.prompt_file {
+        use_prompt_file(&mut args, file);
+    }
     let mut child = match spawn_child(&prog, &args, Some(&cwd), true) {
         Ok(c) => c,
         Err(SpawnError::Refused(e)) => return fail(sink, e),

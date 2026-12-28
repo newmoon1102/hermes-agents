@@ -2,10 +2,11 @@
 //! events plus the CLI conversation id for `--resume`) and audits observed Edit/Write tool calls.
 //! Contract: outputs/T1-contract.md section 5.
 
-use super::spawn::{is_valid_cli_session_id, run_cli, CliOutcome, CliRun};
-use crate::agent::{AgentEvent, AgentSink, RunKind, TASK_SESSION_PREFIX};
+use super::spawn::{is_valid_cli_session_id, run_cli, CliOutcome, CliRun, APP_NOTE};
+use crate::agent::{AgentEvent, AgentSink, MemoryStore, RunKind, TASK_SESSION_PREFIX};
 use crate::audit::AuditLog;
 use crate::model::*;
+use crate::store::memory::FileMemoryStore;
 use crate::store::sessions::SqliteSessionStore;
 use crate::util::Clock;
 use serde_json::{json, Value};
@@ -24,6 +25,7 @@ pub const AUDIT_REASON: &str = "observed from Claude Code CLI; not gated by the 
 pub struct CliEnv {
     pub sessions: Arc<SqliteSessionStore>,
     pub audit: Arc<AuditLog>,
+    pub memory: Arc<FileMemoryStore>,
     pub clock: Clock,
 }
 
@@ -197,12 +199,19 @@ pub async fn run_cli_recorded(
     };
     let source = matches!(kind, RunKind::Task(_)).then(|| format!("task:{}", session_id.strip_prefix(TASK_SESSION_PREFIX).unwrap_or(session_id)));
     let rsink = RecSink { inner: sink, rec: rec.clone(), cli_id: cli_id.clone(), env, source, done: Mutex::new(None) };
-    let run = CliRun { settings, kind, app_session_id: session_id, text, model, resume: resume.as_deref() };
+    // Memory notes, as the API backend gets them. The CLI keeps the system prompt of a conversation's first
+    // request, so a resumed chat sees the notes it started with. A file that cannot be written only costs the notes.
+    let notes = crate::agent::prompt::memory_section(settings, env.memory.as_ref(), kind, false);
+    let prompt_file = (!notes.is_empty()).then(|| env.memory.cli_prompt_file(&format!("{APP_NOTE}{notes}\n")).ok()).flatten();
+    let run = CliRun { settings, kind, app_session_id: session_id, text, model, resume: resume.as_deref(), prompt_file: prompt_file.as_deref() };
     let outcome = run_cli(&run, &rsink).await;
     if let Some(id) = outcome.cli_session_id.clone() {
         *cli_id.lock().unwrap_or_else(|p| p.into_inner()) = Some(id);
     }
     let error = rec.lock().unwrap_or_else(|p| p.into_inner()).error.clone();
+    if kind == RunKind::Interactive && outcome.ok {
+        let _ = env.memory.used(&crate::store::notes::used_refs(&outcome.final_text));
+    }
     // A resumed run that failed before `system/init` (no conversation id came back) means the stored CLI
     // conversation cannot be resumed: forget it so the next message starts a new one instead of failing forever.
     // The CLI also answers a resume of a conversation it does not know with a `result` that carries the old id.
