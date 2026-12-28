@@ -5,6 +5,7 @@ use hermes_companion_lib::store::sessions::SqliteSessionStore;
 use serde_json::json;
 use hermes_companion_lib::store::memory::FileMemoryStore;
 use hermes_companion_lib::store::notes::{self, NoteKind, SENT_CAP};
+use hermes_companion_lib::store::tidy;
 use hermes_companion_lib::util::Clock;
 use std::sync::Arc;
 
@@ -16,7 +17,7 @@ fn store() -> (tempfile::TempDir, FileMemoryStore) {
 }
 
 fn suggestion(text: &str, replaces: Option<&str>) -> NewSuggestion {
-    NewSuggestion { kind: NoteKind::Lesson, scope: Some("/w/app".into()), text: text.into(), why: "you said so".into(), replaces: replaces.map(str::to_string), from: None }
+    NewSuggestion { kind: NoteKind::Lesson, scope: Some("/w/app".into()), text: text.into(), why: "you said so".into(), replaces: replaces.map(str::to_string), also_replaces: Vec::new(), from: None }
 }
 
 #[test]
@@ -134,4 +135,42 @@ fn earlier_chats_are_searched_without_tool_output_or_the_current_chat() {
     assert_eq!((hits[0].role.as_str(), hits[0].line.as_str()), ("user", "Đổi tên ứng dụng thành Athena"));
     assert!(s.search("secret", now, 8).unwrap().is_empty());
     assert!(s.search("abcdef12", now, 8).unwrap().is_empty());
+}
+
+#[test]
+fn hints_find_near_duplicates_orphans_and_old_unused_notes() {
+    let (_d, s) = store();
+    s.save("MEMORY", "run the tests with cargo test offline\n§\nrun tests with cargo test offline\n§\nthe app lives in the app folder").unwrap();
+    s.create_note(NoteKind::Project, Some("/gone".into()), "old folder note", "user", None).unwrap();
+    s.save("MEMORY", &format!("{}\n§\n<!--note {{\"added\":\"2026-01-01\"}}-->\nnobody reads this one", s.read("memory").unwrap())).unwrap();
+    let notes = s.active_notes().unwrap();
+    let hints = tidy::note_hints(&notes, &["/w/app".to_string()], &Default::default(), "2026-12-28");
+    let kinds: Vec<String> = hints.iter().map(|h| serde_json::to_value(h).unwrap()["type"].as_str().unwrap().to_string()).collect();
+    assert_eq!(kinds, ["duplicate", "orphan", "unused"]);
+    s.dismiss(hints[0].key()).unwrap();
+    assert_eq!(tidy::visible(hints, &s.dismissed().unwrap()).len(), 2);
+}
+
+#[test]
+fn a_request_made_three_times_is_noticed_unless_already_scheduled() {
+    let o: Vec<String> = ["tổng hợp lỗi trong log hôm nay giúp tôi", "Tong hop loi trong log hom nay giup toi nhe", "tổng hợp lỗi trong log hôm nay giúp tôi", "một việc khác hẳn chỉ hỏi một lần"]
+        .map(String::from)
+        .to_vec();
+    let h = tidy::repeat_hints(&o, &[]);
+    assert_eq!(h.len(), 1);
+    assert!(matches!(&h[0], tidy::Hint::Repeat { count: 3, .. }));
+    assert!(tidy::repeat_hints(&o, &[o[0].clone()]).is_empty());
+    assert!(tidy::repeat_hints(&o[..2], &[]).is_empty());
+}
+
+#[test]
+fn a_merge_archives_every_note_it_replaces() {
+    let (_d, s) = store();
+    s.save("MEMORY", "one\n§\ntwo\n§\nthree").unwrap();
+    let mut new = suggestion("one and two", Some("one"));
+    new.also_replaces = vec!["two".into()];
+    let id = s.suggest(new).unwrap();
+    s.decide(&id, true, None, None).unwrap();
+    assert_eq!(s.active_notes().unwrap().iter().map(|n| n.text.clone()).collect::<Vec<_>>(), ["three", "one and two"]);
+    assert_eq!(s.archived_notes().unwrap().len(), 2);
 }

@@ -49,7 +49,7 @@ export function MemorySuggestionCard({ id }: { id: string }) {
   return (
     <div className="memory-suggest" role="group" aria-label={t("memory.suggested")}>
       <p><span aria-hidden="true">🧠 </span>{t("memory.suggested")}: “{item.text}” <span className="badge">{scopeLabel(item.scope)}</span></p>
-      {item.replaces && <p className="muted">{t("memory.replaces")}: <s>{item.replaces}</s></p>}
+      {[item.replaces, ...(item.alsoReplaces ?? [])].map((old) => old && <p key={old} className="muted">{t("memory.replaces")}: <s>{old}</s></p>)}
       {item.status !== "pending" ? (
         <p className="muted" role="status">{t(item.status === "saved" ? "memory.suggest.saved" : "memory.suggest.rejected")}</p>
       ) : editing ? (

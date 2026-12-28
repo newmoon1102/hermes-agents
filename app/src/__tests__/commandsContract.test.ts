@@ -37,6 +37,8 @@ const table: [string, () => Promise<unknown>, string, Record<string, unknown> | 
   ["memoryNoteSave", () => api.memoryNoteSave(null, { kind: "lesson", scope: null, text: "x" }), "memory_note_save", { id: null, kind: "lesson", scope: null, text: "x" }],
   ["memoryNoteArchive", () => api.memoryNoteArchive("n1", true), "memory_note_archive", { id: "n1", archived: true }],
   ["memoryDecide", () => api.memoryDecide("s1", false), "memory_decide", { id: "s1", save: false }],
+  ["memoryTidy", () => api.memoryTidy(), "memory_tidy", undefined],
+  ["memoryTidyDismiss", () => api.memoryTidyDismiss("k1"), "memory_tidy_dismiss", { key: "k1" }],
   ["memorySuggestion", () => api.memorySuggestion("s1"), "memory_suggestion", { id: "s1" }],
   ["skillsList", () => api.skillsList(), "skills_list", undefined],
   ["skillGet", () => api.skillGet("demo"), "skill_get", { name: "demo" }],
@@ -70,11 +72,11 @@ const table: [string, () => Promise<unknown>, string, Record<string, unknown> | 
 ];
 
 describe("commands contract", () => {
-  it("covers_all_56_wrappers", () => {
+  it("covers_all_58_wrappers", () => {
     const wrappers = Object.keys(api).sort();
-    expect(table).toHaveLength(56);
+    expect(table).toHaveLength(58);
     expect(table.map((r) => r[0]).sort()).toEqual(wrappers);
-    expect(new Set(table.map((r) => r[2])).size).toBe(56);
+    expect(new Set(table.map((r) => r[2])).size).toBe(58);
   });
 
   it.each(table)("every_wrapper_invokes_expected_command: %s", async (_name, call, cmd, args) => {

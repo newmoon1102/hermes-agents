@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { memoryNotes, proposalsList, settingsGet, settingsSave } from "./api/commands";
+import type { Prefill } from "./components/MemoryHints";
 import { MEMORY_CHANGED } from "./components/MemorySuggestionCard";
 import type { AppSettings, Theme } from "./api/types";
 import { Sidebar, type ScreenId } from "./components/Sidebar";
@@ -40,6 +41,8 @@ export default function App() {
     proposalsList().then((docs) => setOpenProposals(Array.isArray(docs) ? openCount(docs) : 0), () => undefined);
   }, []);
 
+  // A repeated request on its way to a new schedule or skill.
+  const [prefill, setPrefill] = useState<Prefill | null>(null);
   const [pendingMemories, setPendingMemories] = useState(0);
   useEffect(() => {
     const count = () => {
@@ -84,6 +87,7 @@ export default function App() {
 
   /** Choosing a screen shows its start: "Giao việc" leads back from a task to the list. */
   const navigate = (next: ScreenId) => {
+    setPrefill(null);
     setOpenTask(null);
     setScreen(next);
   };
@@ -122,9 +126,9 @@ export default function App() {
             />
           )}
           {screen === "sessions" && <SessionsScreen onOpenInChat={openInChat} />}
-          {screen === "memory" && <MemoryScreen />}
-          {screen === "skills" && <SkillsScreen />}
-          {screen === "schedules" && <SchedulesScreen />}
+          {screen === "memory" && <MemoryScreen onPrefill={(p) => { setPrefill(p); setScreen(p.screen); }} />}
+          {screen === "skills" && <SkillsScreen prefill={prefill?.screen === "skills" ? prefill.prompt : undefined} />}
+          {screen === "schedules" && <SchedulesScreen prefill={prefill?.screen === "schedules" ? prefill.prompt : undefined} />}
           {screen === "inbox" && <InboxScreen onOpenCount={setOpenProposals} />}
           {screen === "audit" && <AuditScreen />}
           {screen === "settings" && <SettingsScreen onSaved={onSaved} />}

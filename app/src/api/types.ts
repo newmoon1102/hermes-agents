@@ -141,6 +141,8 @@ export interface MemoryNote {
 export interface MemorySuggestion {
   id: string; created: string; kind: NoteKind; scope: string | null; text: string; why: string;
   replaces: string | null; from: string | null; status: "pending" | "saved" | "rejected";
+  /** Further notes a merged one takes the place of. */
+  alsoReplaces?: string[];
 }
 export interface MemoryNotes {
   /** `sent`: chats in the current workspace are given this note (`cut`: only its start). */
@@ -148,6 +150,10 @@ export interface MemoryNotes {
   archived: MemoryNote[]; pending: MemorySuggestion[];
   used: number; budget: number; folders: string[]; inject: boolean;
 }
+export type MemoryHint =
+  | { type: "duplicate"; key: string; keep: MemoryNote; old: MemoryNote }
+  | { type: "orphan" | "unused"; key: string; note: MemoryNote }
+  | { type: "repeat"; key: string; prompt: string; count: number };
 export interface NoteDraft { kind: NoteKind; scope: string | null; text: string; }
 export interface SkillInfo { name: string; description: string; sizeBytes: number; updatedAt: string | null; }
 /** A skill that matched a search; `snippet` is a piece of its text around the match (field "body"). */

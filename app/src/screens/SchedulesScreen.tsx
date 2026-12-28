@@ -39,11 +39,11 @@ export function validateDraft(d: Draft): ViKey[] {
   return errs;
 }
 
-function ScheduleForm({ initial, onSaved, onClean }: {
-  initial: Schedule | null; onSaved: () => void; onClean?: (clean: boolean) => void;
+function ScheduleForm({ initial, prompt, onSaved, onClean }: {
+  initial: Schedule | null; prompt?: string; onSaved: () => void; onClean?: (clean: boolean) => void;
 }) {
   const ids = { n: useId(), p: useId(), k: useId(), e: useId(), a: useId() };
-  const [d, setD] = useState<Draft>(() => toDraft(initial));
+  const [d, setD] = useState<Draft>(() => (initial === null && prompt ? { ...toDraft(null), prompt } : toDraft(initial)));
   const [tried, setTried] = useState(false);
   const [error, setError] = useState<CommandError | null>(null);
   const [ok, setOk] = useState(false);
@@ -184,13 +184,14 @@ function ruleText(s: Schedule): string {
     : t("schedules.at", { time: s.dailyAt ?? "" });
 }
 
-export function SchedulesScreen() {
+/** `prefill`: open a new schedule with this prompt already written. */
+export function SchedulesScreen({ prefill }: { prefill?: string } = {}) {
   const load = useLoad(schedulesList, []);
-  const [editing, setEditing] = useState<Schedule | "new" | null>(null);
+  const [editing, setEditing] = useState<Schedule | "new" | null>(prefill ? "new" : null);
   // `seq` makes each opening load the runs again.
   const [runsFor, setRunsFor] = useState<{ id: string; seq: number } | null>(null);
   const [view, setView] = useState<"form" | "runs">("form");
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(Boolean(prefill));
   const [newId, setNewId] = useState(0);
   const newSaved = useRef(false);
   const [notice, setNotice] = useState(false);
@@ -313,6 +314,7 @@ export function SchedulesScreen() {
               // Stays mounted behind the results, so that unsaved text is not lost.
               <div hidden={view !== "form"}>
                 <ScheduleForm
+              prompt={newId === 0 ? prefill : undefined}
                   key={editing === "new" ? `new-${newId}` : editing.id}
                   initial={editing === "new" ? null : editing}
                   onClean={(c) => { if (editing === "new") newSaved.current = c; }}

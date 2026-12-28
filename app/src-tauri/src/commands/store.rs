@@ -8,6 +8,7 @@ use crate::store::notes::{self, Note, NoteKind};
 use serde::Serialize;
 use crate::state::AppState;
 use crate::store::schedules::validate_schedule_id;
+use crate::store::tidy::{self, Hint};
 use crate::store::sessions::flatten;
 use crate::util::{rfc3339, sha256_hex};
 use tauri::{AppHandle, State};
@@ -180,6 +181,23 @@ pub async fn memory_decide(state: State<'_, AppState>, id: String, save: bool, k
     let from = found.from.as_deref().and_then(|s| state.sessions.get(s).ok().flatten()).map(|s| s.title).filter(|t| !t.is_empty());
     state.memory.decide(&id, save, changed, from)?;
     audit_note(&state, &found.text, format!("memory suggestion {}", if save { "saved" } else { "rejected" }))
+}
+
+/// Clean-up hints and repeated requests.
+#[tauri::command]
+pub async fn memory_tidy(state: State<'_, AppState>) -> Result<Vec<Hint>, CommandError> {
+    let now = (state.clock)();
+    let day = |days: i64| rfc3339(&(now - chrono::Duration::days(days))).chars().take(10).collect::<String>();
+    let notes = state.memory.active_notes()?;
+    let mut hints = tidy::note_hints(&notes, &state.settings().allowed_roots, &state.memory.usage()?, &day(0));
+    let scheduled: Vec<String> = state.schedules.list()?.into_iter().map(|s| s.prompt).collect();
+    hints.splice(0..0, tidy::repeat_hints(&state.sessions.openings(&day(tidy::REPEAT_DAYS))?, &scheduled));
+    Ok(tidy::visible(hints, &state.memory.dismissed()?))
+}
+
+#[tauri::command]
+pub async fn memory_tidy_dismiss(state: State<'_, AppState>, key: String) -> Result<(), CommandError> {
+    state.memory.dismiss(&key)
 }
 
 /// Where a suggestion stands, for its card in the chat.

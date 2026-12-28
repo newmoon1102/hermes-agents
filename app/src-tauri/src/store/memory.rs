@@ -119,6 +119,9 @@ pub struct Suggestion {
     /// The text of the note this one replaces.
     #[serde(default)]
     pub replaces: Option<String>,
+    /// Further notes the new one takes the place of (a merge).
+    #[serde(default)]
+    pub also_replaces: Vec<String>,
     #[serde(default)]
     pub from: Option<String>,
     /// "pending", "saved" or "rejected".
@@ -251,6 +254,27 @@ impl FileMemoryStore {
         write_file(&self.dir.join("usage.json"), &json, false, &self.clock)
     }
 
+    /// Keys of the clean-up hints the user does not want to see again.
+    pub fn dismissed(&self) -> CmdResult<Vec<String>> {
+        match read_text_opt(&self.dir.join("dismissed.json"))? {
+            Some(t) => Ok(serde_json::from_str(&t).unwrap_or_default()),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    pub fn dismiss(&self, key: &str) -> CmdResult<()> {
+        if key.len() != 16 || !key.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Err(err(ErrorCode::EParse, "unknown hint"));
+        }
+        let _g = self.lock.lock().unwrap_or_else(|p| p.into_inner());
+        let mut all = self.dismissed()?;
+        if !all.iter().any(|k| k == key) {
+            all.push(key.to_string());
+        }
+        let json = serde_json::to_vec_pretty(&all).map_err(|e| err(ErrorCode::EParse, e.to_string()))?;
+        write_file(&self.dir.join("dismissed.json"), &json, false, &self.clock)
+    }
+
     pub fn suggestions(&self) -> CmdResult<Vec<Suggestion>> {
         match read_text_opt(&self.dir.join("pending.json"))? {
             Some(t) => serde_json::from_str(&t).map_err(|e| err(ErrorCode::EParse, format!("pending.json: {e}"))),
@@ -269,7 +293,7 @@ impl FileMemoryStore {
         let _g = self.lock.lock().unwrap_or_else(|p| p.into_inner());
         let mut all = self.suggestions()?;
         let active = self.active_notes()?;
-        if let Some(old) = &new.replaces {
+        for old in new.replaces.iter().chain(&new.also_replaces) {
             if !active.iter().any(|n| n.text == old.trim()) {
                 return Err(err(ErrorCode::ENotFound, "replaces must be the exact text of a note you were given"));
             }
@@ -293,6 +317,7 @@ impl FileMemoryStore {
             text,
             why: new.why.trim().chars().take(300).collect(),
             replaces: new.replaces.map(|r| r.trim().to_string()),
+            also_replaces: new.also_replaces.iter().map(|r| r.trim().to_string()).collect(),
             from: new.from,
             status: "pending".into(),
         });
@@ -326,7 +351,7 @@ impl FileMemoryStore {
             };
             // The new note first: when the file is full, the old one stays where it is.
             self.append_locked(&note)?;
-            if let Some(old) = &s.replaces {
+            for old in s.replaces.iter().chain(&s.also_replaces) {
                 if let Some(o) = self.active_notes()?.iter().find(|n| &n.text == old && n.text != note.text) {
                     self.archive_locked(&o.id)?;
                 }

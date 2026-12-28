@@ -158,6 +158,7 @@ pub struct NewSuggestion {
     pub text: String,
     pub why: String,
     pub replaces: Option<String>,
+    pub also_replaces: Vec<String>,
     pub from: Option<String>,
 }
 
