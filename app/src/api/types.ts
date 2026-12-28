@@ -132,6 +132,8 @@ export interface MemoryDoc { name: MemoryName; content: string; charCount: numbe
 export type NoteKind = "preference" | "project" | "lesson";
 export interface MemoryNote {
   id: string; file: MemoryName; kind: NoteKind;
+  /** Short name of the text; an answer gives it back to say it relied on the note. */
+  ref: string;
   /** A workspace folder, or null for every folder. */
   scope: string | null;
   added: string | null; source: string | null; from: string | null; text: string;
@@ -142,7 +144,7 @@ export interface MemorySuggestion {
 }
 export interface MemoryNotes {
   /** `sent`: chats in the current workspace are given this note (`cut`: only its start). */
-  notes: (MemoryNote & { sent: boolean; cut: boolean })[];
+  notes: (MemoryNote & { sent: boolean; cut: boolean; uses: number })[];
   archived: MemoryNote[]; pending: MemorySuggestion[];
   used: number; budget: number; folders: string[]; inject: boolean;
 }

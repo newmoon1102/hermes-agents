@@ -140,6 +140,10 @@ pub trait MemoryStore: Send + Sync {
         v.extend(crate::store::notes::parse("USER", &self.read("user")?));
         Ok(v)
     }
+    /// An answer said it relied on these notes (their refs).
+    fn used(&self, _refs: &[String]) -> CmdResult<()> {
+        Ok(())
+    }
     /// Keep a proposed memory until the user decides; returns its id.
     fn suggest(&self, _new: NewSuggestion) -> CmdResult<String> {
         Err(crate::error::err(crate::model::ErrorCode::EInvalidState, "memory suggestions are not available here"))
@@ -1052,6 +1056,13 @@ async fn run_inner(env: &AgentEnv, p: &RunParams, sink: &dyn AgentSink, approval
         }
         let _ = sink.progress(rounds, &usage);
         final_text = text_of(&Value::Array(turn.content.clone()));
+        if p.kind == RunKind::Interactive && turn.stop_reason == "end_turn" {
+            let refs = crate::store::notes::used_refs(&final_text);
+            if !refs.is_empty() {
+                // A count only: the run does not fail over it.
+                let _ = env.memory.used(&refs);
+            }
+        }
         if !turn.content.is_empty() {
             messages.push(json!({"role":"assistant","content":turn.content.clone()}));
         }

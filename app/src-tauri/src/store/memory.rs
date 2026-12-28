@@ -8,6 +8,7 @@ use crate::error::{err, CmdResult};
 use crate::model::*;
 use crate::util::{rfc3339, Clock};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -75,6 +76,10 @@ impl MemoryStore for FileMemoryStore {
 
     fn suggest(&self, new: NewSuggestion) -> CmdResult<String> {
         self.add_suggestion(new)
+    }
+
+    fn used(&self, refs: &[String]) -> CmdResult<()> {
+        self.count_used(refs)
     }
 
     fn add(&self, target: &str, text: &str) -> CmdResult<String> {
@@ -179,7 +184,7 @@ impl FileMemoryStore {
     /// A new note written by the user.
     pub fn create_note(&self, kind: NoteKind, scope: Option<String>, text: &str, source: &str, from: Option<String>) -> CmdResult<()> {
         let text = notes::check_text(text)?.to_string();
-        let note = Note { id: String::new(), file: kind.file().into(), kind, scope, added: Some(self.now_date()), source: Some(source.into()), from, text };
+        let note = Note { id: String::new(), reference: String::new(), file: kind.file().into(), kind, scope, added: Some(self.now_date()), source: Some(source.into()), from, text };
         let _g = self.lock.lock().unwrap_or_else(|p| p.into_inner());
         self.append_locked(&note)
     }
@@ -219,6 +224,31 @@ impl FileMemoryStore {
         self.append_locked(&note)?;
         kept.remove(i);
         self.write_entries("ARCHIVE", &kept, true)
+    }
+
+    /// How often answers said they relied on each note, by ref.
+    pub fn usage(&self) -> CmdResult<BTreeMap<String, u32>> {
+        match read_text_opt(&self.dir.join("usage.json"))? {
+            Some(t) => Ok(serde_json::from_str(&t).unwrap_or_default()),
+            None => Ok(BTreeMap::new()),
+        }
+    }
+
+    /// Count the notes an answer named; refs that are no note in use are ignored.
+    pub fn count_used(&self, refs: &[String]) -> CmdResult<()> {
+        let _g = self.lock.lock().unwrap_or_else(|p| p.into_inner());
+        let known = self.active_notes()?;
+        let mut usage = self.usage()?;
+        let mut changed = false;
+        for r in refs.iter().filter(|r| known.iter().any(|n| &n.reference == *r)) {
+            *usage.entry(r.clone()).or_default() += 1;
+            changed = true;
+        }
+        if !changed {
+            return Ok(());
+        }
+        let json = serde_json::to_vec_pretty(&usage).map_err(|e| err(ErrorCode::EParse, e.to_string()))?;
+        write_file(&self.dir.join("usage.json"), &json, false, &self.clock)
     }
 
     pub fn suggestions(&self) -> CmdResult<Vec<Suggestion>> {
@@ -285,6 +315,7 @@ impl FileMemoryStore {
             }
             let note = Note {
                 id: String::new(),
+                reference: String::new(),
                 file: s.kind.file().into(),
                 kind: s.kind,
                 scope: s.scope.clone(),

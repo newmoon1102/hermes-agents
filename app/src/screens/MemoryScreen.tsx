@@ -147,7 +147,7 @@ function Notes({ adding, onAdded }: { adding: boolean; onAdded: () => void }) {
                             <span className="badge">{t(`memory.kind.${n.kind}`)}</span>
                             <div className="note-body">
                               <p>{n.text}</p>
-                              <p className="note-meta">{sourceLine(n)}</p>
+                              <p className="note-meta">{sourceLine(n)}{n.uses > 0 ? ` · ${t("memory.uses", { n: n.uses })}` : ""}</p>
                               {n.cut && <p className="note-meta lib-over">{t("memory.sentPart")}</p>}
                               {data.inject && !n.sent && (
                                 <p className="note-meta lib-over">
