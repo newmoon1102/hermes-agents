@@ -127,7 +127,7 @@ export function elapsedText(from: string | null, to: string | null, now: number)
 
 /** The write tools and their path field: the app's own, and those of the Claude Code CLI. */
 const WRITE_TOOLS = new Map([
-  ["write_file", "path"], ["edit_file", "path"], ["multi_edit", "path"], ["doc_edit", "path"], ["sheet_edit", "path"], ["Edit", "file_path"], ["Write", "file_path"],
+  ["write_file", "path"], ["edit_file", "path"], ["multi_edit", "path"], ["doc_edit", "path"], ["sheet_edit", "path"], ["pptx_edit", "path"], ["Edit", "file_path"], ["Write", "file_path"],
 ]);
 
 /** Files the successful write calls of a session name, relative to the task's folder where they are inside it. */

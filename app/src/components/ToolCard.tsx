@@ -43,7 +43,7 @@ export function toolSummary(name: string, input: unknown): string {
     const path = typeof o.path === "string" ? summarizeInput({ path: o.path }) : "";
     return `${path} (${t("tool.editsCount", { n: o.edits.length })})`.trim();
   }
-  const changed = name === "doc_edit" ? o?.edits : name === "sheet_edit" ? o?.cells : undefined;
+  const changed = name === "doc_edit" || name === "pptx_edit" ? o?.edits : name === "sheet_edit" ? o?.cells : undefined;
   if (o && Array.isArray(changed)) {
     const path = typeof o.path === "string" ? summarizeInput({ path: o.path }) : "";
     return `${path} (${t("tool.editsCount", { n: changed.length })})`.trim();

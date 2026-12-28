@@ -99,7 +99,7 @@ impl<'a> Gate<'a> {
     /// The app's own name and arguments for a CLI tool that changes something.
     fn as_app_call(&self, name: &str, input: &Value) -> Result<(&'static str, Value), String> {
         if let Some(n) = athena::app_tool(name) {
-            if !self.may_write() && matches!(n, "doc_edit" | "sheet_edit") {
+            if !self.may_write() && matches!(n, "doc_edit" | "sheet_edit" | "pptx_edit") {
                 return Err("this run is read-only".into());
             }
             return Ok((n, input.clone()));

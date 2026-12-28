@@ -134,3 +134,61 @@ fn excel_places_that_would_break_the_file_are_refused() {
     let out = xlsx_set(&empty, "Chi phí", &cells(&[("B2", num("3"))])).unwrap();
     assert!(read_part(&out.bytes, "xl/worksheets/sheet1.xml").unwrap().contains("<sheetData><row r=\"2\"><c r=\"B2\"><v>3</v></c></row></sheetData>"));
 }
+
+fn slide(paragraphs: &str) -> String {
+    format!("<?xml version=\"1.0\"?><p:sld xmlns:p=\"http://p\" xmlns:a=\"http://a\" xmlns:mc=\"http://mc\"><p:cSld><p:spTree><p:sp><p:txBody>{paragraphs}</p:txBody></p:sp></p:spTree></p:cSld></p:sld>")
+}
+
+fn ap(runs: &[&str]) -> String {
+    let runs: String = runs.iter().enumerate().map(|(i, t)| format!("<a:r><a:rPr sz=\"{i}\"/><a:t>{t}</a:t></a:r>")).collect();
+    format!("<a:p><a:pPr algn=\"l\"/>{runs}</a:p>")
+}
+
+/// Two slides shown in the order b, a (the part names say otherwise), the first shown with notes.
+fn deck() -> Vec<u8> {
+    let rel = |id: &str, kind: &str, target: &str| format!("<Relationship Id=\"{id}\" Type=\"http://r/{kind}\" Target=\"{target}\"/>");
+    let second = format!("{}{}<a:p><a:r><a:t>Trang </a:t></a:r><a:fld type=\"slidenum\"><a:t>2</a:t></a:fld></a:p>", ap(&["Doanh thu"]), "<mc:AlternateContent><mc:Choice><a:p><a:r><a:t>Công thức</a:t></a:r></a:p></mc:Choice><mc:Fallback><a:p><a:r><a:t>Công thức</a:t></a:r></a:p></mc:Fallback></mc:AlternateContent>");
+    pack(&[
+        ("ppt/presentation.xml", "<p:presentation xmlns:p=\"http://p\" xmlns:r=\"http://r\"><p:sldIdLst><p:sldId id=\"256\" r:id=\"rId2\"/><p:sldId id=\"257\" r:id=\"rId1\"/></p:sldIdLst></p:presentation>"),
+        ("ppt/_rels/presentation.xml.rels", &format!("<Relationships>{}{}</Relationships>", rel("rId1", "slide", "slides/slide1.xml"), rel("rId2", "slide", "/ppt/slides/slide2.xml"))),
+        ("ppt/slides/slide2.xml", &slide(&format!("{}{}", ap(&["Kế hoạch ", "quý ", "3 &amp; 4"]), ap(&["Doanh thu"])))),
+        ("ppt/slides/_rels/slide2.xml.rels", &format!("<Relationships>{}</Relationships>", rel("rId1", "notesSlide", "../notesSlides/notesSlide1.xml"))),
+        ("ppt/notesSlides/notesSlide1.xml", &slide(&ap(&["Nhắc ngân sách"]))),
+        ("ppt/slides/slide1.xml", &slide(&second)),
+        ("ppt/media/image1.png", "not really a picture"),
+    ])
+}
+
+fn on(list: &[(Option<u32>, &str, &str)]) -> Vec<SlideEdit> {
+    list.iter().map(|(s, a, b)| (*s, a.to_string(), b.to_string())).collect()
+}
+
+#[test]
+fn slide_and_notes_text_is_replaced_and_everything_else_stays() {
+    let file = deck();
+    let out = pptx_replace(&file, &on(&[(None, "quý 3", "quý 4"), (None, "ngân sách", "<hạn nộp>"), (Some(2), "Doanh thu", "Lợi nhuận")])).unwrap();
+    let places: Vec<&str> = out.changes.iter().map(|c| c.place.as_str()).collect();
+    assert_eq!(places, ["slide 1, paragraph 1", "slide 1 notes, paragraph 1", "slide 2, paragraph 1"]);
+    assert_eq!(out.changes[0].after, "Kế hoạch quý 4 & 4");
+    let first = read_part(&out.bytes, "ppt/slides/slide2.xml").unwrap();
+    assert!(first.contains("<a:rPr sz=\"1\"/><a:t>quý 4</a:t>") && first.contains("<a:rPr sz=\"2\"/><a:t> &amp; 4</a:t>") && first.contains("<a:t>Doanh thu</a:t>"), "{first}");
+    assert!(read_part(&out.bytes, "ppt/notesSlides/notesSlide1.xml").unwrap().contains("&lt;hạn nộp&gt;"));
+    assert_eq!(read_part(&out.bytes, "ppt/media/image1.png").unwrap(), "not really a picture");
+    let text = load(&out.bytes, "a.pptx");
+    assert!(text.contains("quý 4") && text.contains("[notes] Nhắc <hạn nộp>") && text.contains("Lợi nhuận"), "{text}");
+}
+
+#[test]
+fn slide_edits_that_are_unclear_or_unsafe_are_refused() {
+    let file = deck();
+    let why = |e: &[(Option<u32>, &str, &str)]| pptx_replace(&file, &on(e)).err().unwrap().message;
+    let twice = why(&[(None, "Doanh thu", "x")]);
+    assert!(twice.contains("2 places (slide 1, slide 2)"), "{twice}");
+    assert!(why(&[(Some(3), "a", "b")]).contains("no slide 3"));
+    assert!(why(&[(None, "không có", "b")]).contains("not found"));
+    assert!(why(&[(None, "Trang", "Tr.")]).contains("field"));
+    assert!(why(&[(None, "Công thức", "x")]).contains("stores twice"));
+    assert!(why(&[(None, "quý", "a\nb")]).contains("no line breaks"));
+    // all or nothing: one bad edit stops the whole call
+    assert!(pptx_replace(&file, &on(&[(None, "quý 3", "quý 4"), (None, "không có", "b")])).is_err());
+}

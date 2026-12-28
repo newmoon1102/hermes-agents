@@ -14,7 +14,7 @@ const PREFIX: &str = "mcp__athena__";
 /// The app tools a CLI run can have. The CLI has its own file, search and shell tools.
 const TOOLS: &[&str] = &[
     "memory_add", "memory_suggest", "memory_search", "chat_search", "doc_outline", "doc_read", "doc_search",
-    "sheet_query", "doc_edit", "sheet_edit", "skill_view", "skill_save", "todo_write", "ask_user", "propose_change",
+    "sheet_query", "doc_edit", "sheet_edit", "pptx_edit", "skill_view", "skill_save", "todo_write", "ask_user", "propose_change",
     "assign_task",
 ];
 
@@ -35,7 +35,7 @@ pub fn tool_list(kind: RunKind, settings: &AppSettings, may_write: bool) -> Vec<
         .into_iter()
         .filter_map(|t| {
             let name = t["name"].as_str()?;
-            let listed = TOOLS.contains(&name) && (may_write || !matches!(name, "doc_edit" | "sheet_edit"));
+            let listed = TOOLS.contains(&name) && (may_write || !matches!(name, "doc_edit" | "sheet_edit" | "pptx_edit"));
             listed.then(|| json!({"name": name, "description": t["description"], "inputSchema": t["input_schema"]}))
         })
         .collect()
@@ -55,8 +55,8 @@ pub fn note(kind: RunKind, settings: &AppSettings, may_write: bool, skills: &Fil
         return String::new();
     }
     let mut out = format!(
-        "\n\n## Athena tools\nThe app's own tools are named {PREFIX}<name>: {}. Word, Excel and PDF files are read \
-         with doc_outline, doc_read, doc_search and sheet_query and changed with doc_edit and sheet_edit, not with \
+        "\n\n## Athena tools\nThe app's own tools are named {PREFIX}<name>: {}. Word, Excel, PowerPoint and PDF files are read \
+         with doc_outline, doc_read, doc_search and sheet_query and changed with doc_edit, sheet_edit and pptx_edit, not with \
          Read, Edit or Bash.",
         names.join(", ")
     );
