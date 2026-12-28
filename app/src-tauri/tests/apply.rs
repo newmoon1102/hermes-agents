@@ -460,3 +460,18 @@ fn only_skills_and_memories_of_the_agent_home_are_reachable_not_its_other_files(
     assert!(!env.svc.preview(&r, &env.ctx).unwrap().allowed);
     assert_eq!(std::fs::read_to_string(env.root.join("notes.md")).unwrap(), ORIGINAL);
 }
+
+#[test]
+fn a_skill_script_is_applied_with_a_warning_and_undone() {
+    let mut env = Env::new();
+    let original = "def main():\r\n    return 1\r\n";
+    let target = env.write("skills/demo/scripts/run.py", original);
+    let r = single(&mut env, "skills/demo/scripts/run.py", "patch", "`return 1`", "`return 2`");
+    let preview = env.svc.preview(&r, &env.ctx).unwrap();
+    assert!(preview.allowed && preview.warnings.len() == 1, "{:?} {:?}", preview.deny_reasons, preview.warnings);
+    let res = approve(&mut env, &r).unwrap();
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), original.replace("return 1", "return 2"));
+    let ctx = env.ctx.clone();
+    env.svc.undo(&res.audit_id, &ctx).unwrap();
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), original);
+}

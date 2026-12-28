@@ -195,3 +195,27 @@ fn rejects_root_too_broad() {
     let (_t, root) = setup();
     assert!(validate_root(&root).is_ok());
 }
+
+#[test]
+fn scripts_are_writable_only_inside_the_apps_skills() {
+    use hermes_companion_lib::fs_guard::{guard_write_existing_in, guard_write_new_in};
+    let t = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(t.path()).unwrap();
+    let skills = root.join("skills");
+    let roots = [skills.clone(), root.join("work")];
+    let put = |rel: &str| {
+        let p = root.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, "x").unwrap();
+        p
+    };
+    let ok = put("skills/o/scripts/orch.py");
+    assert!(guard_write_existing_in(&ok, &roots, Some(&skills)).is_ok());
+    assert!(guard_write_new_in(&skills.join("o/scripts/new.ps1"), &roots, Some(&skills)).is_ok());
+    // Without a skills folder, outside it, not in a skill, a denied name, or not a text type: refused.
+    assert!(guard_write_existing(&ok, &roots).is_err());
+    for rel in ["work/a.py", "skills/loose.py", "skills/o/config.yaml", "skills/o/auth.json", "skills/o/tool.exe"] {
+        let p = put(rel);
+        assert_eq!(guard_write_existing_in(&p, &roots, Some(&skills)).unwrap_err().code, ErrorCode::EPathDenied, "{rel}");
+    }
+}

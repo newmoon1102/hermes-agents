@@ -189,15 +189,18 @@ pub fn plan(block: &ProposalBlock, ctx: &ApplyCtx) -> PlanOutcome {
         Err(e) => return PlanOutcome::deny(action, None, e),
     };
     let guarded = if creating {
-        fs_guard::guard_write_new(&candidate, &ctx.write_roots())
+        fs_guard::guard_write_new_in(&candidate, &ctx.write_roots(), Some(&ctx.agent_home.join("skills")))
     } else {
-        fs_guard::guard_write_existing(&candidate, &ctx.write_roots())
+        fs_guard::guard_write_existing_in(&candidate, &ctx.write_roots(), Some(&ctx.agent_home.join("skills")))
     };
     let canon = match guarded {
         Ok(c) => c,
         Err(e) => return PlanOutcome::deny(action, Some(candidate), e),
     };
     let mut warnings = Vec::new();
+    if fs_guard::is_skill_text_file(&canon, &ctx.agent_home.join("skills")) {
+        warnings.push("Đây là file script hoặc dữ liệu của skill: agent có thể chạy hoặc dùng nó ở các việc sau. Hãy xem kỹ thay đổi.".to_string());
+    }
     if creating {
         let mut after = new.clone();
         if !after.ends_with('\n') {
@@ -217,7 +220,7 @@ pub fn plan(block: &ProposalBlock, ctx: &ApplyCtx) -> PlanOutcome {
         Err(e) => return PlanOutcome::deny(action, Some(canon), CommandError::io("read target", &e)),
     };
     let hash_before = crate::util::sha256_hex(&bytes);
-    let mut out = PlanOutcome { action, target: Some(canon.clone()), match_count: None, hash_before: Some(hash_before.clone()), warnings: Vec::new(), plan: Err(Vec::new()) };
+    let mut out = PlanOutcome { action, target: Some(canon.clone()), match_count: None, hash_before: Some(hash_before.clone()), warnings: warnings.clone(), plan: Err(Vec::new()) };
     let text = match String::from_utf8(bytes.clone()) {
         Ok(t) => t,
         Err(_) => {
