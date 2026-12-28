@@ -36,6 +36,8 @@ fn main() {
             "memory_note_archive",
             "memory_decide",
             "memory_suggestion",
+            "memory_tidy",
+            "memory_tidy_dismiss",
             "skills_list",
             "skill_get",
             "skills_search",

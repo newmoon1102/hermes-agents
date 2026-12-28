@@ -1,6 +1,8 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { MemoryNotes, MemorySuggestion } from "../api/types";
+import { SchedulesScreen } from "../screens/SchedulesScreen";
+import { SkillsScreen } from "../screens/SkillsScreen";
 import { StepGroup } from "../components/StepGroup";
 import { UsedNotes } from "../components/UsedNotes";
 import { splitUsed } from "../state/usedNotes";
@@ -81,5 +83,32 @@ describe("notes an answer used", () => {
     fireEvent.click(screen.getByRole("button", { name: "Không đúng nữa? Lưu trữ" }));
     await screen.findByText("đã lưu trữ");
     expect(ipc.last("memory_note_archive")?.args).toEqual({ id: "n1", archived: true });
+  });
+});
+
+describe("memory hints", () => {
+  it("offers a schedule for a repeated request and archives an orphan", async () => {
+    const hints = [
+      { type: "repeat", key: "k1", prompt: "tổng hợp lỗi trong log", count: 3 },
+      { type: "orphan", key: "k2", note: data.notes[1] },
+    ];
+    const ipc = installIpc((cmd) => (cmd === "memory_notes" ? data : cmd === "memory_tidy" ? hints : null));
+    let prefill: unknown = null;
+    render(<MemoryScreen onPrefill={(p) => { prefill = p; }} />);
+    fireEvent.click(await screen.findByRole("tab", { name: /Gợi ý 2/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Tạo lịch chạy" }));
+    expect(prefill).toEqual({ screen: "schedules", prompt: "tổng hợp lỗi trong log" });
+    fireEvent.click(screen.getByRole("button", { name: "Lưu trữ" }));
+    await screen.findByText("tổng hợp lỗi trong log");
+    expect(ipc.last("memory_note_archive")?.args).toEqual({ id: "n2", archived: true });
+  });
+
+  it("opens a new schedule and a new skill with the request written in", async () => {
+    installIpc(() => []);
+    const first = render(<SchedulesScreen prefill="tổng hợp lỗi trong log" />);
+    expect(await screen.findByDisplayValue("tổng hợp lỗi trong log")).toBeInTheDocument();
+    first.unmount();
+    render(<SkillsScreen prefill="tổng hợp lỗi trong log" />);
+    expect((await screen.findAllByDisplayValue("tổng hợp lỗi trong log")).length).toBe(2);
   });
 });

@@ -71,7 +71,7 @@ fn canon(s: &str) -> String {
 }
 
 /// Lower case without any accent; `đ` becomes `d`.
-fn plain(s: &str) -> String {
+pub(crate) fn plain(s: &str) -> String {
     canon(s).chars().filter(|c| !is_mark(*c)).map(|c| if c == 'đ' { 'd' } else { c }).collect()
 }
 

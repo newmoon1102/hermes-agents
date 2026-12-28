@@ -3,7 +3,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   AgentSendRequest, AgentStarted, ApplyPreview, ApplyResult, ApprovalDecision, AppInfo,
-  AppSettings, AuditPage, CliCheck, DecisionResult, MemoryDoc, MemoryNotes, MemorySuggestion, NoteDraft, ProposalDocSummary, ProposalDocument,
+  AppSettings, AuditPage, CliCheck, DecisionResult, MemoryDoc, MemoryHint, MemoryNotes, MemorySuggestion, NoteDraft, ProposalDocSummary, ProposalDocument,
   Schedule, ScheduleInput, ScheduleRun, SecretSlotName, SecretStatus, SessionSummary,
   SessionView, SkillDoc, SkillHit, SkillImportReport, SkillInfo,
   CheckpointView, GitOverview, RepoInfo, RewindResult, StorageArea, TaskInput, TaskNotifyCheck, TaskRecord,
@@ -54,6 +54,8 @@ export const memoryNoteArchive = (id: string, archived: boolean): Promise<void> 
   invoke<void>("memory_note_archive", { id, archived });
 export const memoryDecide = (id: string, save: boolean, changed?: NoteDraft): Promise<void> =>
   invoke<void>("memory_decide", { id, save, ...changed });
+export const memoryTidy = (): Promise<MemoryHint[]> => invoke<MemoryHint[]>("memory_tidy");
+export const memoryTidyDismiss = (key: string): Promise<void> => invoke<void>("memory_tidy_dismiss", { key });
 export const memorySuggestion = (id: string): Promise<MemorySuggestion | null> =>
   invoke<MemorySuggestion | null>("memory_suggestion", { id });
 

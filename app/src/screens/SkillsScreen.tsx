@@ -46,13 +46,13 @@ function DeleteSkill({ name, onDeleted }: { name: string; onDeleted: (name: stri
   );
 }
 
-function SkillForm({ initial, isNew, onSaved, onClean, onDeleted }: {
-  initial: SkillDoc | null; isNew: boolean; onSaved: (name: string) => void; onClean?: (clean: boolean) => void; onDeleted?: (name: string) => void;
+function SkillForm({ initial, draft, isNew, onSaved, onClean, onDeleted }: {
+  initial: SkillDoc | null; draft?: string; isNew: boolean; onSaved: (name: string) => void; onClean?: (clean: boolean) => void; onDeleted?: (name: string) => void;
 }) {
   const ids = { n: useId(), d: useId(), b: useId() };
   const [name, setName] = useState(initial?.name ?? "");
-  const [description, setDescription] = useState(initial?.description ?? "");
-  const [body, setBody] = useState(initial?.body ?? "");
+  const [description, setDescription] = useState(initial?.description ?? draft?.split("\n")[0].slice(0, 200) ?? "");
+  const [body, setBody] = useState(initial?.body ?? draft ?? "");
   const [tried, setTried] = useState(false);
   const [error, setError] = useState<CommandError | null>(null);
   const [ok, setOk] = useState(false);
@@ -140,18 +140,19 @@ function useSkillSearch(query: string) {
 
 const MATCH_KEY = { name: "skills.matchName", description: "skills.matchDescription", body: "skills.matchBody" } as const;
 
-export function SkillsScreen() {
+/** `prefill`: open a new skill with this request already written in it. */
+export function SkillsScreen({ prefill }: { prefill?: string } = {}) {
   const list = useLoad(skillsList, []);
   const [query, setQuery] = useState("");
   const search = useSkillSearch(query);
   const [notice, setNotice] = useState<string | null>(null);
-  const [selected, setSelectedState] = useState<string | "@new" | "@upload" | null>(null);
+  const [selected, setSelectedState] = useState<string | "@new" | "@upload" | null>(prefill ? "@new" : null);
   const failures = useInstallFailures();
   // Id of the upload panel currently on screen (null when it is not shown). Completions from an older panel are "stale".
   const [uploadId, setUploadId] = useState(0);
   const activeUpload = useRef<number | null>(null);
   const seq = useRef(0);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(Boolean(prefill));
   const openRef = useRef(open);
   openRef.current = open;
   const [newId, setNewId] = useState(0);
@@ -246,7 +247,7 @@ export function SkillsScreen() {
         detail={
           <>
             {selected === null && <p className="muted">{t("skills.select")}</p>}
-            {selected === "@new" && <SkillForm key={`new-${newId}`} initial={null} isNew onClean={(c) => { newSaved.current = c; }} onSaved={() => list.reload()} />}
+            {selected === "@new" && <SkillForm key={`new-${newId}`} initial={null} draft={newId === 0 ? prefill : undefined} isNew onClean={(c) => { newSaved.current = c; }} onSaved={() => list.reload()} />}
             {selected === "@upload" && (() => {
               const id = uploadId;
               return (

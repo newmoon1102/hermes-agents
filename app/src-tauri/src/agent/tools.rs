@@ -475,7 +475,8 @@ pub fn tool_schemas_with(kind: RunKind, settings: &AppSettings, brave: bool) -> 
                 "scope": {"type": "string", "enum": ["workspace", "everywhere"]},
                 "text": {"type": "string", "description": "One short self-contained sentence"},
                 "why": {"type": "string", "description": "What the user said, or what you tried"},
-                "replaces": {"type": "string", "description": "Exact text of the outdated note this replaces"}
+                "replaces": {"type": "string", "description": "Exact text of the outdated note this replaces"},
+                "also_replaces": {"type": "array", "items": {"type": "string"}, "description": "Exact texts of further notes the new one merges in"}
             }),
             &["kind", "scope", "text", "why"],
         ),
@@ -1265,6 +1266,11 @@ pub fn prepare(env: &ToolEnv, name: &str, input: &Value) -> CmdResult<Prepared> 
             let text = str_arg(input, "text")?;
             let why = str_arg(input, "why")?;
             let replaces = input.get("replaces").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()).map(str::to_string);
+            let also_replaces: Vec<String> = input
+                .get("also_replaces")
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|v| v.as_str()).filter(|s| !s.trim().is_empty()).take(10).map(str::to_string).collect())
+                .unwrap_or_default();
             let scope = match str_arg(input, "scope")?.as_str() {
                 "everywhere" => None,
                 "workspace" => Some(env.settings.allowed_roots.first().cloned().ok_or_else(|| err(ErrorCode::EInvalidState, "no workspace folder is configured; use scope \"everywhere\""))?),
@@ -1275,7 +1281,7 @@ pub fn prepare(env: &ToolEnv, name: &str, input: &Value) -> CmdResult<Prepared> 
                 return Err(err(ErrorCode::EParse, "a note must not contain a key or password"));
             }
             let from = Some(env.session_id.to_string());
-            Ok(Prepared { call: Call::MemorySuggest { new: NewSuggestion { kind, scope, text, why, replaces, from } }, approval: None })
+            Ok(Prepared { call: Call::MemorySuggest { new: NewSuggestion { kind, scope, text, why, replaces, also_replaces, from } }, approval: None })
         }
         "propose_change" => {
             let (markdown, count) = crate::proposals::chat::build_document(env.session_id, input)?;

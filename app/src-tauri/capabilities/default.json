@@ -41,6 +41,8 @@
     "allow-memory-note-archive",
     "allow-memory-decide",
     "allow-memory-suggestion",
+    "allow-memory-tidy",
+    "allow-memory-tidy-dismiss",
     "allow-skills-list",
     "allow-skill-get",
     "allow-skills-search",

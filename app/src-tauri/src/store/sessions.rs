@@ -250,6 +250,27 @@ impl SqliteSessionStore {
         Ok(hits)
     }
 
+    /// The first thing the user typed in each chat touched since `since` (`YYYY-MM-DD`), newest chat first.
+    pub fn openings(&self, since: &str) -> CmdResult<Vec<String>> {
+        let mut out = Vec::new();
+        for s in self.list()?.into_iter().filter(|s| s.updated_at.as_str() >= since).take(200) {
+            let Some(messages) = self.load(&s.id)? else { continue };
+            let first = messages.iter().find(|m| m["role"] == "user").and_then(|m| match &m["content"] {
+                Value::String(t) => Some(t.as_str()),
+                Value::Array(blocks) => blocks
+                    .iter()
+                    .filter(|b| block_type(b) == "text")
+                    .filter_map(|b| b["text"].as_str())
+                    .find(|t| crate::agent::attachments::marker(t).is_none()),
+                _ => None,
+            });
+            if let Some(t) = first.filter(|t| !t.starts_with(crate::agent::context::SUMMARY_PREFIX.trim_end())) {
+                out.push(t.to_string());
+            }
+        }
+        Ok(out)
+    }
+
     /// Summaries of the chats that are not archived, newest first (one query; no messages are read).
     pub fn list(&self) -> CmdResult<Vec<SessionSummary>> {
         self.with(|conn| {

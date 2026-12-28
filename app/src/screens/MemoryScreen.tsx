@@ -1,9 +1,10 @@
-import { useState } from "react";
-import { memoryDecide, memoryNoteArchive, memoryNoteSave, memoryNotes } from "../api/commands";
-import type { CommandError, MemoryNote, MemoryNotes, NoteDraft, NoteKind } from "../api/types";
+import { useEffect, useState } from "react";
+import { memoryDecide, memoryNoteArchive, memoryNoteSave, memoryNotes, memoryTidy } from "../api/commands";
+import type { CommandError, MemoryHint, MemoryNote, MemoryNotes, NoteDraft, NoteKind } from "../api/types";
 import { AsyncView } from "../components/AsyncView";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorPanel } from "../components/ErrorPanel";
+import { MemoryHints, type Prefill } from "../components/MemoryHints";
 import { MemoryRaw } from "../components/MemoryRaw";
 import { announceMemory } from "../components/MemorySuggestionCard";
 import { KINDS, NoteForm, scopeLabel } from "../components/noteUi";
@@ -11,7 +12,7 @@ import { useLoad } from "../hooks/useLoad";
 import { t, toCommandError } from "../i18n/vi";
 import "../styles/library.css";
 
-type Tab = "active" | "pending" | "archive";
+type Tab = "active" | "pending" | "hints" | "archive";
 /** The note or suggestion being edited ("new" for a note that does not exist yet). */
 type Editing = string | null;
 
@@ -24,7 +25,7 @@ function sourceLine(n: MemoryNote): string {
   return n.added ? `${t("memory.added", { date: n.added })} · ${source}` : source;
 }
 
-export function MemoryScreen() {
+export function MemoryScreen({ onPrefill }: { onPrefill?: (p: Prefill) => void } = {}) {
   const [raw, setRaw] = useState(false);
   const [adding, setAdding] = useState(false);
   return (
@@ -38,12 +39,12 @@ export function MemoryScreen() {
           {!raw && <button type="button" className="btn btn-primary" onClick={() => setAdding(true)}>{t("memory.addNote")}</button>}
         </div>
       </header>
-      {raw ? <MemoryRaw /> : <Notes adding={adding} onAdded={() => setAdding(false)} />}
+      {raw ? <MemoryRaw /> : <Notes adding={adding} onAdded={() => setAdding(false)} onPrefill={onPrefill} />}
     </section>
   );
 }
 
-function Notes({ adding, onAdded }: { adding: boolean; onAdded: () => void }) {
+function Notes({ adding, onAdded, onPrefill }: { adding: boolean; onAdded: () => void; onPrefill?: (p: Prefill) => void }) {
   const load = useLoad(memoryNotes, []);
   const [fresh, setFresh] = useState<MemoryNotes | null>(null);
   const [tab, setTab] = useState<Tab>("active");
@@ -53,6 +54,11 @@ function Notes({ adding, onAdded }: { adding: boolean; onAdded: () => void }) {
   const [editing, setEditing] = useState<Editing>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<CommandError | null>(null);
+
+  const [hints, setHints] = useState<MemoryHint[]>([]);
+  // Hints are a help, not the screen: without them the notes still show.
+  const readHints = () => memoryTidy().then((h) => setHints(Array.isArray(h) ? h : []), () => undefined);
+  useEffect(() => { void readHints(); }, []);
 
   /** Run a change, then read the notes again. */
   const change = async (what: () => Promise<void>, done?: () => void) => {
@@ -65,6 +71,7 @@ function Notes({ adding, onAdded }: { adding: boolean; onAdded: () => void }) {
     }
     try {
       setFresh(await memoryNotes());
+      await readHints();
       announceMemory();
     } catch (e) {
       setError(toCommandError(e));
@@ -84,7 +91,7 @@ function Notes({ adding, onAdded }: { adding: boolean; onAdded: () => void }) {
         const scopes = [...new Set([...data.folders, ...data.notes.flatMap((n) => (n.scope === null ? [] : [n.scope]))])];
         const shown = data.notes.filter(matches);
         const groups = [...new Set(shown.map((n) => n.scope))].sort((a, b) => (a === null ? -1 : b === null ? 1 : a.localeCompare(b)));
-        const counts: Record<Tab, number> = { active: data.notes.length, pending: data.pending.length, archive: data.archived.length };
+        const counts: Record<Tab, number> = { active: data.notes.length, pending: data.pending.length, hints: hints.length, archive: data.archived.length };
         const blank: NoteDraft = { kind: "project", scope: null, text: "" };
         return (
           <>
@@ -97,7 +104,7 @@ function Notes({ adding, onAdded }: { adding: boolean; onAdded: () => void }) {
               </div>
             )}
             <div className="tabs" role="tablist" aria-label={t("memory.tabs")}>
-              {(["active", "pending", "archive"] as Tab[]).map((x) => (
+              {(["active", "pending", "hints", "archive"] as Tab[]).map((x) => (
                 <button key={x} type="button" role="tab" className="tab" aria-selected={tab === x} onClick={() => { setTab(x); setEditing(null); }}>
                   {t(`memory.tab.${x}`)} <span className="badge">{counts[x]}</span>
                 </button>
@@ -184,7 +191,7 @@ function Notes({ adding, onAdded }: { adding: boolean; onAdded: () => void }) {
                         <span className="badge">{s.replaces ? t("memory.replaces") : t(`memory.kind.${s.kind}`)}</span>
                         <div className="note-body">
                           <p className="note-meta">{s.why}</p>
-                          {s.replaces && <p className="muted"><s>{s.replaces}</s></p>}
+                          {[s.replaces, ...(s.alsoReplaces ?? [])].map((old) => old && <p key={old} className="muted"><s>{old}</s></p>)}
                           <p><strong>{s.text}</strong></p>
                           <p className="note-meta">{scopeLabel(s.scope)}{s.replaces ? ` · ${t("memory.oldKept")}` : ""}</p>
                         </div>
@@ -197,6 +204,12 @@ function Notes({ adding, onAdded }: { adding: boolean; onAdded: () => void }) {
                     )}
                   </article>
                 ))}
+              </div>
+            )}
+
+            {tab === "hints" && (
+              <div role="tabpanel" className="note-list">
+                <MemoryHints hints={hints} busy={busy} change={(what) => void change(what)} onPrefill={onPrefill} />
               </div>
             )}
 

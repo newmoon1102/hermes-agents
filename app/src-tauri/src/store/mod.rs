@@ -4,6 +4,7 @@
 pub mod db;
 pub mod memory;
 pub mod notes;
+pub mod tidy;
 pub mod schedules;
 pub mod sessions;
 pub mod skill_import;
