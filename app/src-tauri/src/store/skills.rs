@@ -515,21 +515,20 @@ impl FileSkillStore {
     }
 }
 
-/// `<file>.bak.<YYYYMMDDThhmmss>` with an optional `-<n>`: the backups this app makes. A packaged file that
-/// merely has `.bak.` in its name does not match.
+/// The copies this app leaves next to a file: `<file>.bak.<stamp>` (also `.undone.` and `.rewound.`), where the
+/// stamp is `YYYYMMDDThhmmss` (saves and imports) or `YYYYMMDD-hhmmss` (proposals, file tools, checkpoints), with
+/// an optional `-<n>`. A packaged file that merely has `.bak.` in its name does not match.
 pub fn is_app_backup(fname: &str) -> bool {
-    let Some(i) = fname.rfind(".bak.") else { return false };
-    if i == 0 {
+    [".bak.", ".undone.", ".rewound."].iter().any(|tag| fname.rfind(tag).is_some_and(|i| i > 0 && is_stamp(&fname[i + tag.len()..])))
+}
+
+fn is_stamp(s: &str) -> bool {
+    let digits = |b: &[u8]| !b.is_empty() && b.iter().all(u8::is_ascii_digit);
+    let b = s.as_bytes();
+    if b.len() < 15 || !digits(&b[..8]) || !matches!(b[8], b'T' | b'-') || !digits(&b[9..15]) {
         return false;
     }
-    let tag = &fname[i + 5..];
-    let (stamp, n) = match tag.split_once('-') {
-        Some((a, b)) => (a, Some(b)),
-        None => (tag, None),
-    };
-    let b = stamp.as_bytes();
-    let stamp_ok = b.len() == 15 && b[8] == b'T' && b[..8].iter().all(u8::is_ascii_digit) && b[9..].iter().all(u8::is_ascii_digit);
-    stamp_ok && n.map(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit())).unwrap_or(true)
+    b.len() == 15 || (b[15] == b'-' && digits(&b[16..]))
 }
 
 fn is_symlink(p: &Path) -> bool {
