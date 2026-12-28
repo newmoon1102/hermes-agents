@@ -8,6 +8,7 @@ export const MAX_FILES = 5;
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 export const MAX_PDF_BYTES = 10 * 1024 * 1024;
 export const MAX_TEXT_BYTES = 200 * 1024;
+export const MAX_OFFICE_BYTES = 10 * 1024 * 1024;
 export const MAX_TOTAL_BYTES = 12 * 1024 * 1024;
 
 export type FileKind = ViewAttachment["kind"];
@@ -38,7 +39,11 @@ export function guessKind(file: { name: string; type: string }): FileKind {
   return "text";
 }
 
-export function limitOf(kind: FileKind): number {
+/** Word, Excel and PowerPoint files are sent as they are; the backend takes their text out. */
+const OFFICE = /\.(docx|docm|xlsx|xlsm|pptx|pptm|doc|xls|ppt)$/i;
+
+export function limitOf(kind: FileKind, name = ""): number {
+  if (OFFICE.test(name)) return MAX_OFFICE_BYTES;
   return kind === "image" ? MAX_IMAGE_BYTES : kind === "pdf" ? MAX_PDF_BYTES : MAX_TEXT_BYTES;
 }
 
@@ -49,7 +54,7 @@ export function firstProblem(current: PendingFile[], incoming: File[], provider:
   for (const f of incoming) {
     const kind = guessKind(f);
     if (provider === "fpt" && kind !== "text") return { code: "noMedia", name: f.name };
-    if (f.size > limitOf(kind)) return { code: "tooBig", name: f.name, limit: limitOf(kind) };
+    if (f.size > limitOf(kind, f.name)) return { code: "tooBig", name: f.name, limit: limitOf(kind, f.name) };
     total += f.size;
   }
   return total > MAX_TOTAL_BYTES ? { code: "total" } : null;

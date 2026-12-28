@@ -280,7 +280,7 @@ export const vi = {
   "chat.stop": "Dừng",
   "attach.button": "Đính kèm tệp",
   "attach.drop": "Thả tệp vào đây để đính kèm",
-  "attach.tip": "Ảnh, PDF hoặc tệp văn bản",
+  "attach.tip": "Ảnh, PDF, Word, Excel, PowerPoint hoặc tệp văn bản",
   "attach.remove": "Bỏ {name}",
   "attach.list": "Tệp đính kèm",
   "attach.only": "Hãy xem tệp đính kèm.",

@@ -13,6 +13,9 @@ pub const MAX_FILES: usize = 5;
 pub const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
 pub const MAX_PDF_BYTES: usize = 10 * 1024 * 1024;
 pub const MAX_TEXT_BYTES: usize = 200 * 1024;
+pub const MAX_OFFICE_BYTES: usize = 10 * 1024 * 1024;
+/// Of the text read out of one Office file.
+const MAX_OFFICE_CHARS: usize = 100_000;
 /// All files of one message together (decoded). Base64 adds a third, and the whole request must stay well under the API limit.
 pub const MAX_TOTAL_BYTES: usize = 12 * 1024 * 1024;
 
@@ -93,6 +96,13 @@ fn check<'a>(files: &'a [Attachment]) -> CmdResult<Vec<Checked<'a>>> {
                 return Err(err(ErrorCode::ELimit, format!("{name}: a PDF may be at most {} MiB", MAX_PDF_BYTES / 1024 / 1024)));
             }
             (Kind::Pdf, "application/pdf", None)
+        } else if bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(&[0xd0, 0xcf, 0x11, 0xe0]) {
+            // A zip (.docx, .xlsx, .pptx) or an old Office file: its text goes in place of the file.
+            if bytes.len() > MAX_OFFICE_BYTES {
+                return Err(err(ErrorCode::ELimit, format!("{name}: a Word, Excel or PowerPoint file may be at most {} MiB", MAX_OFFICE_BYTES / 1024 / 1024)));
+            }
+            let body = crate::docs::attached_text(&name, &bytes, MAX_OFFICE_CHARS).map_err(|e| err(e.code, format!("{name}: {}", e.message)))?;
+            (Kind::Text, "text/plain", Some(body))
         } else {
             if bytes.len() > MAX_TEXT_BYTES {
                 return Err(err(ErrorCode::ELimit, format!("{name}: a text file may be at most {} KiB", MAX_TEXT_BYTES / 1024)));
@@ -179,6 +189,28 @@ mod tests {
     }
     fn att(name: &str, bytes: &[u8]) -> Attachment {
         Attachment { name: name.into(), data_base64: b64(bytes) }
+    }
+
+    #[test]
+    fn an_excel_file_is_attached_as_the_text_of_its_sheets() {
+        use std::io::Write;
+        let ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (name, xml) in [
+            ("xl/workbook.xml", format!(r#"<workbook xmlns="{ns}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Chi phí" sheetId="1" r:id="rId1"/></sheets></workbook>"#)),
+            ("xl/_rels/workbook.xml.rels", r#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"#.to_string()),
+            ("xl/worksheets/sheet1.xml", format!(r#"<worksheet xmlns="{ns}"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Máy chủ</t></is></c><c r="B1"><v>1200</v></c></row></sheetData></worksheet>"#)),
+        ] {
+            z.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            z.write_all(xml.as_bytes()).unwrap();
+        }
+        let file = z.finish().unwrap().into_inner();
+        let c = build_content("tóm tắt", &[att("chi phí.xlsx", &file)]).unwrap();
+        let body = c[1]["text"].as_str().unwrap();
+        assert!(body.contains("sheet \"Chi phí\"") && body.contains("Máy chủ | 1200"), "{body}");
+        assert_eq!(marker(body), Some(("chi phí.xlsx".to_string(), "text".to_string())));
+        let old = build_content("t", &[att("a.xls", &[0xd0, 0xcf, 0x11, 0xe0, 0])]).unwrap_err();
+        assert!(old.message.contains(".xlsx"), "{}", old.message);
     }
 
     #[test]
