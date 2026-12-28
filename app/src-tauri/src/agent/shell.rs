@@ -28,7 +28,8 @@ pub fn effective_timeout(requested: Option<u64>, default_secs: u32) -> Duration 
 }
 
 /// Variables that may be forwarded to the child (and never one that looks like a secret).
-const FORWARD: &[&str] = &["PATH", "SYSTEMROOT", "TEMP", "TMP", "HOME", "USERPROFILE", "LANG"];
+/// `APPDATA` and `LOCALAPPDATA` are where Windows tools (Python's install manager, npm, pip) keep their settings.
+const FORWARD: &[&str] = &["PATH", "SYSTEMROOT", "TEMP", "TMP", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "LANG"];
 
 pub fn is_secret_env_name(name: &str) -> bool {
     let u = name.to_ascii_uppercase();
@@ -258,10 +259,12 @@ mod tests {
             ("MY_TOKEN".to_string(), "t".to_string()),
             ("LANG".to_string(), "C".to_string()),
             ("OTHER".to_string(), "x".to_string()),
+            ("AppData".to_string(), "r".to_string()),
+            ("LOCALAPPDATA".to_string(), "l".to_string()),
         ];
         let out = child_env(vars);
         let names: Vec<&str> = out.iter().map(|(k, _)| k.as_str()).collect();
-        assert_eq!(names, ["PATH", "HOME", "LANG"]);
+        assert_eq!(names, ["PATH", "HOME", "LANG", "AppData", "LOCALAPPDATA"]);
     }
 
     #[test]

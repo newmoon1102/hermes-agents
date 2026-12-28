@@ -223,6 +223,7 @@ Last full runs (Linux container, before the Windows trial): `cargo test --no-fai
 ## Not verified
 - The live Anthropic API: all agent-loop tests use a local mock server that follows the documented SSE format.
 - Windows: development and tests ran on Linux. The Windows shell branch (`cmd /C`, no console window, `taskkill`) and WebView2 are untested.
+- `run_command` passes on only `PATH`, `SYSTEMROOT`, `TEMP`, `TMP`, `HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA` and `LANG`. On Windows the agent is told that the shell is `cmd` (join commands with `&&` or `&`, not `;`).
 - The UI was not inspected visually; the new Tauri commands were tested at store/loop level, not through a running webview.
 - `secret_*` commands (OS keychain) have no automated test; check manually.
 - Scheduled runs need the app to stay open; missed runs are not back-filled.
