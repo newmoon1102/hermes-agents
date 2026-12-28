@@ -284,8 +284,16 @@ Only the workspace folder that contains the cwd is mounted, at /work; the rest o
             if settings.sandbox_network { "on" } else { "off" },
             settings.sandbox_memory_mb
         ));
+    } else if let Some(note) = host_shell_note(std::env::consts::OS).filter(|_| settings.shell_enabled) {
+        out.push_str(note);
     }
     out
+}
+
+/// What the model must know about the shell of `run_command` on the user's machine: knowing only the OS, it writes
+/// `a; b`, which `cmd` passes to `a` as arguments.
+fn host_shell_note(os: &str) -> Option<&'static str> {
+    (os == "windows").then_some("Shell: run_command uses cmd.exe (`cmd /C`), not PowerShell or sh. Join commands with `&&` or `&`, never `;`. Write variables as %NAME% and use Windows commands (dir, type, findstr).\n")
 }
 
 pub fn build_system_prompt(
@@ -320,4 +328,15 @@ pub fn build_system_parts(
     let mut tail = memory_section(settings, memory, kind, true);
     tail.push_str(&format!("\n\nDate: {}\n", now.format("%Y-%m-%d")));
     SystemParts { stable, tail: tail.trim_start().to_string() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::host_shell_note;
+
+    #[test]
+    fn only_windows_is_told_about_cmd() {
+        assert!(host_shell_note("windows").unwrap().contains("never `;`"));
+        assert!(host_shell_note("linux").is_none() && host_shell_note("macos").is_none());
+    }
 }
