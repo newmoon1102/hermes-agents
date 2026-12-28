@@ -19,6 +19,7 @@ use crate::model::{AppSettings, Backend, CommandError, ErrorCode, RunState};
 use crate::util::now_rfc3339;
 use futures_util::FutureExt;
 use serde_json::{Map, Value};
+use std::sync::atomic::Ordering;
 use std::collections::{HashMap, VecDeque};
 use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
@@ -42,6 +43,10 @@ pub trait TaskHost: Send + Sync {
     fn cli_env(&self) -> CmdResult<CliEnv> {
         Err(err(ErrorCode::EConfig, "the Claude Code CLI backend is not available here"))
     }
+    /// How long queued tasks must wait for the plan quota to come back. Default: no wait.
+    fn quota_wait(&self) -> Option<Duration> {
+        None
+    }
     /// Where the `agent:*` events of a run go.
     fn sink(&self, run_id: &str) -> Arc<dyn AgentSink>;
     /// Send `task:update`.
@@ -59,6 +64,9 @@ type Runs = Arc<Mutex<HashMap<String, RunHandle>>>;
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
 }
+
+/// Stop reason of a task run that found the plan quota used up.
+const LIMIT_REASON: &str = "error:cli_usage_limit";
 
 /// A checked run, ready to start on one of the two backends.
 enum Job {
@@ -93,6 +101,8 @@ struct Inner {
     slots: Arc<Semaphore>,
     schedule: Mutex<Schedule>,
     minute: Duration,
+    /// A timer is already running to start the queue when the quota comes back.
+    waking: std::sync::atomic::AtomicBool,
     /// Worktrees are made one at a time.
     worktree_gate: tokio::sync::Mutex<()>,
 }
@@ -107,7 +117,7 @@ impl TaskRunner {
     /// Test seam: `minute` is the length of one minute of `maxMinutes`.
     #[doc(hidden)]
     pub fn with_minute(tasks: Arc<TaskStore>, runs: Runs, host: Arc<dyn TaskHost>, minute: Duration) -> Self {
-        TaskRunner(Arc::new(Inner { tasks, runs, host, slots: Arc::new(Semaphore::new(MAX_RUNNING)), schedule: Mutex::default(), minute, worktree_gate: tokio::sync::Mutex::new(()) }))
+        TaskRunner(Arc::new(Inner { tasks, runs, host, slots: Arc::new(Semaphore::new(MAX_RUNNING)), schedule: Mutex::default(), minute, waking: Default::default(), worktree_gate: tokio::sync::Mutex::new(()) }))
     }
 }
 
@@ -117,16 +127,7 @@ impl TaskControl for TaskRunner {
         if t.status != TaskStatus::Queued {
             return; // stopped again in the meantime
         }
-        // A task with a worktree of its own writes only there, so it does not wait for others in the repository.
-        let folder = match t.branch_mode {
-            BranchMode::Worktree => t.worktree.as_ref().map(PathBuf::from).unwrap_or_else(|| {
-                crate::agent::git::task_worktree_path(std::path::Path::new(&t.workspace), &crate::agent::git::task_branch_name(&t.title, &t.id))
-            }),
-            _ => PathBuf::from(&t.workspace),
-        };
-        let writes_in = (t.permission != TaskPermission::ReadOnly).then(|| std::fs::canonicalize(&folder).unwrap_or(folder));
-        lock(&self.0.schedule).queue.push_back(QueuedTask { id: t.id, session_id: t.session_id, writes_in });
-        self.0.start_ready();
+        self.0.enqueue(t);
     }
 
     fn abort(&self, id: &str) {
@@ -162,9 +163,34 @@ impl Drop for Slot {
 }
 
 impl Inner {
+    fn enqueue(self: &Arc<Self>, t: TaskRecord) {
+        // A task with a worktree of its own writes only there, so it does not wait for others in the repository.
+        let folder = match t.branch_mode {
+            BranchMode::Worktree => t.worktree.as_ref().map(PathBuf::from).unwrap_or_else(|| {
+                crate::agent::git::task_worktree_path(std::path::Path::new(&t.workspace), &crate::agent::git::task_branch_name(&t.title, &t.id))
+            }),
+            _ => PathBuf::from(&t.workspace),
+        };
+        let writes_in = (t.permission != TaskPermission::ReadOnly).then(|| std::fs::canonicalize(&folder).unwrap_or(folder));
+        lock(&self.schedule).queue.push_back(QueuedTask { id: t.id, session_id: t.session_id, writes_in });
+        self.start_ready();
+    }
+
     /// Start queued tasks, oldest first, while there are free slots. A task whose folder is in use is passed over
     /// and keeps its place.
     fn start_ready(self: &Arc<Self>) {
+        if let Some(wait) = self.host.quota_wait() {
+            // The tasks stay queued; they start when the quota is back.
+            if !lock(&self.schedule).queue.is_empty() && !self.waking.swap(true, Ordering::SeqCst) {
+                let inner = self.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(wait).await;
+                    inner.waking.store(false, Ordering::SeqCst);
+                    inner.start_ready();
+                });
+            }
+            return;
+        }
         let mut ready = Vec::new();
         {
             let mut s = lock(&self.schedule);
@@ -204,7 +230,7 @@ impl Inner {
         let _ = gate_tx.send(session_free);
     }
 
-    async fn run(&self, id: &str, sink: &Arc<TaskSink>, approvals: &Approvals, session_free: bool) {
+    async fn run(self: &Arc<Self>, id: &str, sink: &Arc<TaskSink>, approvals: &Approvals, session_free: bool) {
         // Read before Queued -> Running clears it.
         let previous_stop = self.tasks.get(id).ok().and_then(|t| t.stop_reason);
         let Some(t) = sink.start() else {
@@ -248,7 +274,19 @@ impl Inner {
         };
         // Unregistered first, so whoever sees the final status can start the session again at once.
         lock(&self.runs).remove(&sink.run_id);
+        let out_of_quota = end.reason == LIMIT_REASON;
         sink.finish(end);
+        // A run stopped by the plan quota goes back to the queue, when it is known how long to wait.
+        if out_of_quota && self.host.quota_wait().is_some() {
+            self.requeue(id);
+        }
+    }
+
+    /// The end of a run that found the quota used up: queued again, to continue once it is back.
+    fn requeue(self: &Arc<Self>, id: &str) {
+        let Ok(t) = self.tasks.transition(id, TaskStatus::Queued, |_| {}) else { return };
+        self.host.updated(&TaskUpdate::from(&t));
+        self.enqueue(t);
     }
 
     /// A task that asked for its own branch gets it on its first run: from the current commit of the working
@@ -397,6 +435,7 @@ impl End {
     /// Only the error code (or our own marker) is stored; messages and details can quote response bodies.
     fn failed(e: &CommandError) -> Self {
         let marker = e.detail.as_deref().filter(|d| *d == TASK_CLI_NO_SHELL).map(str::to_string);
+        let marker = marker.or_else(|| crate::cli::quota::reset_of(e.detail.as_deref()).map(|_| crate::cli::quota::LIMIT_MARK.to_string()));
         let code = marker.or_else(|| serde_json::to_value(e.code).ok().and_then(|v| v.as_str().map(str::to_string))).unwrap_or_else(|| "internal".into());
         End { status: TaskStatus::Failed, reason: format!("error:{code}"), final_text: None, usage: None }
     }

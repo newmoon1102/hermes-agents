@@ -6,6 +6,7 @@ mod common;
 use common::{fixed_clock, CollectSink};
 use hermes_companion_lib::agent::{AgentEvent, RunKind};
 use hermes_companion_lib::cli::{run_cli_recorded, CliEnv};
+use hermes_companion_lib::model::ErrorCode;
 use hermes_companion_lib::model::*;
 use hermes_companion_lib::scheduler::{run_and_record, run_cli_scheduled};
 use hermes_companion_lib::settings::default_settings;
@@ -393,4 +394,49 @@ async fn memory_notes_reach_the_cli_in_a_file_and_the_used_ones_are_counted() {
     let args = argv(&f, 1);
     let at = args.iter().position(|a| a == "--append-system-prompt-file").expect("the app's tools are still described");
     assert!(!std::fs::read_to_string(&args[at + 1]).unwrap().contains("cargo test offline"));
+}
+
+/// What the CLI sends when the plan quota is used up (the shape of CLI 2.1.358's `rate_limit_event`).
+const LIMITED: &str = r#": > "$OUT/call.$(ls "$OUT" | wc -l)"
+cat > /dev/null
+echo '{"type":"system","subtype":"init","session_id":"aaaaaaaa-1111-4222-8333-444444444444"}'
+echo '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":4000000000,"rateLimitType":"five_hour","isUsingOverage":false,"unifiedWindows":{"five_hour":{"utilization":1,"resetsAt":4000000000},"seven_day":{"utilization":0.4,"resetsAt":4000500000}}}}'
+echo '{"type":"result","is_error":true,"result":"limit","session_id":"aaaaaaaa-1111-4222-8333-444444444444"}'"#;
+
+#[tokio::test]
+async fn a_used_up_quota_is_told_once_and_holds_schedules_back() {
+    use hermes_companion_lib::cli::quota;
+    let _g = serial();
+    let mut f = fx(LIMITED);
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let t2 = told.clone();
+    f.env.on_limit = Some(Arc::new(move |at| t2.lock().unwrap().push(at)));
+
+    let (_, run) = go(&f, "hi").await;
+    let e = run.error.expect("the run failed");
+    assert_eq!((e.code, e.detail.as_deref()), (ErrorCode::ELimit, Some("cli_usage_limit:4000000000")));
+    let q = quota::load(&f.env.agent_home).unwrap();
+    assert_eq!((q.blocked_until, q.five_hour.unwrap().used, q.seven_day.unwrap().used), (Some(4_000_000_000), 1.0, 0.4));
+    let _ = go(&f, "again").await; // chat is never held back, and the notice is not repeated
+    assert_eq!(*told.lock().unwrap(), vec![4_000_000_000]);
+
+    let store = ScheduleStore::new(f.tmp.path().join("sched"), fixed_clock());
+    let s = store
+        .save(&ScheduleInput { id: None, name: "daily".into(), prompt: "summarize".into(), kind: ScheduleKind::Interval, every_minutes: Some(10), daily_at: None, enabled: true })
+        .unwrap();
+    std::fs::remove_file(&f.env.agent_home.join("cli").join("quota.json")).ok();
+    for expect_cli in [true, false] {
+        let before = std::fs::read_dir(&f.out).unwrap().count();
+        let (env, settings, p) = (f.env.clone(), f.settings.clone(), s.prompt.clone());
+        let report = run_and_record(&store, &fixed_clock(), &s, Duration::from_secs(30), async move {
+            run_cli_scheduled(&env, &settings, "99999999-2222-4333-8444-555555555555", &p, &CollectSink::default()).await.map(|r| r.final_text)
+        })
+        .await;
+        assert!(!report.ok);
+        assert_eq!(std::fs::read_dir(&f.out).unwrap().count() > before, expect_cli, "nothing is started while the quota is known to be used up");
+        let saved = store.get(&s.id).unwrap();
+        let next = chrono::DateTime::parse_from_rfc3339(saved.next_run_at.as_deref().unwrap()).unwrap().timestamp();
+        assert_eq!(next, 4_000_000_060);
+        assert!(saved.last_error.unwrap().starts_with("Đã hết hạn mức"));
+    }
 }

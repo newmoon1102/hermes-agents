@@ -38,6 +38,8 @@ pub struct CliEnv {
     pub session_allow: Arc<SessionAllow>,
     /// Inbox and background tasks, for `propose_change` and `assign_task`.
     pub proposals: Arc<dyn ProposalSink>,
+    /// Told the reset time once when the plan quota runs out.
+    pub on_limit: Option<Arc<dyn Fn(i64) + Send + Sync>>,
     pub agent_home: PathBuf,
     /// The app's own folders: never readable as workspace files, never writable.
     pub protected: Vec<PathBuf>,
@@ -53,6 +55,7 @@ impl CliEnv {
             skills: st.skills.clone(),
             session_allow: st.session_allow.clone(),
             proposals: Arc::new(NoProposals),
+            on_limit: None,
             agent_home: st.agent_home.clone(),
             protected: st.protected_paths(),
             clock: st.clock.clone(),
@@ -184,6 +187,13 @@ impl RecSink<'_> {
 impl AgentSink for RecSink<'_> {
     fn cli_session(&self, id: &str) {
         *self.cli_id.lock().unwrap_or_else(|p| p.into_inner()) = Some(id.to_string());
+    }
+    fn rate_limit(&self, info: &Value) {
+        if let Some(at) = super::quota::record(&self.env.agent_home, info, &self.env.clock) {
+            if let Some(tell) = &self.env.on_limit {
+                tell(at);
+            }
+        }
     }
     fn emit(&self, ev: AgentEvent) {
         if let AgentEvent::Tool { call_id, name, phase: phase @ (ToolPhase::Running | ToolPhase::Done), input, .. } = &ev {

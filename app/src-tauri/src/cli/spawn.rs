@@ -533,6 +533,14 @@ pub async fn read_line_capped<R: AsyncBufRead + Unpin>(r: &mut R, buf: &mut Vec<
 }
 
 /// Run one CLI turn and stream its events to `sink`. Dropping the future (Stop) kills the child's process group.
+/// An error of a run whose quota is used up says so, with the time it comes back.
+fn usage_limit(ev: AgentEvent, limited: Option<i64>) -> AgentEvent {
+    match (ev, limited) {
+        (AgentEvent::Error(_), Some(at)) => AgentEvent::Error(err(ErrorCode::ELimit, "the Claude plan usage limit is reached").with_detail(format!("{}:{at}", super::quota::LIMIT_MARK))),
+        (ev, _) => ev,
+    }
+}
+
 pub async fn run_cli(run: &CliRun<'_>, sink: &dyn AgentSink) -> CliOutcome {
     sink.emit(AgentEvent::Status(RunState::Connecting));
     let roots: Vec<&String> = run.gate.settings.allowed_roots.iter().collect();
@@ -615,6 +623,8 @@ pub async fn run_cli(run: &CliRun<'_>, sink: &dyn AgentSink) -> CliOutcome {
     let idle = Duration::from_secs(run.gate.settings.stream_idle_timeout_secs.max(1) as u64);
     let mut parser = CliParser::new();
     let mut failed = false;
+    // Set while the CLI says the plan quota is used up.
+    let mut limited: Option<i64> = None;
     let mut idle_out = false;
     let mut buf = Vec::new();
     let mut notified: Option<String> = None;
@@ -666,11 +676,20 @@ pub async fn run_cli(run: &CliRun<'_>, sink: &dyn AgentSink) -> CliOutcome {
                         }
                         continue;
                     }
+                    Some("rate_limit_event") => {
+                        if let Some(info) = value.as_ref().map(|v| &v["rate_limit_info"]) {
+                            let refused = info["status"] == "rejected" && info["isUsingOverage"] != true;
+                            limited = refused.then(|| info["resetsAt"].as_i64()).flatten();
+                            sink.rate_limit(info);
+                        }
+                        continue;
+                    }
                     Some("result") => session.close(),
                     _ => {}
                 }
                 for ev in parser.feed_line(&line) {
                     let Some(ev) = session.adjust(ev) else { continue };
+                    let ev = usage_limit(ev, limited);
                     if matches!(ev, AgentEvent::Error(_)) {
                         failed = true;
                     }
@@ -712,7 +731,7 @@ pub async fn run_cli(run: &CliRun<'_>, sink: &dyn AgentSink) -> CliOutcome {
     }
     for ev in parser.finish(&stderr) {
         failed = true;
-        sink.emit(ev);
+        sink.emit(usage_limit(ev, limited));
     }
     CliOutcome {
         cli_session_id: parser.cli_session_id().map(|s| s.to_string()),

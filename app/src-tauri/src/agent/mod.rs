@@ -91,6 +91,8 @@ pub trait AgentSink: Send + Sync {
     fn emit(&self, ev: AgentEvent);
     /// The Claude Code CLI announced its conversation id (system/init). Default: ignored.
     fn cli_session(&self, _id: &str) {}
+    /// The CLI reported the plan quota (`rate_limit_info`). Default: ignored.
+    fn rate_limit(&self, _info: &Value) {}
     /// Running totals of the main loop, reported after every model reply and again before the next round starts.
     /// `false` before a round ends the run there with stop reason `token_limit`. Default: no limit.
     fn progress(&self, _rounds: u32, _usage: &serde_json::Map<String, Value>) -> bool {
