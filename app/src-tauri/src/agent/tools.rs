@@ -439,7 +439,7 @@ pub fn tool_schemas_with(kind: RunKind, settings: &AppSettings, brave: bool) -> 
         ),
         schema(
             "sheet_edit",
-            "Set cells of one sheet of an Excel workbook (.xlsx) in place, keeping cell formats. `value`: a number (send numbers as numbers, not text), a string, true/false, null to empty the cell, or a formula starting with `=`. In a date cell give YYYY-MM-DD. It does not insert or move rows. Formulas are calculated by Excel when the file is opened. Needs user approval; the file is backed up first. Use this, not a shell command.",
+            "Set cells of one sheet of an Excel workbook (.xlsx, or .xlsm: its macros are kept unchanged, but VBA code cannot be edited) in place, keeping cell formats. `value`: a number (send numbers as numbers, not text), a string, true/false, null to empty the cell, or a formula starting with `=`. In a date cell give YYYY-MM-DD. It does not insert or move rows. Formulas are calculated by Excel when the file is opened. Needs user approval; the file is backed up first. Use this, not a shell command.",
             json!({"path": {"type": "string"}, "sheet": {"type": "string"}, "cells": {"type": "array", "minItems": 1, "maxItems": 100, "items": {"type": "object", "properties": {"cell": {"type": "string", "description": "Such as B7"}, "value": {"type": ["number", "string", "boolean", "null"]}}, "required": ["cell", "value"]}}}),
             &["path", "sheet", "cells"],
         ),
@@ -1686,13 +1686,13 @@ fn read_office(env: &ToolEnv, raw: &str, op: &OfficeOp) -> CmdResult<(PathBuf, V
     if !exists {
         return Err(err(ErrorCode::ENotFound, "file does not exist; these tools change existing documents only").with_detail(display_path(&canon)));
     }
-    let want = match op {
-        OfficeOp::Doc(_) => "docx",
-        OfficeOp::Sheet { .. } => "xlsx",
-        OfficeOp::Slides(_) => "pptx",
+    let want: &[&str] = match op {
+        OfficeOp::Doc(_) => &["docx"],
+        OfficeOp::Sheet { .. } => &["xlsx", "xlsm"],
+        OfficeOp::Slides(_) => &["pptx"],
     };
-    if !canon.extension().is_some_and(|e| e.eq_ignore_ascii_case(want)) {
-        return Err(err(ErrorCode::EParse, format!("{} only changes .{want} files", op.tool())));
+    if !canon.extension().is_some_and(|e| want.iter().any(|w| e.eq_ignore_ascii_case(w))) {
+        return Err(err(ErrorCode::EParse, format!("{} only changes .{} files", op.tool(), want.join(" and ."))));
     }
     let bytes = std::fs::read(&canon).map_err(|e| CommandError::io("read file", &e))?;
     Ok((canon, bytes))
