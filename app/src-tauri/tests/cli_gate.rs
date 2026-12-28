@@ -237,7 +237,7 @@ printf '%s' "$c" > "$OUT/list"
 #[tokio::test]
 async fn the_app_tools_are_listed_and_file_changes_only_when_editing() {
     let edit = listed(CliMode::AcceptEdits).await;
-    for name in ["memory_suggest", "chat_search", "doc_read", "doc_edit", "sheet_edit", "skill_view", "ask_user", "assign_task", "todo_write"] {
+    for name in ["memory_suggest", "chat_search", "doc_read", "doc_edit", "sheet_edit", "pptx_edit", "skill_view", "ask_user", "assign_task", "todo_write"] {
         assert!(edit.contains(&format!("\"name\":\"{name}\"")), "{name}: {edit}");
     }
     for name in ["read_file", "write_file", "run_command", "web_fetch", "run_agents", "git_commit"] {

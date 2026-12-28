@@ -195,7 +195,7 @@ pub struct ToolOutput {
 }
 
 const READ_ONLY: &[&str] = &["list_dir", "read_file", "search_files", "glob_files", "skill_view", "todo_write", "git_info", "doc_outline", "doc_read", "doc_search", "sheet_query", "code_map", "code_symbols", "code_refs", "code_impact", "code_calls", "code_trace"];
-const FILE_WRITE: &[&str] = &["write_file", "edit_file", "multi_edit", "doc_edit", "sheet_edit"];
+const FILE_WRITE: &[&str] = &["write_file", "edit_file", "multi_edit", "doc_edit", "sheet_edit", "pptx_edit"];
 /// Changes of a git repository (each asks every time; see `session_allowable`).
 const GIT_WRITE: &[&str] = &["git_init", "git_commit", "git_branch"];
 
@@ -442,6 +442,12 @@ pub fn tool_schemas_with(kind: RunKind, settings: &AppSettings, brave: bool) -> 
             "Set cells of one sheet of an Excel workbook (.xlsx) in place, keeping cell formats. `value`: a number (send numbers as numbers, not text), a string, true/false, null to empty the cell, or a formula starting with `=`. In a date cell give YYYY-MM-DD. It does not insert or move rows. Formulas are calculated by Excel when the file is opened. Needs user approval; the file is backed up first. Use this, not a shell command.",
             json!({"path": {"type": "string"}, "sheet": {"type": "string"}, "cells": {"type": "array", "minItems": 1, "maxItems": 100, "items": {"type": "object", "properties": {"cell": {"type": "string", "description": "Such as B7"}, "value": {"type": ["number", "string", "boolean", "null"]}}, "required": ["cell", "value"]}}}),
             &["path", "sheet", "cells"],
+        ),
+        schema(
+            "pptx_edit",
+            "Change text of a PowerPoint presentation (.pptx) in place, keeping its formatting and layout: 1..20 replacements, all or nothing. Each `old` is text within one paragraph or table cell of a slide or of its speaker notes (as doc_read shows it, without `[notes]` or the `|` between cells) and must occur exactly once; give `slide` (the number doc_read shows) when the same text is on several slides. Charts, SmartArt, the slide master and fields such as slide numbers cannot be changed; no slide can be added, removed or moved. Text is not refitted: keep it about as long as before. Needs user approval; the file is backed up first. Use this, not a shell command.",
+            json!({"path": {"type": "string"}, "edits": {"type": "array", "minItems": 1, "maxItems": 20, "items": {"type": "object", "properties": {"slide": {"type": "integer", "minimum": 1}, "old": {"type": "string"}, "new": {"type": "string"}}, "required": ["old", "new"]}}}),
+            &["path", "edits"],
         ),
         schema(
             "run_command",
@@ -916,6 +922,7 @@ pub fn prepare(env: &ToolEnv, name: &str, input: &Value) -> CmdResult<Prepared> 
                 | "multi_edit"
                 | "doc_edit"
                 | "sheet_edit"
+                | "pptx_edit"
                 | "run_command"
                 | "memory_add"
                 | "memory_suggest"
@@ -1142,7 +1149,7 @@ pub fn prepare(env: &ToolEnv, name: &str, input: &Value) -> CmdResult<Prepared> 
                 approval: Some(approval_info(summary, Some(reviewable(unified_diff(&canon, &before, &after))?))),
             })
         }
-        "doc_edit" | "sheet_edit" => {
+        "doc_edit" | "sheet_edit" | "pptx_edit" => {
             let raw = str_arg(input, "path")?;
             let op = parse_office(name, input)?;
             let (canon, bytes) = read_office(env, &raw, &op)?;
@@ -1609,13 +1616,14 @@ fn write_audited(env: &ToolEnv, tool: &str, canon: &Path, exists: bool, new_byte
     }
 }
 
-// ---------------------------------------------------------------- Word and Excel
+// ---------------------------------------------------------------- Word, Excel and PowerPoint
 
-/// The changes a `doc_edit` or `sheet_edit` call asks for.
+/// The changes a `doc_edit`, `sheet_edit` or `pptx_edit` call asks for.
 #[derive(Debug, Clone)]
 pub enum OfficeOp {
     Doc(Vec<(String, String)>),
     Sheet { sheet: String, cells: Vec<(String, office::CellValue)> },
+    Slides(Vec<office::SlideEdit>),
 }
 
 impl OfficeOp {
@@ -1623,6 +1631,7 @@ impl OfficeOp {
         match self {
             OfficeOp::Doc(_) => "doc_edit",
             OfficeOp::Sheet { .. } => "sheet_edit",
+            OfficeOp::Slides(_) => "pptx_edit",
         }
     }
 
@@ -1630,6 +1639,7 @@ impl OfficeOp {
         match self {
             OfficeOp::Doc(edits) => office::docx_replace(bytes, edits),
             OfficeOp::Sheet { sheet, cells } => office::xlsx_set(bytes, sheet, cells),
+            OfficeOp::Slides(edits) => office::pptx_replace(bytes, edits),
         }
     }
 }
@@ -1637,6 +1647,15 @@ impl OfficeOp {
 fn parse_office(name: &str, input: &Value) -> CmdResult<OfficeOp> {
     if name == "doc_edit" {
         return Ok(OfficeOp::Doc(parse_edits(input)?));
+    }
+    if name == "pptx_edit" {
+        let edits = parse_edits(input)?;
+        let slides = input.get("edits").and_then(|v| v.as_array()).into_iter().flatten().map(|e| match e.get("slide") {
+            None | Some(Value::Null) => Ok(None),
+            Some(v) => v.as_u64().and_then(|n| u32::try_from(n).ok()).filter(|n| *n > 0).map(Some).ok_or_else(|| err(ErrorCode::EParse, "'slide' must be a slide number from 1")),
+        });
+        let edits = slides.zip(edits).map(|(slide, (old, new))| Ok((slide?, old, new))).collect::<CmdResult<_>>()?;
+        return Ok(OfficeOp::Slides(edits));
     }
     let sheet = str_arg(input, "sheet")?;
     let cells = input.get("cells").and_then(|v| v.as_array()).filter(|a| (1..=100).contains(&a.len())).ok_or_else(|| err(ErrorCode::EParse, "'cells' must be a list of 1..100 {cell, value}"))?;
@@ -1667,7 +1686,11 @@ fn read_office(env: &ToolEnv, raw: &str, op: &OfficeOp) -> CmdResult<(PathBuf, V
     if !exists {
         return Err(err(ErrorCode::ENotFound, "file does not exist; these tools change existing documents only").with_detail(display_path(&canon)));
     }
-    let want = if matches!(op, OfficeOp::Doc(_)) { "docx" } else { "xlsx" };
+    let want = match op {
+        OfficeOp::Doc(_) => "docx",
+        OfficeOp::Sheet { .. } => "xlsx",
+        OfficeOp::Slides(_) => "pptx",
+    };
     if !canon.extension().is_some_and(|e| e.eq_ignore_ascii_case(want)) {
         return Err(err(ErrorCode::EParse, format!("{} only changes .{want} files", op.tool())));
     }

@@ -53,7 +53,7 @@ export function validHook(h: HookRule): boolean {
 
 export function addHook(s: AppSettings): AppSettings {
   if (s.hooks.length >= HOOKS_MAX) return s;
-  const h: HookRule = { name: "", event: "postToolUse", matcher: "write_file|edit_file|multi_edit|doc_edit|sheet_edit", command: "", timeoutSecs: 60, enabled: true };
+  const h: HookRule = { name: "", event: "postToolUse", matcher: "write_file|edit_file|multi_edit|doc_edit|sheet_edit|pptx_edit", command: "", timeoutSecs: 60, enabled: true };
   return { ...s, hooks: [...s.hooks, h] };
 }
 

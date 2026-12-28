@@ -1,4 +1,4 @@
-//! Changing text in a `.docx` and cells in a `.xlsx` in place. Only the XML of the part that changes is rewritten,
+//! Changing text in a `.docx` or `.pptx` and cells in a `.xlsx` in place. Only the XML of the part that changes is rewritten,
 //! byte for byte around the edit; every other part of the package is copied as it is, so images and styling stay.
 //! After building the new file it is read again and compared: only the approved places may differ.
 
@@ -256,6 +256,35 @@ fn docx_paragraphs(xml: &str) -> CmdResult<Vec<Para>> {
     Ok(out)
 }
 
+/// Byte ranges of a part and the XML that goes there.
+type XmlEdits = Vec<(Range<usize>, String)>;
+
+/// The XML changes that put `new` where `old` starts (at byte `start` of this paragraph), and the paragraph's new text.
+/// The new text stays in the run where `old` started, so it takes that run's formatting.
+fn replace_at(p: &Para, start: usize, old: &str, new: &str, attrs: &str) -> Result<(XmlEdits, String), String> {
+    if let Some(why) = p.locked {
+        return Err(format!("this paragraph cannot be changed: {why}"));
+    }
+    let end = start + old.len();
+    let touched: Vec<_> = p.runs.iter().filter(|(r, _, _)| r.start < end && r.end > start).collect();
+    let (Some(first), Some(last)) = (touched.first(), touched.last()) else {
+        return Err("'old' is not ordinary text".into());
+    };
+    let mut changes = Vec::new();
+    for (k, (_, span, name)) in touched.iter().enumerate() {
+        let mut text = String::new();
+        if k == 0 {
+            text.push_str(&p.text[first.0.start..start]);
+            text.push_str(new);
+        }
+        if k + 1 == touched.len() {
+            text.push_str(&p.text[end..last.0.end.max(end)]);
+        }
+        changes.push((span.clone(), format!("<{name}{attrs}>{}</{name}>", escape(&text))));
+    }
+    Ok((changes, format!("{}{new}{}", &p.text[..start], &p.text[end..])))
+}
+
 /// Replaces each `old` by `new` inside one paragraph or table cell of the body. `old` must occur exactly once in the
 /// document as left by the edits before it. The new text takes the formatting of where `old` starts.
 pub fn docx_replace(bytes: &[u8], edits: &[(String, String)]) -> CmdResult<Edited> {
@@ -281,29 +310,8 @@ pub fn docx_replace(bytes: &[u8], edits: &[(String, String)]) -> CmdResult<Edite
             [one] => one,
             _ => return Err(err(ErrorCode::EOldNotUnique, format!("edit #{}: 'old' matches {} places; include more of the sentence", n + 1, hits.len()))),
         };
-        let p = &paras[pi];
-        if let Some(why) = p.locked {
-            return Err(at(format!("this paragraph cannot be changed: {why}")));
-        }
-        let end = start + old.len();
-        let touched: Vec<_> = p.runs.iter().filter(|(r, _, _)| r.start < end && r.end > start).collect();
-        let (Some(first), Some(last)) = (touched.first(), touched.last()) else {
-            return Err(at("'old' is not ordinary text".into()));
-        };
-        let mut changes = Vec::new();
-        for (k, (r, span, name)) in touched.iter().enumerate() {
-            let mut text = String::new();
-            if k == 0 {
-                text.push_str(&p.text[first.0.start..start]);
-                text.push_str(new);
-            }
-            if k + 1 == touched.len() {
-                text.push_str(&p.text[end..last.0.end.max(end)]);
-            }
-            debug_assert!(r.end <= p.text.len());
-            changes.push((span.clone(), format!("<{name} xml:space=\"preserve\">{}</{name}>", escape(&text))));
-        }
-        expected[pi] = format!("{}{new}{}", &p.text[..start], &p.text[end..]);
+        let (changes, after) = replace_at(&paras[pi], start, old, new, " xml:space=\"preserve\"").map_err(at)?;
+        expected[pi] = after;
         xml = splice(&xml, changes);
     }
     // Read back: exactly the planned paragraphs differ.
@@ -313,6 +321,160 @@ pub fn docx_replace(bytes: &[u8], edits: &[(String, String)]) -> CmdResult<Edite
     }
     let changes = original.iter().zip(&after).enumerate().filter(|(_, (a, b))| a != b).map(|(i, (a, b))| Change { place: format!("paragraph {}", i + 1), before: a.clone(), after: b.clone() }).collect();
     let bytes = repack(bytes, &HashMap::from([(DOC.to_string(), Some(xml))]))?;
+    Ok(Edited { bytes, changes, notes: Vec::new() })
+}
+
+// ------------------------------------------------------------------ pptx
+
+/// One replacement on a presentation: on the given slide (1-based, hidden slides counted), or anywhere.
+pub type SlideEdit = (Option<u32>, String, String);
+
+/// Paragraphs of a slide or notes page. A newer-format block holds the same text twice (`mc:Choice` and
+/// `mc:Fallback`); only one copy is read, and it is not changed, because the other copy would keep the old text.
+fn slide_paragraphs(node: &Node, cur: Option<usize>, alternate: bool, out: &mut Vec<Para>) {
+    let mut cur = cur;
+    if node.name == "mc:Fallback" {
+        return;
+    }
+    let alternate = alternate || node.name == "mc:AlternateContent";
+    if node.name == "a:p" {
+        out.push(Para { locked: alternate.then_some("it is in a block that PowerPoint stores twice; change it in PowerPoint"), ..Para::default() });
+        cur = Some(out.len() - 1);
+    }
+    if let Some(i) = cur {
+        match node.name.as_str() {
+            "a:fld" => {
+                out[i].locked.get_or_insert("it holds a field (a date or slide number that PowerPoint fills in)");
+            }
+            "a:t" => {
+                let p = &mut out[i];
+                let from = p.text.len();
+                p.text.push_str(&node.text);
+                p.runs.push((from..p.text.len(), node.span.clone(), node.name.clone()));
+            }
+            "a:br" => out[i].text.push('\n'),
+            _ => {}
+        }
+    }
+    for c in &node.children {
+        slide_paragraphs(c, cur, alternate, out);
+    }
+}
+
+/// A slide or its notes page.
+struct Page {
+    slide: u32,
+    notes: bool,
+    path: String,
+    xml: String,
+    paras: Vec<Para>,
+    original: Vec<String>,
+}
+
+impl Page {
+    fn place(&self) -> String {
+        format!("slide {}{}", self.slide, if self.notes { " notes" } else { "" })
+    }
+}
+
+fn read_paragraphs(xml: &str) -> CmdResult<Vec<Para>> {
+    let mut out = Vec::new();
+    slide_paragraphs(&tree(xml)?, None, false, &mut out);
+    Ok(out)
+}
+
+/// The slides in the order the presentation shows them, each followed by its notes page.
+fn pages(ar: &mut Zip) -> CmdResult<Vec<Page>> {
+    let pres = part(ar, "ppt/presentation.xml")?.ok_or_else(|| bad("not a PowerPoint file: ppt/presentation.xml is missing"))?;
+    let rels = tree(&part(ar, "ppt/_rels/presentation.xml.rels")?.ok_or_else(|| bad("the presentation has no relationships"))?)?;
+    let pres = tree(&pres)?;
+    let ids = pres.child("sldIdLst").map(|l| l.children.as_slice()).unwrap_or_default();
+    let mut out = Vec::new();
+    let mut total = 0u64;
+    for (i, id) in ids.iter().enumerate() {
+        let rid = id.attrs.iter().find(|a| a.0.ends_with(":id")).map(|a| a.1.as_str()).unwrap_or("");
+        let Some(target) = rels.children.iter().find(|r| r.attr("Id") == Some(rid)).and_then(|r| r.attr("Target")) else { continue };
+        let path = rel_path("ppt", target);
+        let (dir, file) = path.rsplit_once('/').unwrap_or(("", &path));
+        let notes = match part(ar, &format!("{dir}/_rels/{file}.rels"))? {
+            Some(x) => tree(&x)?.children.iter().find(|r| r.attr("Type").is_some_and(|t| t.ends_with("/notesSlide"))).and_then(|r| r.attr("Target")).map(|t| rel_path(dir, t)),
+            None => None,
+        };
+        for (path, is_notes) in std::iter::once((path, false)).chain(notes.map(|n| (n, true))) {
+            let Some(xml) = part(ar, &path)? else { continue };
+            total += xml.len() as u64;
+            if total > MAX_PART_BYTES {
+                return Err(err(ErrorCode::ELimit, "the presentation is too large to edit"));
+            }
+            let paras = read_paragraphs(&xml)?;
+            let original = paras.iter().map(|p| p.text.clone()).collect();
+            out.push(Page { slide: i as u32 + 1, notes: is_notes, path, xml, paras, original });
+        }
+    }
+    Ok(out)
+}
+
+/// Replaces each `old` by `new` inside one paragraph or table cell of a slide or of its speaker notes. `old` must occur
+/// exactly once (on the slide, when one is given) as left by the edits before it.
+pub fn pptx_replace(bytes: &[u8], edits: &[SlideEdit]) -> CmdResult<Edited> {
+    let mut ar = open(bytes)?;
+    let mut pages = pages(&mut ar)?;
+    drop(ar);
+    for (n, (slide, old, new)) in edits.iter().enumerate() {
+        let at = |m: String| bad(format!("edit #{} of {}: {m}", n + 1, edits.len()));
+        if old.is_empty() {
+            return Err(at("'old' must not be empty".into()));
+        }
+        check_chars(new, "'new'")?;
+        if old.contains(['\n', '\t']) || new.contains(['\n', '\t', '\r']) {
+            return Err(at("an edit stays inside one paragraph or table cell: no line breaks or tabs".into()));
+        }
+        if let Some(s) = slide {
+            if !pages.iter().any(|p| p.slide == *s) {
+                return Err(at(format!("there is no slide {s}")));
+            }
+        }
+        let mut hits: Vec<(usize, usize, usize)> = Vec::new();
+        for (k, page) in pages.iter().enumerate().filter(|(_, p)| slide.is_none_or(|s| p.slide == s)) {
+            for (i, para) in page.paras.iter().enumerate() {
+                hits.extend(para.text.match_indices(old.as_str()).map(|(from, _)| (k, i, from)));
+            }
+        }
+        let (k, i, from) = match hits[..] {
+            [] => return Err(err(ErrorCode::EOldNotFound, format!("edit #{}: 'old' was not found on the slides or in their notes (copy it from doc_read, within one paragraph or table cell; charts, SmartArt and the slide master cannot be edited)", n + 1))),
+            [one] => one,
+            _ => {
+                let mut places: Vec<String> = hits.iter().map(|h| pages[h.0].place()).collect();
+                places.dedup();
+                return Err(err(ErrorCode::EOldNotUnique, format!("edit #{}: 'old' matches {} places ({}); give 'slide' or include more of the sentence", n + 1, hits.len(), places.join(", "))));
+            }
+        };
+        let page = &mut pages[k];
+        let (changes, after) = replace_at(&page.paras[i], from, old, new, "").map_err(at)?;
+        let mut expected: Vec<String> = page.paras.iter().map(|p| p.text.clone()).collect();
+        expected[i] = after;
+        page.xml = splice(&page.xml, changes);
+        page.paras = read_paragraphs(&page.xml)?;
+        // Read back: exactly the planned paragraph differs.
+        if page.paras.iter().map(|p| &p.text).ne(expected.iter()) {
+            return Err(bad("the edited presentation did not come out as planned; nothing was changed"));
+        }
+    }
+    let mut changed = HashMap::new();
+    let mut changes = Vec::new();
+    for page in pages {
+        let place = page.place();
+        let before_count = changes.len();
+        for (i, (before, after)) in page.original.iter().zip(&page.paras).enumerate() {
+            if *before != after.text {
+                changes.push(Change { place: format!("{place}, paragraph {}", i + 1), before: before.clone(), after: after.text.clone() });
+            }
+        }
+        if changes.len() > before_count {
+            changed.insert(page.path, Some(page.xml));
+        }
+    }
+    let bytes = repack(bytes, &changed)?;
     Ok(Edited { bytes, changes, notes: Vec::new() })
 }
 

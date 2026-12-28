@@ -438,6 +438,7 @@ export const vi = {
   "tool.label.multi_edit": "sửa nhiều chỗ",
   "tool.label.doc_edit": "sửa tệp Word",
   "tool.label.sheet_edit": "sửa ô Excel",
+  "tool.label.pptx_edit": "sửa PowerPoint",
   "tool.label.list_dir": "xem thư mục",
   "tool.label.search_files": "tìm trong tệp",
   "tool.label.glob_files": "tìm tệp",

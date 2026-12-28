@@ -1,4 +1,4 @@
-//! `doc_edit` and `sheet_edit` through the agent's own tool path: approval card, backup, changed-file refusal, rewind.
+//! `doc_edit`, `sheet_edit` and `pptx_edit` through the agent's own tool path: approval card, backup, changed-file refusal, rewind.
 
 use hermes_companion_lib::agent::mem::{MemMemoryStore, MemSkillStore};
 use hermes_companion_lib::agent::tools::{self, ToolEnv};
@@ -16,7 +16,7 @@ async fn office_tools_ask_first_keep_a_backup_and_refuse_a_changed_file() {
     std::fs::create_dir_all(&root).unwrap();
     std::fs::create_dir_all(&home).unwrap();
     let (root, home) = (std::fs::canonicalize(root).unwrap(), std::fs::canonicalize(home).unwrap());
-    for f in ["policy_v2.docx", "expenses.xlsx"] {
+    for f in ["policy_v2.docx", "expenses.xlsx", "plan.pptx"] {
         std::fs::copy(format!("../eval/fixtures/office/{f}"), root.join(f)).unwrap();
     }
     let mut settings = default_settings();
@@ -49,6 +49,22 @@ async fn office_tools_ask_first_keep_a_backup_and_refuse_a_changed_file() {
     let out = tools::execute(&interactive, p.call).await;
     assert!(out.map(|o| o.is_error && o.text.contains("changed since approval")).unwrap_or(true));
     assert_eq!(std::fs::read(root.join("expenses.xlsx")).unwrap().len(), original.len() + 1);
+
+    let deck = std::fs::read(root.join("plan.pptx")).unwrap();
+    let slides = json!({"path": "plan.pptx", "edits": [{"slide": 1, "old": "quý 4", "new": "quý 1"}]});
+    let p = prep("pptx_edit", slides.clone()).unwrap();
+    let card = p.approval.as_ref().expect("asks first").detail.clone().unwrap();
+    assert!(card.contains("@@ slide 1, paragraph 1\n-Kế hoạch quý 4\n+Kế hoạch quý 1"), "{card}");
+    assert_eq!(std::fs::read(root.join("plan.pptx")).unwrap(), deck, "nothing is written before approval");
+    let out = tools::execute(&interactive, p.call).await.unwrap();
+    assert!(!out.is_error && out.text.contains("previous version saved as"), "{}", out.text);
+    let read = tools::execute(&interactive, prep("doc_read", json!({"path": "plan.pptx"})).unwrap().call).await.unwrap();
+    assert!(read.text.contains("Kế hoạch quý 1"), "{}", read.text);
+    assert!(prep("pptx_edit", json!({"path": "policy_v2.docx", "edits": [{"old": "a", "new": "b"}]})).err().unwrap().message.contains(".pptx"));
+    assert!(prep("pptx_edit", json!({"path": "plan.pptx", "edits": [{"slide": 0, "old": "a", "new": "b"}]})).err().unwrap().message.contains("slide number"));
+    for kind in [RunKind::Scheduled, RunKind::Task(TaskPermission::ReadOnly)] {
+        assert!(tools::prepare(&env(kind), "pptx_edit", &slides).is_err());
+    }
 
     // Wrong kind of file, and runs that may not write.
     assert!(prep("doc_edit", json!({"path": "expenses.xlsx", "edits": [{"old": "a", "new": "b"}]})).err().unwrap().message.contains(".docx"));

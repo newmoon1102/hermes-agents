@@ -10,7 +10,7 @@ use serde_json::Value;
 use std::path::Path;
 use std::sync::atomic::Ordering;
 
-const FILE_TOOLS: &[&str] = &["write_file", "edit_file", "multi_edit", "doc_edit", "sheet_edit"];
+const FILE_TOOLS: &[&str] = &["write_file", "edit_file", "multi_edit", "doc_edit", "sheet_edit", "pptx_edit"];
 
 /// Folders and files that hold history, secrets, or things that run by themselves.
 const GUARDED_NAMES: &[&str] = &[".git", ".github", ".husky", ".vscode", ".claude", ".npmrc", ".gitlab-ci.yml", "azure-pipelines.yml", ".ssh"];
