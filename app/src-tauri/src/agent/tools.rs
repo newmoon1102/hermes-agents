@@ -218,7 +218,7 @@ pub fn tool_available_with(kind: RunKind, settings: &AppSettings, brave: bool, n
             "github_tools" | "github" | "git_publish" => settings.github_mcp_enabled,
             "doc_ocr" => settings.provider == Provider::Anthropic && settings.backend == Backend::Api,
             "ask_user" | "run_agents" | "propose_change" | "memory_suggest" | "memory_search" | "chat_search" => true,
-            "assign_task" => settings.backend == Backend::Api,
+            "assign_task" => true,
             n => READ_ONLY.contains(&n) || FILE_WRITE.contains(&n) || GIT_WRITE.contains(&n) || matches!(n, "memory_add" | "skill_save"),
         },
         RunKind::Task(permission) => match name {

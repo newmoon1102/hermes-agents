@@ -39,7 +39,7 @@ use std::sync::Arc;
 /// Tool output sent in `agent:tool` events is cut to this many characters.
 pub const EVENT_OUTPUT_CAP: usize = 20_000;
 /// Tool output handed back to the model is cut to this many characters.
-const RESULT_CAP: usize = 210_000;
+pub(crate) const RESULT_CAP: usize = 210_000;
 pub const DENIED_TEXT: &str = "The user denied this action.";
 
 /// One event of an agent run (contract section 4). The run id is added by the sink that owns the run.
@@ -305,7 +305,7 @@ impl AgentSink for SeqSink<'_> {
     }
 }
 
-fn truncate(s: &str, max: usize) -> String {
+pub(crate) fn truncate(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
         s.to_string()
     } else {

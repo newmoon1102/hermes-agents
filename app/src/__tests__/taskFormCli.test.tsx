@@ -64,9 +64,7 @@ describe("Task form with the Claude Code CLI", () => {
       expect(screen.getByLabelText(label)).toHaveValue(value);
       expect(screen.getByLabelText(label)).toHaveAccessibleDescription("Không áp dụng cho Claude Code CLI.");
     }
-    const skill = screen.getByLabelText("Kỹ năng (tùy chọn)");
-    expect(skill).toBeDisabled();
-    expect(skill).toHaveAccessibleDescription(/không dùng kỹ năng của ứng dụng/);
+    expect(screen.getByLabelText("Kỹ năng (tùy chọn)")).toBeEnabled();
     expect(screen.getByLabelText("Thời gian tối đa (phút)")).toBeEnabled();
     type("Thời gian tối đa (phút)", "45");
     click("Giao việc");
@@ -74,7 +72,7 @@ describe("Task form with the Claude Code CLI", () => {
     const input = ipc.last("task_save")!.args!.input as TaskInput;
     expect(input.limits).toEqual({ maxRounds: 25, maxMinutes: 45, maxTokens: 500000 });
     expect(input.permission).toBe("edit");
-    expect(input.skill).toBeNull();
+    expect(input.skill).toBe("demo");
     expect(ipc.count("task_submit")).toBe(1);
   });
 

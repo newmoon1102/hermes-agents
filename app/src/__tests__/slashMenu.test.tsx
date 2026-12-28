@@ -144,20 +144,17 @@ describe("slash menu in ChatScreen", () => {
     expect("skill" in req && req.skill).toBeFalsy();
   });
 
-  it("claudeCode backend hides the menu and never sends skill", async () => {
+  it("claudeCode backend offers skills and sends the picked one, but takes no files", async () => {
     const ipc = setup();
     await ready(ipc, "claudeCode");
-    expect(ipc.count("skills_list")).toBe(0);
-    type("/review hi");
-    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(screen.queryByTestId("attach-input")).toBeNull();
     type("/");
-    expect(screen.queryByRole("listbox")).toBeNull();
-    expect(input()).not.toHaveAttribute("aria-autocomplete");
+    await screen.findByRole("listbox");
     type("/review hi");
     fireEvent.click(screen.getByRole("button", { name: "Gửi" }));
     await waitFor(() => expect(ipc.count("agent_send")).toBe(1));
     const req = (ipc.last("agent_send")?.args as { req: Record<string, unknown> }).req;
-    expect(req.skill).toBeUndefined();
+    expect(req.skill).toBe("review");
   });
 
   it("F3: Esc, clear, then / reopens the menu", async () => {

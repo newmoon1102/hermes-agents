@@ -11,7 +11,7 @@ use crate::agent::approval::{Approvals, SessionAllow};
 use crate::agent::{check_invoked_skill, input_tokens, run_agent, to_wire, AgentEnv, AgentEvent, AgentSink, RunHandle, RunKind, RunParams, RunSummary};
 use crate::cli::spawn::is_valid_cli_session_id;
 use crate::cli::stream::mask_secrets;
-use crate::cli::{run_cli_recorded, CliEnv, RecordedRun};
+use crate::cli::{run_cli_skill, CliEnv, RecordedRun};
 use crate::commands::agent::{model_ok, run_model, session_busy, settings_for_workspace, stop_run};
 use crate::error::{err, redact, CmdResult};
 use crate::fs_guard::is_within;
@@ -63,7 +63,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// A checked run, ready to start on one of the two backends.
 enum Job {
     Api(Box<AgentEnv>, RunParams),
-    Cli { env: CliEnv, settings: Box<AppSettings>, kind: RunKind, session_id: String, text: String, model: Option<String> },
+    Cli { env: CliEnv, settings: Box<AppSettings>, kind: RunKind, session_id: String, text: String, skill: Option<String>, model: Option<String> },
 }
 
 struct QueuedTask {
@@ -325,12 +325,15 @@ impl Inner {
         Ok(Job::Api(Box::new(env), params))
     }
 
-    /// As in chat, the CLI picks its own model unless the task names one, and the task's skill is not used.
+    /// As in chat, the CLI picks its own model unless the task names one.
     fn prepare_cli(&self, t: &TaskRecord, settings: AppSettings, previous_stop: Option<String>) -> CmdResult<Job> {
         if t.model.as_deref().is_some_and(|m| !model_ok(m)) {
             return Err(err(ErrorCode::EConfig, "model name has invalid characters"));
         }
         let env = self.host.cli_env()?;
+        if let Some(name) = &t.skill {
+            check_invoked_skill(env.skills.as_ref(), name)?;
+        }
         let text = match env.sessions.get(&t.session_id)? {
             Some(s) if s.cli_session_id.as_deref().is_some_and(is_valid_cli_session_id) => continue_message(previous_stop.as_deref()),
             // Earlier runs left no CLI conversation to resume (API backend, or a failed resume): the CLI knows nothing yet.
@@ -339,7 +342,7 @@ impl Inner {
             }
             _ => first_message(t),
         };
-        Ok(Job::Cli { env, settings: Box::new(settings), kind: RunKind::Task(t.permission), session_id: t.session_id.clone(), text, model: t.model.clone() })
+        Ok(Job::Cli { env, settings: Box::new(settings), kind: RunKind::Task(t.permission), session_id: t.session_id.clone(), text, skill: t.skill.clone(), model: t.model.clone() })
     }
 }
 
@@ -350,8 +353,8 @@ impl Job {
                 Ok(summary) => End::from_summary(summary, &env.key),
                 Err(e) => End::failed(&e),
             },
-            Job::Cli { env, settings, kind, session_id, text, model } => {
-                End::from_cli(run_cli_recorded(env, settings, *kind, session_id, text, model.as_deref(), sink, approvals).await)
+            Job::Cli { env, settings, kind, session_id, text, skill, model } => {
+                End::from_cli(run_cli_skill(env, settings, *kind, session_id, text, skill.as_deref(), model.as_deref(), sink, approvals).await)
             }
         }
     }

@@ -170,16 +170,6 @@ fn old_send_request_json_without_skill_still_deserialises() {
     assert_eq!(r.skill.as_deref(), Some("deploy-app"));
 }
 
-#[test]
-fn cli_backend_code_does_not_use_the_skill_field() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("cli");
-    for e in std::fs::read_dir(dir).unwrap() {
-        let p = e.unwrap().path();
-        let s = std::fs::read_to_string(&p).unwrap();
-        assert!(!s.contains("invoked_skill") && !s.contains("req.skill"), "{}", p.display());
-    }
-}
-
 fn file_store(f: &mut Fix, name: &str, body: &str) {
     let home = f.env.agent_home.clone();
     let store = hermes_companion_lib::store::skills::FileSkillStore::new(&home, Arc::new(chrono::Local::now));

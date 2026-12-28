@@ -14,9 +14,6 @@ use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_notification::NotificationExt;
 
-/// Stable marker in `CommandError.detail`: the chat tool `assign_task` needs the API backend.
-pub const TASK_BACKEND_CLI: &str = "task_backend_cli";
-
 /// What the task runner needs from the app.
 struct AppTaskHost(AppHandle, TaskNotifier);
 
@@ -32,7 +29,7 @@ impl TaskHost for AppTaskHost {
 
     fn cli_env(&self) -> CmdResult<CliEnv> {
         let st = self.0.state::<AppState>();
-        Ok(CliEnv::of(&st))
+        Ok(CliEnv { proposals: Arc::new(InboxSink(self.0.clone())), ..CliEnv::of(&st) })
     }
 
     fn sink(&self, run_id: &str) -> Arc<dyn AgentSink> {
@@ -239,9 +236,6 @@ pub async fn task_archive(state: State<'_, AppState>, id: String) -> Result<Task
 /// Whether `assign_tasks` would accept these tasks now, by the current settings (a chat run has its own copy).
 pub fn check_assign(state: &AppState, source: &str, tasks: &[TaskInput]) -> CmdResult<()> {
     let settings = state.settings();
-    if settings.backend == Backend::ClaudeCode {
-        return Err(err(ErrorCode::EConfig, "assign_task needs the Anthropic API backend; change it in Settings").with_detail(TASK_BACKEND_CLI));
-    }
     if tasks.is_empty() || tasks.len() > MAX_ASSIGN {
         return Err(err(ErrorCode::ELimit, format!("assign 1 to {MAX_ASSIGN} tasks at a time")));
     }

@@ -2,14 +2,16 @@
 //! whatever the person's own allow rules say: paths are checked with the API backend's guard, and each file change
 //! and command waits for an approval card (the CLI's `can_use_tool` request). A changed file is saved first.
 
+use super::athena;
 use super::record::CliEnv;
 use crate::agent::approval::Approvals;
 use crate::agent::checkpoint::Recorder;
 use crate::agent::tools::{self, Call, Prepared, ToolEnv};
-use crate::agent::{AgentEvent, AgentSink, NoProposals, RunKind, DENIED_TEXT};
+use crate::agent::{truncate, AgentEvent, AgentSink, RunKind, SessionStore, DENIED_TEXT, RESULT_CAP};
 use crate::model::*;
 use crate::tasks::TaskPermission;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -28,6 +30,9 @@ pub struct Gate<'a> {
     approvals: &'a Approvals,
     checkpoint: Recorder,
     written: Mutex<Vec<PathBuf>>,
+    /// App tool calls the gate let through and the CLI has not run yet, by tool-use id.
+    calls: Mutex<HashMap<String, (&'static str, Call)>>,
+    label: String,
 }
 
 fn text<'v>(input: &'v Value, key: &str) -> &'v str {
@@ -37,10 +42,10 @@ fn text<'v>(input: &'v Value, key: &str) -> &'v str {
 impl<'a> Gate<'a> {
     pub fn new(env: &'a CliEnv, settings: &'a AppSettings, kind: RunKind, session_id: &'a str, label: &str, approvals: &'a Approvals) -> Self {
         let checkpoint = Recorder::new(&env.agent_home, session_id, label, crate::util::rfc3339(&(env.clock)()));
-        Gate { env, settings, kind, session_id, approvals, checkpoint, written: Mutex::new(Vec::new()) }
+        Gate { env, settings, kind, session_id, approvals, checkpoint, written: Mutex::new(Vec::new()), calls: Default::default(), label: label.to_string() }
     }
 
-    fn may_write(&self) -> bool {
+    pub fn may_write(&self) -> bool {
         super::spawn::effective_mode(self.kind, self.settings.cli_mode) == CliMode::AcceptEdits
     }
 
@@ -50,8 +55,8 @@ impl<'a> Gate<'a> {
         matches!(self.kind, RunKind::Interactive | RunKind::Task(TaskPermission::EditAndRun)) && self.may_write() && self.settings.shell_enabled && !self.settings.shell_sandbox
     }
 
-    fn prepare(&self, name: &str, input: &Value) -> Result<Prepared, String> {
-        let env = ToolEnv {
+    fn tool_env(&self) -> ToolEnv<'_> {
+        ToolEnv {
             settings: self.settings,
             agent_home: &self.env.agent_home,
             kind: self.kind,
@@ -66,14 +71,31 @@ impl<'a> Gate<'a> {
             brave_base: None,
             github_key: None,
             github_bases: None,
-            proposals: &NoProposals,
+            proposals: self.env.proposals.as_ref(),
             anthropic: None,
-        };
-        tools::prepare(&env, name, input).map_err(|e| e.message)
+        }
+    }
+
+    fn prepare(&self, name: &str, input: &Value) -> Result<Prepared, String> {
+        tools::prepare(&self.tool_env(), name, input).map_err(|e| e.message)
+    }
+
+    pub fn tool_list(&self) -> Vec<Value> {
+        athena::tool_list(self.kind, self.settings, self.may_write())
+    }
+
+    fn keep(&self, id: &str, name: &'static str, call: Call) {
+        self.calls.lock().unwrap_or_else(|p| p.into_inner()).insert(id.to_string(), (name, call));
     }
 
     /// The app's own name and arguments for a CLI tool that changes something.
     fn as_app_call(&self, name: &str, input: &Value) -> Result<(&'static str, Value), String> {
+        if let Some(n) = athena::app_tool(name) {
+            if !self.may_write() && matches!(n, "doc_edit" | "sheet_edit") {
+                return Err("this run is read-only".into());
+            }
+            return Ok((n, input.clone()));
+        }
         let path = text(input, "file_path");
         match name {
             "Write" => Ok(("write_file", json!({"path": path, "content": text(input, "content")}))),
@@ -101,7 +123,17 @@ impl<'a> Gate<'a> {
         }
     }
 
-    pub fn screen(&self, name: &str, input: &Value) -> Screen {
+    pub fn screen(&self, id: &str, name: &str, input: &Value) -> Screen {
+        if athena::app_tool(name).is_some() {
+            return match self.as_app_call(name, input).and_then(|(n, i)| self.prepare(n, &i).map(|p| (n, p))) {
+                Ok((_, p)) if p.approval.is_some() => Screen::Ask,
+                Ok((n, p)) => {
+                    self.keep(id, n, p.call);
+                    Screen::Allow
+                }
+                Err(m) => Screen::Deny(m),
+            };
+        }
         let checked = |r: Result<Prepared, String>, ok: Screen| match r {
             Ok(_) => ok,
             Err(m) => Screen::Deny(m),
@@ -148,7 +180,7 @@ impl<'a> Gate<'a> {
                 session_allow_key: key.clone(),
                 agent: None,
             });
-            sink.emit(AgentEvent::Tool { call_id: call_id.to_string(), name: name.to_string(), phase: ToolPhase::AwaitingApproval, input: input.clone(), output: None, is_error: false, agent: None });
+            sink.emit(AgentEvent::Tool { call_id: call_id.to_string(), name: athena::shown(name).to_string(), phase: ToolPhase::AwaitingApproval, input: input.clone(), output: None, is_error: false, agent: None });
             sink.emit(AgentEvent::Status(RunState::AwaitingApproval));
             let decision = rx.await.unwrap_or(ApprovalDecision::Deny);
             self.approvals.forget(call_id);
@@ -166,6 +198,11 @@ impl<'a> Gate<'a> {
                 ApprovalDecision::Session | ApprovalDecision::Once => {}
             }
         }
+        // An app tool runs exactly what was on the card (it refuses a file that changed since).
+        if athena::app_tool(name).is_some() {
+            self.keep(call_id, app_name, prepared.call);
+            return Ok(());
+        }
         // Checked again after the wait: the file may have changed or become a link meanwhile.
         let again = self.prepare(app_name, &app_input)?;
         if let Call::Write { path, .. } | Call::Edit { path, .. } = &again.call {
@@ -180,6 +217,63 @@ impl<'a> Gate<'a> {
             self.written.lock().unwrap_or_else(|p| p.into_inner()).push(canon);
         }
         Ok(())
+    }
+}
+
+impl Gate<'_> {
+    /// Run an app tool the CLI calls. Only a call that passed `screen` (and `approve`) runs, once.
+    pub async fn call(&self, id: &str, name: &str, sink: &dyn AgentSink) -> (String, bool) {
+        let kept = self.calls.lock().unwrap_or_else(|p| p.into_inner()).remove(id);
+        let Some((_, call)) = kept.filter(|(n, _)| *n == name) else {
+            return ("the app did not approve this call".into(), true);
+        };
+        let env = self.tool_env();
+        match &call {
+            Call::Ask { question, options } => return self.ask(id, question, options, sink).await,
+            Call::TodoWrite { items } => {
+                if let Err(e) = self.save_todos(items) {
+                    return (e, true);
+                }
+                sink.emit(AgentEvent::Todos { items: items.clone() });
+            }
+            _ => {}
+        }
+        // The file a write tool is about to change is saved first; when it cannot be saved the write does not happen.
+        let target = tools::write_target(&env, &call).and_then(|t| t.ok());
+        if let Some((canon, exists)) = &target {
+            if let Err(e) = self.checkpoint.before(canon, *exists) {
+                return (e.message, true);
+            }
+            self.written.lock().unwrap_or_else(|p| p.into_inner()).push(canon.clone());
+        }
+        match tools::execute(&env, call).await {
+            Ok(o) => (truncate(&o.text, RESULT_CAP), o.is_error),
+            Err(e) => (e.message, true),
+        }
+    }
+
+    async fn ask(&self, id: &str, question: &str, options: &[String], sink: &dyn AgentSink) -> (String, bool) {
+        let rx = self.approvals.answers.register(id);
+        sink.emit(AgentEvent::Question { call_id: id.to_string(), question: question.to_string(), options: options.to_vec() });
+        sink.emit(AgentEvent::Status(RunState::AwaitingInput));
+        let answer = rx.await.ok().filter(|a| !a.trim().is_empty());
+        let clipped = self.approvals.answers.take_truncated(id);
+        self.approvals.answers.forget(id);
+        sink.emit(AgentEvent::Status(RunState::Streaming));
+        match answer {
+            Some(a) if clipped => (format!("User answered: {a}\n[answer truncated]"), false),
+            Some(a) => (format!("User answered: {a}"), false),
+            None => ("No answer (cancelled)".into(), true),
+        }
+    }
+
+    /// The chat is saved when the run ends; a list written before that needs the session to exist.
+    fn save_todos(&self, items: &[TodoItem]) -> Result<(), String> {
+        let store = &self.env.sessions;
+        if store.get(self.session_id).map_err(|e| e.message)?.is_none() {
+            store.save_with_cli(self.session_id, &self.label, "claude-code", &[], None).map_err(|e| e.message)?;
+        }
+        store.save_todos(self.session_id, items).map_err(|e| e.message)
     }
 }
 
