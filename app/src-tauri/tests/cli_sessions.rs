@@ -5,14 +5,12 @@ mod common;
 
 use common::{fixed_clock, CollectSink};
 use hermes_companion_lib::agent::{AgentEvent, RunKind};
-use hermes_companion_lib::audit::AuditLog;
 use hermes_companion_lib::cli::{run_cli_recorded, CliEnv};
 use hermes_companion_lib::model::*;
 use hermes_companion_lib::scheduler::{run_and_record, run_cli_scheduled};
 use hermes_companion_lib::settings::default_settings;
-use hermes_companion_lib::store::memory::FileMemoryStore;
 use hermes_companion_lib::store::schedules::ScheduleStore;
-use hermes_companion_lib::store::sessions::{flatten, SqliteSessionStore};
+use hermes_companion_lib::store::sessions::flatten;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -42,7 +40,7 @@ fn fx(body: &str) -> Fx {
     std::fs::create_dir_all(&work).unwrap();
     std::fs::create_dir_all(&out).unwrap();
     let claude = tmp.path().join("claude");
-    std::fs::write(&claude, format!("#!/bin/sh\nOUT='{}'\n{body}\n", out.display())).unwrap();
+    std::fs::write(&claude, common::claude_script(&out, body)).unwrap();
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
     let mut settings = default_settings();
     settings.backend = Backend::ClaudeCode;
@@ -51,12 +49,7 @@ fn fx(body: &str) -> Fx {
     settings.stream_idle_timeout_secs = 20;
     let clock = fixed_clock();
     let audit_path = tmp.path().join("audit").join("audit.jsonl");
-    let env = CliEnv {
-        sessions: Arc::new(SqliteSessionStore::new(home.clone(), clock.clone())),
-        audit: Arc::new(AuditLog::new(&audit_path)),
-        memory: Arc::new(FileMemoryStore::new(home.clone(), clock.clone())),
-        clock,
-    };
+    let env = common::cli_env(&home, &audit_path, clock);
     Fx { tmp, out, env, audit_path, home, settings }
 }
 
@@ -80,7 +73,7 @@ fn argv(f: &Fx, n: usize) -> Vec<String> {
 
 async fn go(f: &Fx, text: &str) -> (Arc<CollectSink>, hermes_companion_lib::cli::RecordedRun) {
     let sink = Arc::new(CollectSink::default());
-    let r = run_cli_recorded(&f.env, &f.settings, RunKind::Interactive, SID, text, None, sink.as_ref()).await;
+    let r = run_cli_recorded(&f.env, &f.settings, RunKind::Interactive, SID, text, None, sink.as_ref(), &Default::default()).await;
     (sink, r)
 }
 
@@ -169,7 +162,7 @@ exit 1"#);
 }
 
 #[tokio::test]
-async fn stopped_run_keeps_user_message_and_audit_entries() {
+async fn stopped_run_keeps_user_message_and_what_was_said() {
     let _g = serial();
     let f = fx(r#"cat > /dev/null
 echo '{"type":"system","subtype":"init","session_id":"cccccccc-1111-4222-8333-444444444444"}'
@@ -178,9 +171,9 @@ echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"w1","na
 sleep 30"#);
     let sink = Arc::new(CollectSink::default());
     let (env, settings, s2) = (f.env.clone(), f.settings.clone(), sink.clone());
-    let task = tokio::spawn(async move { run_cli_recorded(&env, &settings, RunKind::Interactive, SID, "stop me", None, s2.as_ref()).await });
+    let task = tokio::spawn(async move { run_cli_recorded(&env, &settings, RunKind::Interactive, SID, "stop me", None, s2.as_ref(), &Default::default()).await });
     for _ in 0..100 {
-        if f.audit_path.exists() && sink.events.lock().unwrap().len() >= 4 {
+        if sink.events.lock().unwrap().len() >= 4 {
             break;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -191,7 +184,8 @@ sleep 30"#);
     assert_eq!(file.messages[0]["content"][0]["text"], "stop me");
     assert_eq!(file.messages[1]["content"][0]["text"], "half");
     assert_eq!(file.messages[1]["content"][1]["name"], "Write");
-    assert_eq!(f.env.audit.read_all().unwrap().len(), 1);
+    // The write was never allowed, so there is nothing to audit.
+    assert!(f.env.audit.read_all().unwrap().is_empty());
     // F5: the id announced by system/init survives the Stop
     assert_eq!(file.cli_session_id.as_deref(), Some("cccccccc-1111-4222-8333-444444444444"));
 }
@@ -206,7 +200,7 @@ sleep 30"#);
     f.env.sessions.save_with_cli(SID, "t", "m", &[], Some("aaaaaaaa-1111-4222-8333-444444444444")).unwrap();
     let sink = Arc::new(CollectSink::default());
     let (env, settings, s2) = (f.env.clone(), f.settings.clone(), sink.clone());
-    let task = tokio::spawn(async move { run_cli_recorded(&env, &settings, RunKind::Interactive, SID, "q", None, s2.as_ref()).await });
+    let task = tokio::spawn(async move { run_cli_recorded(&env, &settings, RunKind::Interactive, SID, "q", None, s2.as_ref(), &Default::default()).await });
     for _ in 0..100 {
         if sink.events.lock().unwrap().len() >= 2 {
             break;
@@ -372,7 +366,7 @@ async fn scheduled_run_on_cli_is_read_only_even_with_accept_edits() {
     assert_eq!(a[i + 1], "Read,Glob,Grep");
     assert!(!a.iter().any(|x| x == "Edit" || x == "Write" || x == "acceptEdits"), "{a:?}");
     let i = a.iter().position(|x| x == "--permission-mode").unwrap();
-    assert_eq!(a[i + 1], "dontAsk");
+    assert_eq!(a[i + 1], "default");
     assert_eq!(store.read_run(&s.id, &report.file.unwrap()).unwrap().trim(), "All done.");
 }
 
@@ -384,7 +378,7 @@ async fn memory_notes_reach_the_cli_in_a_file_and_the_used_ones_are_counted() {
     let script = std::fs::read_to_string(&f.settings.cli_path).unwrap().replace("REF", &reference);
     std::fs::write(&f.settings.cli_path, script).unwrap();
     let sink = CollectSink::default();
-    run_cli_recorded(&f.env, &f.settings, RunKind::Interactive, SID, "hi", None, &sink).await;
+    run_cli_recorded(&f.env, &f.settings, RunKind::Interactive, SID, "hi", None, &sink, &Default::default()).await;
     let args = argv(&f, 0);
     assert!(!args.iter().any(|a| a == "--append-system-prompt"));
     let at = args.iter().position(|a| a == "--append-system-prompt-file").expect("file flag");
@@ -395,6 +389,6 @@ async fn memory_notes_reach_the_cli_in_a_file_and_the_used_ones_are_counted() {
     // With memory off the run is as before.
     let mut off = f.settings.clone();
     off.inject_memory = false;
-    run_cli_recorded(&f.env, &off, RunKind::Interactive, "0b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8", "hi", None, &sink).await;
+    run_cli_recorded(&f.env, &off, RunKind::Interactive, "0b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8", "hi", None, &sink, &Default::default()).await;
     assert!(argv(&f, 1).iter().any(|a| a == "--append-system-prompt"));
 }

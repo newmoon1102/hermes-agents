@@ -7,7 +7,7 @@ import { toDraft, toInput, validateTask } from "../state/tasks";
 import { defaultSettings, task } from "../test/fixtures";
 import { installIpc } from "../test/ipc";
 
-const settings = defaultSettings({ backend: "claudeCode" });
+const settings = defaultSettings({ backend: "claudeCode", shellEnabled: false });
 
 function Host() {
   return <TasksScreen store={useTasks()} settings={settings} onSettings={() => undefined} />;
@@ -33,7 +33,7 @@ async function openForm(draft?: TaskRecord, refuse?: string) {
 const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
 const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 const RUN = "Sửa file và chạy lệnh, hỏi từng lần";
-const EDIT = "Sửa file, không hỏi từng lần";
+const EDIT = "Sửa file, hỏi từng lần";
 
 describe("Task form with the Claude Code CLI", () => {
   it("can assign, and says before it what the CLI does not do", async () => {
@@ -41,18 +41,17 @@ describe("Task form with the Claude Code CLI", () => {
     const assign = screen.getByRole("button", { name: "Giao việc" });
     expect(assign).toBeEnabled();
     expect(screen.getByRole("button", { name: "Lưu nháp" })).toBeEnabled();
-    expect(assign).toHaveAccessibleDescription(/tự áp dụng mọi lần sửa file trong thư mục của việc, không có thẻ duyệt từng lần \(các lần sửa mà CLI báo lại được ghi vào Nhật ký; một dòng báo quá lớn có thể không được ghi\)/);
-    expect(assign).toHaveAccessibleDescription(/Không có lệnh shell/);
+    expect(assign).toHaveAccessibleDescription(/mọi lần sửa file và chạy lệnh của việc đều chờ bạn duyệt/);
+    expect(assign).toHaveAccessibleDescription(/Không chạy lệnh khi lệnh shell tắt hoặc đang bật sandbox/);
     expect(assign).toHaveAccessibleDescription(/số vòng và token không áp dụng, chỉ giới hạn thời gian có hiệu lực/);
     expect(screen.getByRole("option", { name: "Mặc định của Claude Code CLI" })).toBeInTheDocument();
   });
 
-  it("offers reading and editing without per-edit approval, and no shell", async () => {
+  it("asks before each edit, and offers no commands with the shell off", async () => {
     await openForm();
     expect(screen.getByRole("radio", { name: "Chỉ đọc" })).toBeEnabled();
     const edit = screen.getByRole("radio", { name: EDIT });
     expect(edit).toBeChecked();
-    expect(edit).toHaveAccessibleDescription(/không chờ bạn duyệt/);
     const run = screen.getByRole("radio", { name: RUN });
     expect(run).toBeDisabled();
     expect(run).toHaveAccessibleDescription(/Không dùng được với Claude Code CLI/);
@@ -98,13 +97,13 @@ describe("Task form with the Claude Code CLI", () => {
   it("explains task_cli_no_shell", async () => {
     await openForm(task("n"), "task_cli_no_shell");
     click("Giao việc");
-    expect(await screen.findByRole("alert")).toHaveTextContent(/Claude Code CLI không có lệnh shell/);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Claude Code CLI không chạy được lệnh shell/);
   });
 
   it("applies these rules only to the CLI", () => {
     const d = { ...toDraft(null, ["/w"]), title: "t", request: "r", permission: "edit_and_run" as const, rounds: "7", tokens: "bad" };
     expect(Object.keys(validateTask(d, ["/w"]))).toEqual(["tokens"]);
-    expect(Object.keys(validateTask({ ...d, minutes: "0" }, ["/w"], true))).toEqual(["permission", "minutes"]);
+    expect(Object.keys(validateTask({ ...d, minutes: "0" }, ["/w"], true, "anthropic", true))).toEqual(["permission", "minutes"]);
     expect(toInput({ ...d, tokens: "10000" }, null).limits).toEqual({ maxRounds: 7, maxMinutes: 120, maxTokens: 10000 });
   });
 });

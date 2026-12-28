@@ -407,7 +407,7 @@ describe("Task form", () => {
 
   it.each([
     ["workspace_not_allowed", /không còn trong danh sách được phép/],
-    ["task_cli_no_shell", /Claude Code CLI không có lệnh shell/],
+    ["task_cli_no_shell", /Claude Code CLI không chạy được lệnh shell/],
   ])("explains %s and keeps the text; a retry updates the same draft", async (detail, text) => {
     const ipc = await openForm(undefined, (cmd) => { if (cmd === "task_submit") throw { code: "E_CONFIG", message: "x", detail }; });
     type("Tên việc", "A");
@@ -437,7 +437,7 @@ describe("Task form", () => {
 
   it("runs a task again on the Claude Code backend, with the CLI notice in the list", async () => {
     const ipc = await openList([task("d", { status: "done" })], defaultSettings({ backend: "claudeCode" }));
-    expect(screen.getByRole("note")).toHaveTextContent(/không có thẻ duyệt từng lần/);
+    expect(screen.getByRole("note")).toHaveTextContent(/đều chờ bạn duyệt/);
     click("Chạy lại: Việc d");
     expect(await screen.findByText("Đã giao việc.")).toBeInTheDocument();
     expect(ipc.last("task_submit")?.args).toEqual({ id: "d" });

@@ -212,7 +212,7 @@ impl ScheduledRun {
 /// One scheduled run on the Claude Code CLI backend: read-only whatever `cliMode` says, new session, final text
 /// returned (an error result is returned as `Err`). Shared by `launch_scheduled` and the tests.
 pub async fn run_cli_scheduled(env: &crate::cli::CliEnv, settings: &AppSettings, session_id: &str, prompt: &str, sink: &dyn AgentSink) -> CmdResult<RunSummary> {
-    let r = crate::cli::run_cli_recorded(env, settings, RunKind::Scheduled, session_id, prompt, None, sink).await;
+    let r = crate::cli::run_cli_recorded(env, settings, RunKind::Scheduled, session_id, prompt, None, sink, &Approvals::new()).await;
     match r.error {
         Some(e) => Err(e),
         None if !r.outcome.ok => Err(err(ErrorCode::EProtocol, "the Claude Code run did not complete")),
@@ -285,7 +285,7 @@ fn launch_scheduled_cli(app: &AppHandle, s: &Schedule, settings: AppSettings) ->
         tauri::async_runtime::spawn(async move {
             let _ = gate_rx.await;
             let st = app2.state::<AppState>();
-            let env = crate::cli::CliEnv { sessions: st.sessions.clone(), audit: st.audit.clone(), memory: st.memory.clone(), clock: st.clock.clone() };
+            let env = crate::cli::CliEnv::of(&st);
             let r = run_cli_scheduled(&env, &settings, &session2, &prompt, sink2.as_ref()).await;
             st.runs.lock().unwrap_or_else(|p| p.into_inner()).remove(&run_id2);
             let _ = tx.send(r);

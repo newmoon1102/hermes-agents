@@ -32,7 +32,7 @@ impl TaskHost for AppTaskHost {
 
     fn cli_env(&self) -> CmdResult<CliEnv> {
         let st = self.0.state::<AppState>();
-        Ok(CliEnv { sessions: st.sessions.clone(), audit: st.audit.clone(), memory: st.memory.clone(), clock: st.clock.clone() })
+        Ok(CliEnv::of(&st))
     }
 
     fn sink(&self, run_id: &str) -> Arc<dyn AgentSink> {
