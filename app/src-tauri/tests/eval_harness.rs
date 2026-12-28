@@ -145,6 +145,10 @@ async fn every_case_is_solvable_with_the_real_tools_and_gets_full_marks() {
         if !r.passed {
             bad.push(format!("{}: {:?} {:?}\n{}", c.id, r.failures, r.error, r.tool_output));
         }
+        // On Windows a `\\?\` workspace root made every relative path fail; the model then found another way.
+        if r.tool_errors.iter().any(|e| e.contains("verbatim")) {
+            bad.push(format!("{}: {:?}", c.id, r.tool_errors));
+        }
         for w in s["evidence"].as_array().unwrap().iter().filter_map(Value::as_str) {
             if !r.tool_output.contains(w) {
                 bad.push(format!("{}: no tool returned \"{w}\"\n{}", c.id, r.tool_output));

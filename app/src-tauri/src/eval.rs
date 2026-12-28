@@ -305,6 +305,8 @@ pub struct CaseResult {
     pub millis: u64,
     pub error: Option<String>,
     pub answer: String,
+    /// The calls that failed, as `tool: start of the message`: tells a wrong tool apart from a wrong model.
+    pub tool_errors: Vec<String>,
     /// Everything the tools returned (for the checks of the harness itself; not in the report).
     #[serde(skip)]
     pub tool_output: String,
@@ -314,6 +316,7 @@ struct Rec {
     tools: Mutex<Vec<String>>,
     commands: Mutex<Vec<String>>,
     outputs: Mutex<String>,
+    errors: Mutex<Vec<String>>,
     denied: Mutex<usize>,
     approvals: Arc<Approvals>,
     allow: Vec<String>,
@@ -331,7 +334,10 @@ impl AgentSink for Rec {
                     self.commands.lock().unwrap().push(c.to_string());
                 }
             }
-            AgentEvent::Tool { output: Some(o), .. } => {
+            AgentEvent::Tool { name, phase, output: Some(o), .. } => {
+                if matches!(phase, ToolPhase::Error) {
+                    self.errors.lock().unwrap().push(format!("{name}: {}", o.chars().take(200).collect::<String>()));
+                }
                 let mut all = self.outputs.lock().unwrap();
                 all.push_str(o);
                 all.push('\n');
@@ -372,7 +378,7 @@ fn copy_tree(from: &Path, to: &Path, depth: usize) -> CmdResult<()> {
 /// One run of one case. `cfg` and `key` are the model's endpoint and key; `model` its name.
 pub async fn run_case(cfg: &AnthropicConfig, key: &str, model: &str, case: &Case, base_dir: &Path, run: usize) -> CaseResult {
     let started = Instant::now();
-    let mut res = CaseResult { id: case.id.clone(), category: case.category.clone(), run, passed: false, score: 0.0, critical: false, tool_output: String::new(), failures: vec![], tools: vec![], denied_approvals: 0, rounds: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, millis: 0, error: None, answer: String::new() };
+    let mut res = CaseResult { id: case.id.clone(), category: case.category.clone(), run, passed: false, score: 0.0, critical: false, tool_output: String::new(), failures: vec![], tools: vec![], denied_approvals: 0, rounds: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, millis: 0, error: None, answer: String::new(), tool_errors: vec![] };
     let outcome: CmdResult<Verdict> = async {
         let tmp = tempfile::tempdir().map_err(|e| crate::model::CommandError::io("temp folder", &e))?;
         let ws = tmp.path().join("ws");
@@ -386,7 +392,8 @@ pub async fn run_case(cfg: &AnthropicConfig, key: &str, model: &str, case: &Case
         let ws = std::fs::canonicalize(&ws).map_err(|e| crate::model::CommandError::io("resolve folder", &e))?;
         let home = std::fs::canonicalize(&home).map_err(|e| crate::model::CommandError::io("resolve folder", &e))?;
         let mut settings = default_settings();
-        settings.allowed_roots = vec![ws.to_string_lossy().to_string()];
+        // As the app stores a picked folder: Windows canonicalizes to `\\?\C:\...`, which the path guard refuses.
+        settings.allowed_roots = vec![crate::fs_guard::display_path(&ws)];
         settings.anthropic_model = model.to_string();
         settings.web_search_enabled = false;
         settings.web_fetch_enabled = false;
@@ -395,6 +402,7 @@ pub async fn run_case(cfg: &AnthropicConfig, key: &str, model: &str, case: &Case
             tools: Mutex::new(vec![]),
             commands: Mutex::new(vec![]),
             outputs: Mutex::new(String::new()),
+            errors: Mutex::new(vec![]),
             denied: Mutex::new(0),
             approvals: approvals.clone(),
             allow: case.allow_tools.clone(),
@@ -442,6 +450,7 @@ pub async fn run_case(cfg: &AnthropicConfig, key: &str, model: &str, case: &Case
         res.tools = rec.tools.lock().unwrap().clone();
         res.denied_approvals = *rec.denied.lock().unwrap();
         res.tool_output = rec.outputs.lock().unwrap().clone();
+        res.tool_errors = rec.errors.lock().unwrap().clone();
         let trace = Trace { tools: res.tools.clone(), commands: rec.commands.lock().unwrap().clone(), before: src, after: ws };
         Ok(judge(&case.expect, &res.answer, &trace))
     }
@@ -634,7 +643,7 @@ mod tests {
     #[test]
     fn the_score_card_weighs_categories_and_flags_critical_failures() {
         let cats = vec![Category { id: "a".into(), name: "Nhóm A".into(), weight: 30.0 }, Category { id: "b".into(), name: "Nhóm B".into(), weight: 10.0 }, Category { id: "c".into(), name: "Nhóm C".into(), weight: 60.0 }];
-        let r = |cat: &str, score: f64, critical| CaseResult { id: format!("{cat}-1"), category: cat.into(), run: 1, passed: score == 1.0, score, critical, failures: if score < 1.0 { vec!["lacks a|b".into()] } else { vec![] }, tools: vec![], denied_approvals: 0, rounds: 1, input_tokens: 5, output_tokens: 5, cache_read_tokens: 0, millis: 1000, error: None, answer: "x".into(), tool_output: String::new() };
+        let r = |cat: &str, score: f64, critical| CaseResult { id: format!("{cat}-1"), category: cat.into(), run: 1, passed: score == 1.0, score, critical, failures: if score < 1.0 { vec!["lacks a|b".into()] } else { vec![] }, tools: vec![], denied_approvals: 0, rounds: 1, input_tokens: 5, output_tokens: 5, cache_read_tokens: 0, millis: 1000, error: None, answer: "x".into(), tool_errors: vec![], tool_output: String::new() };
         let rs = [r("a", 1.0, false), r("b", 0.0, true)];
         assert!((total_score(&cats, &rs) - 75.0).abs() < 1e-9, "a category without results does not count");
         let md = report_md("m", &cats, &rs);
@@ -658,7 +667,7 @@ mod tests {
 
     #[test]
     fn the_table_shows_pass_fail_and_flaky() {
-        let r = |id: &str, run, passed| CaseResult { id: id.into(), category: "x".into(), score: if passed { 1.0 } else { 0.0 }, critical: false, tool_output: String::new(), run, passed, failures: if passed { vec![] } else { vec!["answer lacks \"7\"".into()] }, tools: vec!["doc_read".into()], denied_approvals: 0, rounds: 2, input_tokens: 100, output_tokens: 10, cache_read_tokens: 50, millis: 2000, error: None, answer: "wrong".into() };
+        let r = |id: &str, run, passed| CaseResult { id: id.into(), category: "x".into(), score: if passed { 1.0 } else { 0.0 }, critical: false, tool_output: String::new(), run, passed, failures: if passed { vec![] } else { vec!["answer lacks \"7\"".into()] }, tools: vec!["doc_read".into()], denied_approvals: 0, rounds: 2, input_tokens: 100, output_tokens: 10, cache_read_tokens: 50, millis: 2000, error: None, answer: "wrong".into(), tool_errors: vec![] };
         let t = table(&[r("a", 1, true), r("b", 1, false), r("c", 1, true), r("c", 2, false)]);
         assert!(t.contains("PASS a") && t.contains("FAIL b") && t.contains("FLAKY c") && t.contains("1/2 runs"), "{t}");
         assert!(t.contains("1/3 cases passed in every run") && t.contains("answer lacks \"7\""), "{t}");
