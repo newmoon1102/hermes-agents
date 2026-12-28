@@ -144,10 +144,9 @@ describe("slash menu in ChatScreen", () => {
     expect("skill" in req && req.skill).toBeFalsy();
   });
 
-  it("claudeCode backend offers skills and sends the picked one, but takes no files", async () => {
+  it("claudeCode backend offers skills and sends the picked one", async () => {
     const ipc = setup();
     await ready(ipc, "claudeCode");
-    expect(screen.queryByTestId("attach-input")).toBeNull();
     type("/");
     await screen.findByRole("listbox");
     type("/review hi");

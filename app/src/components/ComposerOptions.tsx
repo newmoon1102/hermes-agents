@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import type { CommandError, Provider } from "../api/types";
 import type { ComposerChoice } from "../hooks/useComposerOptions";
 import { t } from "../i18n/vi";
-import { baseName, isModelIdFor } from "../state/composerOptions";
+import { baseName, EFFORTS, isModelIdFor } from "../state/composerOptions";
 import { ChipMenu, type ChipOption } from "./ChipMenu";
 
 // Prefixes keep folder paths and model ids apart from the action rows.
@@ -31,7 +31,7 @@ export function ComposerOptions(
   },
 ) {
   const { workspace, model } = choice;
-  const [menu, setMenu] = useState<"folder" | "model" | null>(null);
+  const [menu, setMenu] = useState<"folder" | "model" | "effort" | null>(null);
   const [picking, setPicking] = useState(false);
   const pickingRef = useRef(false);
   const disabledRef = useRef(disabled);
@@ -139,6 +139,8 @@ export function ComposerOptions(
     ...models.map((m) => ({ key: VALUE + m, label: m, selected: m === model })),
     { key: OTHER, label: t("composer.otherModel"), selected: isCustom, action: true },
   ];
+  const effortName = (e: (typeof EFFORTS)[number] | null) => t(`composer.effort.${e ?? "default"}`);
+  const effortOptions: ChipOption[] = [null, ...EFFORTS].map((e) => ({ key: e ?? DEFAULT, label: effortName(e), selected: choice.effort === e }));
   const shownModel = model ?? (cli ? t("composer.cliDefaultShort") : defaultModel);
 
   return (
@@ -205,6 +207,21 @@ export function ComposerOptions(
         onClose={close}
         onPick={pickModel}
       />
+      {cli && (
+        <ChipMenu
+          name={t("composer.effort")}
+          text={choice.effort === null ? t("composer.effort") : effortName(choice.effort)}
+          label={t("composer.effortChip", { effort: effortName(choice.effort) })}
+          title={t("composer.effortChip", { effort: effortName(choice.effort) })}
+          align="right"
+          disabled={disabled}
+          open={menu === "effort" && !disabled}
+          options={effortOptions}
+          onToggle={() => { onOpen(); setMenu("effort"); }}
+          onClose={close}
+          onPick={(key) => { choice.setEffort(EFFORTS.find((e) => e === key) ?? null); done(); }}
+        />
+      )}
     </div>
   );
 }

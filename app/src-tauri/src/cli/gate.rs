@@ -80,6 +80,14 @@ impl<'a> Gate<'a> {
         tools::prepare(&self.tool_env(), name, input).map_err(|e| e.message)
     }
 
+    /// The CLI's web tools this run gets, as the Settings switches allow. Chat only, as on the API backend.
+    pub fn web_tools(&self) -> Vec<&'static str> {
+        if self.kind != RunKind::Interactive {
+            return Vec::new();
+        }
+        [(self.settings.web_search_enabled, "WebSearch"), (self.settings.web_fetch_enabled, "WebFetch")].into_iter().filter_map(|(on, t)| on.then_some(t)).collect()
+    }
+
     pub fn tool_list(&self) -> Vec<Value> {
         athena::tool_list(self.kind, self.settings, self.may_write())
     }
@@ -98,6 +106,7 @@ impl<'a> Gate<'a> {
         }
         let path = text(input, "file_path");
         match name {
+            "WebFetch" if self.web_tools().contains(&"WebFetch") => Ok(("web_fetch", json!({"url": text(input, "url")}))),
             "Write" => Ok(("write_file", json!({"path": path, "content": text(input, "content")}))),
             "Edit" => {
                 let (old, new) = (text(input, "old_string"), text(input, "new_string"));
@@ -124,6 +133,10 @@ impl<'a> Gate<'a> {
     }
 
     pub fn screen(&self, id: &str, name: &str, input: &Value) -> Screen {
+        // Anthropic's own search, as on the API backend without a Brave key: no card.
+        if name == "WebSearch" && self.web_tools().contains(&"WebSearch") {
+            return Screen::Allow;
+        }
         if athena::app_tool(name).is_some() {
             return match self.as_app_call(name, input).and_then(|(n, i)| self.prepare(n, &i).map(|p| (n, p))) {
                 Ok((_, p)) if p.approval.is_some() => Screen::Ask,
@@ -155,7 +168,7 @@ impl<'a> Gate<'a> {
             "Bash" if input.get("run_in_background").and_then(|v| v.as_bool()).unwrap_or(false) => {
                 Screen::Deny("background commands are not available here; run it in the foreground".into())
             }
-            "Edit" | "Write" | "Bash" => match self.as_app_call(name, input) {
+            "Edit" | "Write" | "Bash" | "WebFetch" => match self.as_app_call(name, input) {
                 Ok((n, i)) => checked(self.prepare(n, &i), Screen::Ask),
                 Err(m) => Screen::Deny(m),
             },

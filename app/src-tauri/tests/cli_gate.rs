@@ -35,7 +35,7 @@ fn fx(calls: &[(&str, serde_json::Value)]) -> Fx {
         std::fs::create_dir_all(d).unwrap();
     }
     let work = std::fs::canonicalize(work).unwrap();
-    let mut body = String::from("cat > \"$OUT/stdin\"\nprintf '%s\\n' \"$@\" > \"$OUT/argv\"\n");
+    let mut body = String::from("cat > \"$OUT/stdin\"\nprintf '%s\\n' \"$@\" > \"$OUT/argv\"\nprintf '%s' \"$msg\" > \"$OUT/msg\"\n");
     for (n, (tool, input)) in calls.iter().enumerate() {
         let input: serde_json::Value = serde_json::from_str(&input.to_string().replace("$WORK", &work.display().to_string())).unwrap();
         let hook = serde_json::json!({"type":"control_request","request_id":format!("h{n}"),"request":{"subtype":"hook_callback","tool_use_id":format!("t{n}"),"input":{"tool_name":tool,"tool_input":input}}});
@@ -121,7 +121,7 @@ async fn reads_stay_inside_the_allowed_folders() {
         ("Grep", j(serde_json::json!({"pattern": "x"}))),
         ("Glob", j(serde_json::json!({"pattern": "../**"}))),
         ("Read", j(serde_json::json!({"file_path": "$WORK/.env"}))),
-        ("WebFetch", j(serde_json::json!({"url": "https://example.com"}))),
+        ("NotebookEdit", j(serde_json::json!({"notebook_path": "a.ipynb"}))),
     ]);
     std::fs::write(f.work.join("a.txt"), "x").unwrap();
     std::fs::write(f.work.join(".env"), "K=1").unwrap();
@@ -314,7 +314,47 @@ async fn a_picked_skill_goes_to_the_cli_but_not_into_the_saved_chat() {
     let f = fx(&[]);
     f.env.skills.save("review", "checks a report", "BUOC-RIENG: doc so lieu truoc").unwrap();
     let sink = CollectSink::default();
-    hermes_companion_lib::cli::run_cli_skill(&f.env, &f.settings, RunKind::Interactive, SID, "xem bao cao", Some("review"), None, &sink, &Approvals::new()).await;
+    hermes_companion_lib::cli::run_cli_message(&f.env, &f.settings, RunKind::Interactive, SID, hermes_companion_lib::cli::CliMessage { text: "xem bao cao", skill: Some("review"), ..Default::default() }, &sink, &Approvals::new()).await;
     assert!(std::fs::read_to_string(f.out.join("stdin")).unwrap().contains("BUOC-RIENG"));
     assert!(!serde_json::to_string(&f.env.sessions.get(SID).unwrap().unwrap().messages).unwrap().contains("BUOC-RIENG"));
+}
+
+#[tokio::test]
+async fn web_tools_follow_the_settings_and_a_fetch_needs_a_card() {
+    let url = serde_json::json!({"url": "https://example.com/a?token=SECRET"});
+    let mut f = fx(&[("WebFetch", url.clone()), ("WebSearch", serde_json::json!({"query": "tin moi"}))]);
+    f.settings.web_fetch_enabled = true;
+    f.settings.web_search_enabled = true;
+    let events = f.run(RunKind::Interactive, &[ApprovalDecision::Once]).await;
+    assert_eq!(cards(&events).iter().map(|c| c.0.as_str()).collect::<Vec<_>>(), ["web_fetch"], "{}", f.reply(0, "hook"));
+    let argv = std::fs::read_to_string(f.out.join("argv")).unwrap();
+    assert!(argv.contains("Bash,WebSearch,WebFetch\n"), "{argv}");
+    assert!(f.audit().contains("web_fetch example.com/a") && !f.audit().contains("SECRET"), "{}", f.audit());
+
+    // Off in Settings, and never in a background task: not offered, and refused if the CLI tries anyway.
+    let mut f = fx(&[("WebSearch", serde_json::json!({"query": "tin moi"}))]);
+    f.settings.web_fetch_enabled = false;
+    f.settings.web_search_enabled = false;
+    f.run(RunKind::Interactive, &[]).await;
+    assert!(!std::fs::read_to_string(f.out.join("argv")).unwrap().contains("Web"));
+    assert!(f.reply(0, "hook").contains("\"deny\""), "{}", f.reply(0, "hook"));
+    let mut f = fx(&[]);
+    f.settings.web_search_enabled = true;
+    f.run(RunKind::Task(TaskPermission::EditAndRun), &[]).await;
+    assert!(!std::fs::read_to_string(f.out.join("argv")).unwrap().contains("Web"));
+}
+
+#[tokio::test]
+async fn files_and_effort_reach_the_cli_and_the_files_stay_in_the_chat() {
+    use hermes_companion_lib::cli::{run_cli_message, CliMessage};
+    let f = fx(&[]);
+    let files = [hermes_companion_lib::model::Attachment { name: "ghi chu.txt".into(), data_base64: "Tk9JLURVTkctVEVQ".into() }];
+    let sink = CollectSink::default();
+    let message = CliMessage { text: "xem tep", attachments: &files, effort: Some("high"), ..Default::default() };
+    run_cli_message(&f.env, &f.settings, RunKind::Interactive, SID, message, &sink, &Approvals::new()).await;
+    assert!(std::fs::read_to_string(f.out.join("msg")).unwrap().contains("NOI-DUNG-TEP"));
+    assert!(std::fs::read_to_string(f.out.join("argv")).unwrap().contains("--effort\nhigh\n"));
+    let saved = f.env.sessions.get(SID).unwrap().unwrap();
+    assert!(serde_json::to_string(&saved.messages).unwrap().contains("NOI-DUNG-TEP"));
+    assert_eq!(saved.title, "xem tep");
 }

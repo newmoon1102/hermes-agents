@@ -83,8 +83,6 @@ export function ChatScreen(
   const [active, setActive] = useState(0);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [skillsError, setSkillsError] = useState(false);
-  /** The CLI takes no attached files. */
-  const attachEnabled = backend !== "claudeCode";
   const [files, setFiles] = useState<PendingFile[]>([]);
   const filesRef = useRef<PendingFile[]>([]);
   filesRef.current = files;
@@ -267,12 +265,12 @@ export function ChatScreen(
   const submit = async () => {
     // Capture everything the send depends on before any await.
     const typed = draft.trim();
-    const sentFiles = attachEnabled ? filesRef.current : [];
+    const sentFiles = filesRef.current;
     const text = typed || (sentFiles.length > 0 ? t("attach.only") : "");
     if (!text || running || sending.current) return;
     const sessionId = state.sessionId;
     const options = {
-      ...(showOptions ? { model: choice.model, workspace: choice.workspace } : {}),
+      ...(showOptions ? { model: choice.model, workspace: choice.workspace, effort: backend === "claudeCode" ? choice.effort : null } : {}),
       ...(sentFiles.length > 0 ? { attachments: toInputs(sentFiles), shown: toShown(sentFiles) } : {}),
     };
     let known = skills;
@@ -329,20 +327,16 @@ export function ChatScreen(
     <section
       className={dropping ? "chat chat-dropping" : "chat"}
       aria-labelledby="chat-title"
-      {...(attachEnabled
-        ? {
-          onDragEnter: (e: DragEvent<HTMLElement>) => { if (hasFiles(e)) { e.preventDefault(); dragDepth.current++; setDropping(!running); } },
-          onDragOver: (e: DragEvent<HTMLElement>) => { if (hasFiles(e)) e.preventDefault(); }, // without this the browser refuses the drop
-          onDragLeave: (e: DragEvent<HTMLElement>) => { if (hasFiles(e) && --dragDepth.current <= 0) { dragDepth.current = 0; setDropping(false); } },
-          onDrop: (e: DragEvent<HTMLElement>) => {
-            if (!hasFiles(e)) return;
-            e.preventDefault();
-            dragDepth.current = 0;
-            setDropping(false);
-            void addFiles(Array.from(e.dataTransfer.files));
-          },
-        }
-        : {})}
+      onDragEnter={(e: DragEvent<HTMLElement>) => { if (hasFiles(e)) { e.preventDefault(); dragDepth.current++; setDropping(!running); } }}
+      onDragOver={(e: DragEvent<HTMLElement>) => { if (hasFiles(e)) e.preventDefault(); }} // without this the browser refuses the drop
+      onDragLeave={(e: DragEvent<HTMLElement>) => { if (hasFiles(e) && --dragDepth.current <= 0) { dragDepth.current = 0; setDropping(false); } }}
+      onDrop={(e: DragEvent<HTMLElement>) => {
+        if (!hasFiles(e)) return;
+        e.preventDefault();
+        dragDepth.current = 0;
+        setDropping(false);
+        void addFiles(Array.from(e.dataTransfer.files));
+      }}
     >
       {dropping && <div className="drop-hint" aria-hidden="true">{t("attach.drop")}</div>}
       <header className="chat-head">
@@ -443,35 +437,31 @@ export function ChatScreen(
             void submit();
           }}
         >
-          {attachEnabled && <PendingChips files={files} onRemove={removeFile} disabled={running} />}
-          {attachEnabled && (
-            <>
-              <button
-                type="button"
-                className="attach-btn"
-                aria-label={t("attach.button")}
-                title={`${t("attach.button")} · ${t("attach.tip")}`}
-                disabled={running || files.length >= MAX_FILES}
-                onClick={() => fileInput.current?.click()}
-              >
-                <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M8 3v10M3 8h10" /></svg>
-              </button>
-              <input
-                ref={fileInput}
-                type="file"
-                multiple
-                hidden
-                tabIndex={-1}
-                data-testid="attach-input"
-                onChange={(e) => {
-                  const picked = Array.from(e.target.files ?? []);
-                  e.target.value = ""; // the same file can be picked again after it was removed
-                  void addFiles(picked);
-                  inputRef.current?.focus();
-                }}
-              />
-            </>
-          )}
+          <PendingChips files={files} onRemove={removeFile} disabled={running} />
+          <button
+            type="button"
+            className="attach-btn"
+            aria-label={t("attach.button")}
+            title={`${t("attach.button")} · ${t("attach.tip")}`}
+            disabled={running || files.length >= MAX_FILES}
+            onClick={() => fileInput.current?.click()}
+          >
+            <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M8 3v10M3 8h10" /></svg>
+          </button>
+          <input
+            ref={fileInput}
+            type="file"
+            multiple
+            hidden
+            tabIndex={-1}
+            data-testid="attach-input"
+            onChange={(e) => {
+              const picked = Array.from(e.target.files ?? []);
+              e.target.value = ""; // the same file can be picked again after it was removed
+              void addFiles(picked);
+              inputRef.current?.focus();
+            }}
+          />
           <label className="visually-hidden" htmlFor="chat-input">{t("chat.input")}</label>
           <textarea
             id="chat-input"
@@ -495,7 +485,7 @@ export function ChatScreen(
             onSelect={(e) => setCursor(e.currentTarget.selectionStart ?? 0)}
             onKeyDown={onKeyDown}
             onPaste={(e) => {
-              const pasted = attachEnabled ? Array.from(e.clipboardData?.files ?? []) : [];
+              const pasted = Array.from(e.clipboardData?.files ?? []);
               if (pasted.length === 0) return; // plain text pastes as usual
               e.preventDefault();
               void addFiles(pasted);
@@ -527,7 +517,7 @@ export function ChatScreen(
                 className="icon-btn icon-send"
                 aria-label={t("chat.send")}
                 title={t("chat.send")}
-                disabled={draft.trim() === "" && !(attachEnabled && files.length > 0)}
+                disabled={draft.trim() === "" && files.length === 0}
               >
                 <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" /></svg>
               </button>

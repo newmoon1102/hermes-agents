@@ -165,9 +165,6 @@ pub fn start_run(app: &AppHandle, kind: RunKind, req: AgentSendRequest) -> CmdRe
     let settings = state.settings();
     let settings = if kind == RunKind::Interactive { settings_for_workspace(settings, req.workspace.as_deref())? } else { settings };
     if settings.backend == Backend::ClaudeCode {
-        if !req.attachments.is_empty() {
-            return Err(err(ErrorCode::EInvalidState, "attachments are not supported with the Claude Code CLI backend"));
-        }
         return start_cli_run(app, kind, req, settings);
     }
     // A bad file is refused here, before any session or run exists. FPT has no image or PDF input.
@@ -235,13 +232,20 @@ pub fn start_run(app: &AppHandle, kind: RunKind, req: AgentSendRequest) -> CmdRe
 
 /// Claude Code CLI path: no API key, no approvals registry use; same run registry and `agent:*` events.
 fn start_cli_run(app: &AppHandle, kind: RunKind, req: AgentSendRequest, settings: AppSettings) -> CmdResult<AgentStarted> {
-    use crate::cli::{run_cli_skill, CliEnv};
+    use crate::cli::{run_cli_message, CliEnv, CliMessage};
     let state = app.state::<AppState>();
     // The CLI picks its own default model; only an explicit request model is forwarded.
     let model = req.model.clone().filter(|m| !m.trim().is_empty());
     if model.as_deref().is_some_and(|m| !model_ok(m)) {
         return Err(err(ErrorCode::EConfig, "model name is empty or has invalid characters"));
     }
+    let effort = req.effort.clone().filter(|e| !e.is_empty());
+    if effort.as_deref().is_some_and(|e| !crate::model::EFFORTS.contains(&e)) {
+        return Err(err(ErrorCode::EConfig, "unknown effort level"));
+    }
+    // A bad file is refused here, before any session or run exists.
+    crate::agent::attachments::validate(&req.attachments)?;
+    let attachments = req.attachments.clone();
     let session_id = match &req.session_id {
         Some(s) => {
             crate::agent::validate_session_id(s)?;
@@ -270,7 +274,8 @@ fn start_cli_run(app: &AppHandle, kind: RunKind, req: AgentSendRequest, settings
             let _ = gate_rx.await;
             let st = app2.state::<AppState>();
             let env = CliEnv { proposals: Arc::new(InboxSink(app2.clone())), ..CliEnv::of(&st) };
-            let _ = run_cli_skill(&env, &settings, kind, &session2, &text, skill.as_deref(), model.as_deref(), sink2.as_ref(), &approvals2).await;
+            let message = CliMessage { text: &text, skill: skill.as_deref(), attachments: &attachments, model: model.as_deref(), effort: effort.as_deref() };
+            let _ = run_cli_message(&env, &settings, kind, &session2, message, sink2.as_ref(), &approvals2).await;
             st.runs.lock().unwrap_or_else(|p| p.into_inner()).remove(&run_id2);
         })
     };

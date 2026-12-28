@@ -27,6 +27,11 @@ export function modelPresets(s: AppSettings | null): readonly string[] {
   return listed.includes(s.fptModel) ? listed : [s.fptModel, ...listed];
 }
 
+/** `--effort` of the Claude Code CLI; same list as `EFFORTS` in model.rs. */
+export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+export type Effort = (typeof EFFORTS)[number];
+export const EFFORT_KEY = "hermes.chat.effort";
+
 export const WORKSPACE_KEY = "hermes.chat.workspace";
 export const MODEL_KEY = "hermes.chat.model";
 /** One choice per provider: a Claude model must not be sent to FPT after a switch, nor the other way round. */

@@ -216,7 +216,7 @@ describe("Settings: Brave key and web search", () => {
     render(<SettingsScreen onSaved={() => undefined} />);
     const box = await screen.findByLabelText("Cho phép agent tìm kiếm web");
     expect(box).toBeChecked();
-    expect(screen.getByText(/Không có khóa Brave: dùng tìm kiếm của Anthropic, không cần duyệt/)).toBeInTheDocument();
+    expect(screen.getByText(/API không có khóa Brave: dùng tìm kiếm của Anthropic, không cần duyệt/)).toBeInTheDocument();
     fireEvent.click(box);
     fireEvent.click(screen.getByRole("button", { name: "Lưu cài đặt" }));
     await waitFor(() => expect(h.count("settings_save")).toBe(1));
