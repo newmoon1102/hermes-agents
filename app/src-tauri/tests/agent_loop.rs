@@ -1560,3 +1560,18 @@ async fn memory_suggest_queues_without_asking_and_refuses_secrets() {
     assert!(out.contains("memory-suggestion:"), "{out}");
     assert!(f.sink.tool_output("s2", ToolPhase::Error).unwrap().contains("password"));
 }
+
+#[tokio::test]
+async fn memory_and_chat_search_answer_without_asking() {
+    let calls = vec![
+        tool_turn("m1", "memory_search", json!({"query":"offline"})),
+        tool_turn("c1", "chat_search", json!({"query":"nothing here"})),
+        text_turn("ok"),
+    ];
+    let f = fixture(calls, false, |_| {}).await;
+    *f.memory.memory.lock().unwrap() = "run tests offline".into();
+    run(&f, "hi").await.unwrap();
+    assert_eq!(f.sink.approvals_seen(), 0);
+    assert!(f.sink.tool_output("m1", ToolPhase::Done).unwrap().contains("run tests offline"));
+    assert!(f.sink.tool_output("c1", ToolPhase::Done).unwrap().contains("No earlier chat"));
+}

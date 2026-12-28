@@ -22,6 +22,8 @@ pub struct ListedNote {
     pub sent: bool,
     /// Only the start of it is sent.
     pub cut: bool,
+    /// Answers that said they relied on it.
+    pub uses: u32,
 }
 
 #[derive(Debug, Serialize)]
@@ -108,6 +110,7 @@ pub async fn memory_notes(state: State<'_, AppState>) -> Result<MemoryNotes, Com
     let notes = state.memory.active_notes()?;
     let sent = notes::select(&notes, &roots);
     let used = sent.iter().sum::<usize>();
+    let usage = state.memory.usage()?;
     let pending = state.memory.suggestions()?.into_iter().filter(|s| s.status == "pending").collect();
     Ok(MemoryNotes {
         notes: notes
@@ -115,7 +118,8 @@ pub async fn memory_notes(state: State<'_, AppState>) -> Result<MemoryNotes, Com
             .zip(sent)
             .map(|(note, given)| {
                 let cut = given > 0 && given < note.text.chars().count();
-                ListedNote { note, sent: given > 0 && settings.inject_memory, cut }
+                let uses = usage.get(&note.reference).copied().unwrap_or(0);
+                ListedNote { note, sent: given > 0 && settings.inject_memory, cut, uses }
             })
             .collect(),
         archived: state.memory.archived_notes()?,

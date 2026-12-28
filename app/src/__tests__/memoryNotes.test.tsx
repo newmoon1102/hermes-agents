@@ -2,11 +2,13 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { MemoryNotes, MemorySuggestion } from "../api/types";
 import { StepGroup } from "../components/StepGroup";
+import { UsedNotes } from "../components/UsedNotes";
+import { splitUsed } from "../state/usedNotes";
 import { MemoryScreen } from "../screens/MemoryScreen";
 import type { ToolItem } from "../state/agent";
 import { installIpc } from "../test/ipc";
 
-const note = { file: "MEMORY" as const, kind: "project" as const, added: "2026-12-20", source: "user", from: null };
+const note = { ref: "0000000a", uses: 0, file: "MEMORY" as const, kind: "project" as const, added: "2026-12-20", source: "user", from: null };
 const suggestion: MemorySuggestion = {
   id: "00000000000000a1", created: "c", kind: "lesson", scope: "/w/app", text: "chạy test offline", why: "bạn nhắc", replaces: null, from: null, status: "pending",
 };
@@ -61,5 +63,23 @@ describe("suggestion in the chat", () => {
     fireEvent.click(within(card).getByRole("button", { name: "Lưu" }));
     await within(card).findByText("Đã lưu vào bộ nhớ.");
     expect(ipc.last("memory_decide")?.args).toEqual({ id: suggestion.id, save: true });
+  });
+});
+
+describe("notes an answer used", () => {
+  it("takes the marker line out, also half written", () => {
+    expect(splitUsed("Xong.\n[[memory:0000000a, #0000000b]]")).toEqual({ body: "Xong.", refs: ["0000000a", "0000000b"] });
+    expect(splitUsed("Xong.\n[[mem", true).body).toBe("Xong.");
+    expect(splitUsed("mảng a[[0]]", true).body).toBe("mảng a[[0]]");
+    expect(splitUsed("Xong.\n[[memory:0000000a]]\nvà thêm").refs).toEqual([]);
+  });
+
+  it("lists them and archives the one that is wrong", async () => {
+    const ipc = installIpc((cmd) => (cmd === "memory_notes" ? data : null));
+    render(<UsedNotes refs={["0000000a", "ffffffff"]} />);
+    fireEvent.click(await screen.findByRole("button", { name: /đã dùng 1 ghi nhớ/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Không đúng nữa? Lưu trữ" }));
+    await screen.findByText("đã lưu trữ");
+    expect(ipc.last("memory_note_archive")?.args).toEqual({ id: "n1", archived: true });
   });
 });

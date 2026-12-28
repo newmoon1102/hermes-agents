@@ -63,6 +63,9 @@ struct Header {
 #[serde(rename_all = "camelCase")]
 pub struct Note {
     pub id: String,
+    /// Short name of the text, which an answer gives back to say it relied on the note (stays when the note moves).
+    #[serde(rename = "ref")]
+    pub reference: String,
     /// "MEMORY" or "USER".
     pub file: String,
     pub kind: NoteKind,
@@ -74,6 +77,24 @@ pub struct Note {
     /// Title of the chat it came from.
     pub from: Option<String>,
     pub text: String,
+}
+
+pub fn reference_of(text: &str) -> String {
+    sha256_hex(text.trim().as_bytes())[..8].to_string()
+}
+
+/// The refs of the `[[memory:ref,ref]]` line an answer ends with (empty when it has none).
+pub fn used_refs(answer: &str) -> Vec<String> {
+    let last = answer.trim_end().rsplit('\n').next().unwrap_or("").trim();
+    let Some(list) = last.strip_prefix("[[memory:").and_then(|l| l.strip_suffix("]]")) else { return Vec::new() };
+    let mut out: Vec<String> = list
+        .split(',')
+        .map(|r| r.trim().trim_start_matches('#').to_string())
+        .filter(|r| r.len() == 8 && r.chars().all(|c| c.is_ascii_hexdigit()))
+        .collect();
+    out.sort();
+    out.dedup();
+    out
 }
 
 /// The raw entries of a document, trimmed, empty ones left out.
@@ -96,7 +117,8 @@ pub fn parse_entry(file: &str, raw: &str) -> Note {
     let file = h.file.clone().unwrap_or_else(|| file.to_string());
     let kind = h.kind.unwrap_or(if file == "USER" { NoteKind::Preference } else { NoteKind::Project });
     let id = sha256_hex(format!("{file}\n{raw}").as_bytes())[..16].to_string();
-    Note { id, file, kind, scope: h.scope, added: h.added, source: h.source, from: h.from, text }
+    let reference = reference_of(&text);
+    Note { id, reference, file, kind, scope: h.scope, added: h.added, source: h.source, from: h.from, text }
 }
 
 pub fn parse(file: &str, content: &str) -> Vec<Note> {

@@ -8,6 +8,8 @@ import { AgentsPanel } from "./AgentsPanel";
 import { ApprovalCard } from "./ApprovalCard";
 import { StepGroup } from "./StepGroup";
 import { MessageText } from "./MessageText";
+import { UsedNotes } from "./UsedNotes";
+import { splitUsed } from "../state/usedNotes";
 import { QuestionCard } from "./QuestionCard";
 import { TodoPanel } from "./TodoPanel";
 
@@ -82,6 +84,7 @@ export function RunTimeline({ run, onApprove, onAnswer, emptyContent, endContent
           );
         }
         const user = it.kind === "user";
+        const said = it.kind === "assistant" ? splitUsed(it.text, it.streaming) : { body: it.text, refs: [] };
         return (
           <article key={it.id} className={`msg ${user ? "msg-user" : "msg-assistant"}`} aria-busy={!user && it.streaming}>
             <p className={labelled.has(it.id) ? "msg-role" : "msg-role visually-hidden"}>
@@ -89,7 +92,8 @@ export function RunTimeline({ run, onApprove, onAnswer, emptyContent, endContent
               {user ? t("chat.role.user") : t("chat.role.assistant")}
             </p>
             {user && it.kind === "user" && it.attachments && <SentChips files={it.attachments} />}
-            <MessageText text={it.text} markdown={!user} />
+            <MessageText text={said.body} markdown={!user} />
+            {said.refs.length > 0 && <UsedNotes refs={said.refs} />}
           </article>
         );
       })}

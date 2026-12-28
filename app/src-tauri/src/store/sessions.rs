@@ -44,6 +44,15 @@ pub struct SessionFile {
 
 pub use super::db::DB_FILE;
 
+/// One line of an earlier chat that matched a search.
+#[derive(Debug, Clone)]
+pub struct ChatHit {
+    pub title: String,
+    pub date: String,
+    pub role: String,
+    pub line: String,
+}
+
 pub struct SqliteSessionStore {
     home: PathBuf,
     clock: Clock,
@@ -203,6 +212,42 @@ impl SqliteSessionStore {
                 cli_session_id: m.cli_session_id, todos: m.todos, title_custom: m.title_custom, archived: m.archived,
             }))
         })
+    }
+
+    /// Lines of what the user and the agent said in other chats that contain `query` (accent-less typing matches),
+    /// newest chat first, at most two per chat. Tool output, attachments and compaction notes are not searched.
+    pub fn search(&self, query: &str, skip: &str, limit: usize) -> CmdResult<Vec<ChatHit>> {
+        let needle = crate::fold::Needle::new(query);
+        let mut hits = Vec::new();
+        for s in self.list()?.into_iter().filter(|s| s.id != skip) {
+            if hits.len() >= limit {
+                break;
+            }
+            let Some(messages) = self.load(&s.id)? else { continue };
+            let mut here = 0;
+            'chat: for m in &messages {
+                let role = m.get("role").and_then(|r| r.as_str()).unwrap_or("");
+                let texts: Vec<&str> = match &m["content"] {
+                    Value::String(t) => vec![t.as_str()],
+                    Value::Array(blocks) => blocks.iter().filter(|b| block_type(b) == "text").filter_map(|b| b["text"].as_str()).collect(),
+                    _ => Vec::new(),
+                };
+                for text in texts {
+                    if text.starts_with(crate::agent::context::SUMMARY_PREFIX.trim_end()) || crate::agent::attachments::marker(text).is_some() {
+                        continue;
+                    }
+                    if let Some(line) = text.lines().find(|l| !l.starts_with("[[memory:") && needle.is_in(l)) {
+                        let line: String = line.trim().chars().take(240).collect();
+                        hits.push(ChatHit { title: s.title.clone(), date: s.updated_at.chars().take(10).collect(), role: role.to_string(), line });
+                        here += 1;
+                        if here >= 2 || hits.len() >= limit {
+                            break 'chat;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(hits)
     }
 
     /// Summaries of the chats that are not archived, newest first (one query; no messages are read).

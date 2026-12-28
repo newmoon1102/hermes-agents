@@ -1,6 +1,8 @@
 //! Memory notes: headers, archive instead of delete, suggestions, and what a chat is given.
 
-use hermes_companion_lib::agent::{MemoryStore, NewSuggestion};
+use hermes_companion_lib::agent::{MemoryStore, NewSuggestion, SessionStore};
+use hermes_companion_lib::store::sessions::SqliteSessionStore;
+use serde_json::json;
 use hermes_companion_lib::store::memory::FileMemoryStore;
 use hermes_companion_lib::store::notes::{self, NoteKind, SENT_CAP};
 use hermes_companion_lib::util::Clock;
@@ -95,4 +97,41 @@ fn secrets_are_recognised() {
         assert!(notes::looks_secret(t), "{t}");
     }
     assert!(!notes::looks_secret("the token budget is 8000 characters"));
+}
+
+#[test]
+fn an_answers_last_line_counts_the_notes_it_used() {
+    let (_d, s) = store();
+    s.save("MEMORY", "use py -3").unwrap();
+    let r = s.active_notes().unwrap()[0].reference.clone();
+    assert_eq!(notes::used_refs(&format!("Done.\n[[memory:{r}, #{r},zzzzzzzz]]\n")), [r.clone()]);
+    assert!(notes::used_refs(&format!("[[memory:{r}]]\nmore text")).is_empty());
+    s.used(&[r.clone(), "00000000".into()]).unwrap();
+    s.used(&[r.clone()]).unwrap();
+    assert_eq!(s.usage().unwrap().into_iter().collect::<Vec<_>>(), [(r.clone(), 2)]);
+    // The ref follows the text, so archiving and restoring keeps the count.
+    let id = s.active_notes().unwrap()[0].id.clone();
+    s.archive_note(&id).unwrap();
+    assert_eq!(s.archived_notes().unwrap()[0].reference, r);
+}
+
+#[test]
+fn earlier_chats_are_searched_without_tool_output_or_the_current_chat() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock: Clock = Arc::new(|| chrono::DateTime::parse_from_rfc3339("2026-12-28T09:00:00+00:00").unwrap().into());
+    let s = SqliteSessionStore::new(dir.path(), clock);
+    let old = "11111111-1111-4111-8111-111111111111";
+    let now = "22222222-2222-4222-8222-222222222222";
+    let messages = vec![
+        json!({"role":"user","content":"Đổi tên ứng dụng thành Athena"}),
+        json!({"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":"athena secret from a file"}]}),
+        json!({"role":"assistant","content":[{"type":"text","text":"Đã đổi.\n[[memory:abcdef12]]"}]}),
+    ];
+    s.save(old, "x", "m", &messages).unwrap();
+    s.save(now, "y", "m", &messages).unwrap();
+    let hits = s.search("doi ten", now, 8).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!((hits[0].role.as_str(), hits[0].line.as_str()), ("user", "Đổi tên ứng dụng thành Athena"));
+    assert!(s.search("secret", now, 8).unwrap().is_empty());
+    assert!(s.search("abcdef12", now, 8).unwrap().is_empty());
 }

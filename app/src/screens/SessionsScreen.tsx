@@ -7,6 +7,7 @@ import { MasterDetail } from "../components/MasterDetail";
 import { PlainText } from "../components/PlainText";
 import { useLoad } from "../hooks/useLoad";
 import { t } from "../i18n/vi";
+import { splitUsed } from "../state/usedNotes";
 import "../styles/library.css";
 
 function pretty(v: unknown): string {
@@ -24,7 +25,7 @@ function Transcript({ view }: { view: SessionView }) {
       {view.items.map((m, i) => (
         <article key={i} className="transcript-msg">
           <h3>{t(m.role === "user" ? "sessions.role.user" : "sessions.role.assistant")}</h3>
-          {m.text && <PlainText text={m.text} />}
+          {m.text && <PlainText text={m.role === "assistant" ? splitUsed(m.text).body : m.text} />}
           {m.tools.map((tool) => (
             <details key={tool.callId} className="transcript-tool">
               <summary>

@@ -33,6 +33,12 @@
 .memory-suggest { border: 1px dashed var(--border); border-radius: 8px; background: var(--surface); padding: 0.5rem 0.75rem; margin-top: 0.4rem; }
 .memory-suggest p { margin: 0 0 0.4rem; overflow-wrap: anywhere; }
 
+.used-notes { border-top: 1px dashed var(--border); margin-top: 0.5rem; padding-top: 0.35rem; font-size: 0.85rem; color: var(--muted); }
+.used-notes-head { font: inherit; color: inherit; background: none; border: none; padding: 0; cursor: pointer; }
+.used-notes ul { margin: 0.35rem 0 0; padding-left: 1.1rem; display: flex; flex-direction: column; gap: 0.35rem; }
+.used-notes li span { margin-right: 0.5rem; overflow-wrap: anywhere; }
+.used-notes li .btn { padding: 0.1rem 0.5rem; }
+
 /* Skill upload (T3) */
 .skill-preview { display: flex; flex-direction: column; gap: 0.6rem; }
 .skill-files { margin: 0; padding-left: 1.2rem; overflow-wrap: anywhere; }
