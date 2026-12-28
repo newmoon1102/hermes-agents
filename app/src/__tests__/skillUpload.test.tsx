@@ -114,6 +114,7 @@ describe("Skill upload flow", () => {
     expect(screen.getByText("Mô tả: <b>bold</b><script>x()</script>")).toBeInTheDocument();
     expect(container.querySelector("img, script, b, i, u")).toBeNull();
   });
+  const edit = async () => fireEvent.click(await screen.findByRole("button", { name: "Sửa SKILL.md" }));
   const doc = (name: string, body = "nội dung") => ({ name, description: "d " + name, body, path: `skills/${name}/SKILL.md`, updatedAt: null });
 
   it("a freshly installed skill named 'new' opens that skill, not the empty form", async () => {
@@ -125,7 +126,8 @@ describe("Skill upload flow", () => {
     render(<SkillsScreen />);
     await upload(mkFile("new.md"));
     fireEvent.click(await screen.findByRole("button", { name: "Cài đặt skill" }));
-    await waitFor(() => expect(ipc.last("skill_get")?.args).toEqual({ name: "new" }));
+    await waitFor(() => expect(ipc.last("skill_file")?.args).toEqual({ name: "new", path: "SKILL.md" }));
+    await edit();
     expect(await screen.findByDisplayValue("nội dung")).toBeInTheDocument();
   });
 
@@ -145,6 +147,7 @@ describe("Skill upload flow", () => {
     await upload(mkFile("demo.md"));
     fireEvent.click(await screen.findByRole("button", { name: "Cài đặt skill" }));
     fireEvent.click(await screen.findByRole("button", { name: /other/ }));
+    await edit();
     const body = await screen.findByDisplayValue("nội dung");
     fireEvent.change(body, { target: { value: "đang sửa dở" } });
     release();
@@ -169,6 +172,7 @@ describe("Skill upload flow", () => {
     await upload(mkFile("demo.md"));
     fireEvent.click(await screen.findByRole("button", { name: "Cài đặt skill" }));
     fireEvent.click(await screen.findByRole("button", { name: /other/ }));
+    await edit();
     await screen.findByDisplayValue("nội dung");
     fail();
     expect(await screen.findByText(/1 of 3 files written/)).toBeInTheDocument();
@@ -205,6 +209,7 @@ describe("Skill upload flow", () => {
       render(<SkillsScreen />);
       await install();
       fireEvent.click(await screen.findByRole("button", { name: /other/ }));
+      await edit();
       await screen.findByDisplayValue("nội dung");
       expect(screen.getByRole("alert")).toHaveTextContent("Không cài được kỹ năng demo-skill.");
     });
@@ -286,6 +291,7 @@ describe("Skill upload flow", () => {
     await upload(mkFile("a.md"));
     fireEvent.click(await screen.findByRole("button", { name: "Cài đặt skill" }));
     fireEvent.click(await screen.findByRole("button", { name: /other/ }));
+    await edit();
     await screen.findByDisplayValue("nội dung");
     await upload(mkFile("b.md"));
     await screen.findByText("Tên: skill-b");
@@ -313,7 +319,7 @@ describe("Skill upload flow", () => {
     await waitFor(() => expect(confirm).toBeDisabled());
     expect(screen.getByLabelText("Chọn tệp skill (.skill, .md, .zip)")).toBeDisabled();
     release();
-    await waitFor(() => expect(ipc.last("skill_get")).toBeDefined());
+    await waitFor(() => expect(ipc.last("skill_files")?.args).toEqual({ name: "demo-skill" }));
     expect(ipc.calls.filter((c) => c.cmd === "skill_import" && c.args?.dryRun === false)).toHaveLength(1);
   });
 

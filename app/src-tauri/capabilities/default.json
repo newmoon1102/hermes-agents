@@ -50,6 +50,8 @@
     "allow-skill-save",
     "allow-skill-import",
     "allow-skill-export",
+    "allow-skill-files",
+    "allow-skill-file",
     "allow-schedules-list",
     "allow-schedule-save",
     "allow-schedule-run-now",

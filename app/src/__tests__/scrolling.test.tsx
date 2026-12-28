@@ -305,7 +305,7 @@ describe("Skills", () => {
     if (back) fireEvent.click(screen.getByRole("button", { name: "Quay lại danh sách kỹ năng" }));
     await screen.findByText("Đang kiểm tra tệp…");
     finish(report);
-    await screen.findByLabelText("Tên kỹ năng");
+    await screen.findByRole("heading", { name: "demo" });
     expect(screen.queryAllByText("Đã cài kỹ năng demo.")).toHaveLength(notices);
   });
 });

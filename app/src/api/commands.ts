@@ -5,7 +5,7 @@ import type {
   AgentSendRequest, AgentStarted, ApplyPreview, ApplyResult, ApprovalDecision, AppInfo,
   AppSettings, AuditPage, CliCheck, CliQuota, DecisionResult, MemoryDoc, MemoryHint, MemoryNotes, MemorySuggestion, NoteDraft, ProposalDocSummary, ProposalDocument,
   Schedule, ScheduleInput, ScheduleRun, SecretSlotName, SecretStatus, SessionSummary,
-  SessionView, SkillDoc, SkillHit, SkillImportReport, SkillExportReport, SkillInfo,
+  SessionView, SkillDoc, SkillHit, SkillImportReport, SkillExportReport, SkillFile, SkillInfo,
   CheckpointView, GitOverview, RepoInfo, RewindResult, StorageArea, TaskInput, TaskNotifyCheck, TaskRecord,
 } from "./types";
 
@@ -66,6 +66,8 @@ export const skillsSearch = (query: string): Promise<SkillHit[]> => invoke<Skill
 export const skillArchive = (name: string): Promise<null> => invoke<null>("skill_archive", { name });
 export const skillSave = (name: string, description: string, body: string): Promise<SkillDoc> =>
   invoke<SkillDoc>("skill_save", { name, description, body });
+export const skillFiles = (name: string) => invoke<SkillFile[]>("skill_files", { name });
+export const skillFile = (name: string, path: string) => invoke<string>("skill_file", { name, path });
 /** Opens the save dialog; null when the user cancels. */
 export const skillExport = (name: string) => invoke<SkillExportReport | null>("skill_export", { name });
 export const skillImport = (fileName: string, dataBase64: string, overwrite: boolean, dryRun: boolean): Promise<SkillImportReport> =>

@@ -90,3 +90,17 @@ fn a_missing_skill_or_one_over_the_limits_is_refused() {
     put(tmp.path(), "big/blob.bin", &vec![0; 2 * 1024 * 1024 + 1]);
     assert!(build_export(&store(tmp.path()), "big").unwrap_err().message.contains("blob.bin"));
 }
+
+#[test]
+fn the_file_list_leads_with_skill_md_and_every_entry_can_be_read() {
+    let tmp = tempfile::tempdir().unwrap();
+    put(tmp.path(), "x/SKILL.md", b"---\ndescription: d\n---\nt\n");
+    put(tmp.path(), "x/assets/logo.bin", &[0, 159]);
+    put(tmp.path(), "x/SKILL.md.bak.20260101T000000", b"old");
+    let s = store(tmp.path());
+    let list: Vec<(String, u64)> = s.file_list("x").unwrap().into_iter().map(|f| (f.path, f.size_bytes)).collect();
+    assert_eq!(list, [("SKILL.md".to_string(), 25), ("assets/logo.bin".to_string(), 2)]);
+    assert!(s.view_file("x", "SKILL.md").unwrap().starts_with("---\n"));
+    assert!(s.view_file("x", "assets/logo.bin").is_err());
+    assert!(s.file_list("none").is_err());
+}

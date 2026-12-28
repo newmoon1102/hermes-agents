@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-skill-file"
+description = "Enables the skill_file command without any pre-configured scope."
+commands.allow = ["skill_file"]
+
+[[permission]]
+identifier = "deny-skill-file"
+description = "Denies the skill_file command without any pre-configured scope."
+commands.deny = ["skill_file"]

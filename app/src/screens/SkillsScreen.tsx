@@ -1,10 +1,11 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { skillArchive, skillExport, skillGet, skillSave, skillsList, skillsSearch } from "../api/commands";
-import type { CommandError, SkillDoc, SkillExportReport, SkillHit } from "../api/types";
+import { skillFiles, skillGet, skillSave, skillsList, skillsSearch } from "../api/commands";
+import type { CommandError, SkillDoc, SkillHit } from "../api/types";
 import { AsyncView } from "../components/AsyncView";
 import { EmptyState } from "../components/EmptyState";
 import { GrowingTextarea } from "../components/GrowingTextarea";
 import { MasterDetail } from "../components/MasterDetail";
+import { Icon, SkillDetail, SkillTree } from "../components/SkillBrowser";
 import { SkillUpload } from "../components/SkillUpload";
 import { ErrorPanel } from "../components/ErrorPanel";
 import { clearInstallFailure, recordInstallFailure, useInstallFailures } from "../state/skillInstallErrors";
@@ -14,72 +15,8 @@ import "../styles/library.css";
 
 export const SKILL_NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
-/** Delete = the folder moves to skills-archive; the button asks first and says the files are kept. */
-function DeleteSkill({ name, onDeleted }: { name: string; onDeleted: (name: string) => void }) {
-  const [asking, setAsking] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<CommandError | null>(null);
-  const run = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      await skillArchive(name);
-      onDeleted(name);
-    } catch (e) {
-      setError(toCommandError(e));
-      setBusy(false);
-    }
-  };
-  return (
-    <div className="skill-delete">
-      {!asking ? (
-        <button type="button" className="btn btn-danger" onClick={() => setAsking(true)}>{t("skills.delete")}</button>
-      ) : (
-        <div role="group" aria-label={t("skills.delete")} className="skill-delete-ask">
-          <p>{t("skills.deleteAsk", { n: name })}</p>
-          <button type="button" className="btn btn-danger" disabled={busy} onClick={() => void run()}>{t("skills.deleteYes")}</button>
-          <button type="button" className="btn" disabled={busy} autoFocus onClick={() => { setAsking(false); setError(null); }}>{t("skills.deleteCancel")}</button>
-        </div>
-      )}
-      {error && <ErrorPanel error={error} />}
-    </div>
-  );
-}
-
-/** Saves the stored skill as a .skill file; unsaved edits in the form are not part of it. */
-function ExportSkill({ name }: { name: string }) {
-  const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState<SkillExportReport | null>(null);
-  const [error, setError] = useState<CommandError | null>(null);
-  const run = async () => {
-    setBusy(true);
-    setDone(null);
-    setError(null);
-    try {
-      setDone(await skillExport(name));
-    } catch (e) {
-      setError(toCommandError(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <div className="skill-export">
-      <button type="button" className="btn" disabled={busy} onClick={() => void run()}>{t("skills.export")}</button>
-      <p className="muted">{t("skills.exportHint")}</p>
-      {done && (
-        <div className="notice" role="status">
-          <p>{t("skills.exported", { p: done.path, n: done.files.length })}</p>
-          {done.warnings.length > 0 && <ul>{done.warnings.map((w) => <li key={w}>{w}</li>)}</ul>}
-        </div>
-      )}
-      {error && <ErrorPanel error={error} />}
-    </div>
-  );
-}
-
-function SkillForm({ initial, draft, isNew, onSaved, onClean, onDeleted }: {
-  initial: SkillDoc | null; draft?: string; isNew: boolean; onSaved: (name: string) => void; onClean?: (clean: boolean) => void; onDeleted?: (name: string) => void;
+function SkillForm({ initial, draft, isNew, onSaved, onClean, onCancel }: {
+  initial: SkillDoc | null; draft?: string; isNew: boolean; onSaved: (name: string) => void; onClean?: (clean: boolean) => void; onCancel?: () => void;
 }) {
   const ids = { n: useId(), d: useId(), b: useId() };
   const [name, setName] = useState(initial?.name ?? "");
@@ -116,6 +53,16 @@ function SkillForm({ initial, draft, isNew, onSaved, onClean, onDeleted }: {
 
   return (
     <form className="form" aria-label={t("skills.view")} noValidate onChange={edited} onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+      {onCancel && (
+        <div className="pane-head skill-head">
+          <div className="skill-head-row">
+            <div className="skill-title"><h2>{name}</h2></div>
+            <button type="button" className="btn" disabled={busy} onClick={onCancel}>{t("skills.cancelEdit")}</button>
+            <button type="submit" className="btn btn-primary" disabled={busy}>{t("skills.save")}</button>
+          </div>
+          {error && <ErrorPanel error={error} />}
+        </div>
+      )}
       {initial && <p className="muted">{t("skills.path", { p: initial.path })}</p>}
       <div className="field">
         <label htmlFor={ids.n}>{t("skills.name")}</label>
@@ -132,22 +79,22 @@ function SkillForm({ initial, draft, isNew, onSaved, onClean, onDeleted }: {
         <label htmlFor={ids.b}>{t("skills.body")}</label>
         <GrowingTextarea id={ids.b} className="lib-textarea" value={body} onChange={(e) => setBody(e.target.value)} />
       </div>
-      <div className="sticky-foot">
-        {ok && <p className="notice" role="status">{t("common.saved")}</p>}
-        {error && <ErrorPanel error={error} />}
-        <button type="submit" className="btn btn-primary" disabled={busy}>{t("skills.save")}</button>
-      </div>
-      {!isNew && initial && <ExportSkill name={initial.name} />}
-      {!isNew && initial && onDeleted && <DeleteSkill name={initial.name} onDeleted={onDeleted} />}
+      {!onCancel && (
+        <div className="sticky-foot">
+          {ok && <p className="notice" role="status">{t("common.saved")}</p>}
+          {error && <ErrorPanel error={error} />}
+          <button type="submit" className="btn btn-primary" disabled={busy}>{t("skills.save")}</button>
+        </div>
+      )}
     </form>
   );
 }
 
-function SkillLoader({ name, onSaved, onDeleted }: { name: string; onSaved: (n: string) => void; onDeleted: (n: string) => void }) {
+function SkillEditor({ name, onSaved, onCancel }: { name: string; onSaved: (n: string) => void; onCancel: () => void }) {
   const load = useLoad(() => skillGet(name), [name]);
   return (
     <AsyncView load={load} isEmpty={() => false} empty={null}>
-      {(doc) => <SkillForm key={doc.name + doc.path} initial={doc} isNew={false} onSaved={onSaved} onDeleted={onDeleted} />}
+      {(doc) => <SkillForm key={doc.name + doc.path} initial={doc} isNew={false} onSaved={onSaved} onCancel={onCancel} />}
     </AsyncView>
   );
 }
@@ -190,9 +137,22 @@ export function SkillsScreen({ prefill }: { prefill?: string } = {}) {
   openRef.current = open;
   const [newId, setNewId] = useState(0);
   const newSaved = useRef(false);
+  // The picked skill's tree and file.
+  const [expanded, setExpanded] = useState(true);
+  const [file, setFile] = useState("SKILL.md");
+  const [editing, setEditing] = useState(false);
+  const [flash, setFlash] = useState<string | null>(null);
+  const [version, setVersion] = useState(0);
+  const skill = selected !== null && selected !== "@new" && selected !== "@upload" ? selected : null;
+  const tree = useLoad(async () => (skill ? { skill, files: await skillFiles(skill) } : null), [skill, version]);
+  // The loader keeps its last answer while it loads the next one: only the picked skill's counts.
+  const files = tree.data && tree.data.skill === skill ? tree.data.files : null;
+  const filesError = tree.status === "error" ? tree.error : null;
+  const resetView = () => { setExpanded(true); setFile("SKILL.md"); setEditing(false); setFlash(null); };
 
   const select = (v: string | "@new" | "@upload" | null) => {
     if (v !== "@upload") activeUpload.current = null;
+    if (v !== selected) resetView();
     setSelectedState(v);
     setOpen(v !== null);
   };
@@ -200,6 +160,17 @@ export function SkillsScreen({ prefill }: { prefill?: string } = {}) {
     // A form that was saved is done: the next "new" starts empty.
     if (newSaved.current) { newSaved.current = false; setNewId((n) => n + 1); }
     select("@new");
+  };
+  const pickSkill = (name: string) => {
+    // A second click on the shown skill folds its tree; after "back" it only shows the skill again.
+    if (name === selected && open) setExpanded((x) => !x);
+    select(name);
+  };
+  const pickFile = (path: string) => {
+    setFile(path);
+    setEditing(false);
+    setFlash(null);
+    setOpen(true);
   };
   const openUpload = () => {
     setOpen(true);
@@ -212,7 +183,13 @@ export function SkillsScreen({ prefill }: { prefill?: string } = {}) {
 
   return (
     <section className="screen screen-fixed" aria-labelledby="skills-title">
-      <header className="screen-head"><h1 id="skills-title">{t("skills.title")}</h1></header>
+      <header className="screen-head">
+        <h1 id="skills-title">{t("skills.title")}</h1>
+        <div className="skill-actions">
+          <button type="button" className="btn skill-btn" onClick={openUpload}><Icon name="upload" />{t("skills.upload")}</button>
+          <button type="button" className="btn btn-primary skill-btn" onClick={openNew}><Icon name="plus" />{t("skills.new")}</button>
+        </div>
+      </header>
       {notice && <p className="notice" role="status">{notice}</p>}
       {failures.map(({ name, error }) => (
         <div key={name} className="panel panel-error" role="alert">
@@ -228,12 +205,15 @@ export function SkillsScreen({ prefill }: { prefill?: string } = {}) {
       ))}
       <MasterDetail
         open={open} onBack={() => setOpen(false)} backLabel={t("skills.back")} detailKey={selected}
-        toolbar={
+        toolbar={(list.data?.length ?? 0) > 0 && (
           <div className="lib-toolbar">
-            <button type="button" className="btn" onClick={openNew}>{t("skills.new")}</button>
-            <button type="button" className="btn" onClick={openUpload}>{t("skills.upload")}</button>
+            <input
+              type="search" value={query} aria-label={t("skills.search")} placeholder={t("skills.searchPlaceholder")} maxLength={200}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Escape") setQuery(""); }}
+            />
           </div>
-        }
+        )}
         list={
           <AsyncView load={list} isEmpty={(d) => d.length === 0} empty={<EmptyState>{t("skills.empty")}</EmptyState>}>
             {(items) => {
@@ -241,13 +221,6 @@ export function SkillsScreen({ prefill }: { prefill?: string } = {}) {
               const shown = search.hits === null ? items : items.filter((s) => byName.has(s.name));
               return (
                 <>
-                  <div className="lib-toolbar">
-                    <input
-                      type="search" value={query} aria-label={t("skills.search")} placeholder={t("skills.searchPlaceholder")} maxLength={200}
-                      onChange={(e) => setQuery(e.target.value)}
-                      onKeyDown={(e) => { if (e.key === "Escape") setQuery(""); }}
-                    />
-                  </div>
                   {search.q !== "" && search.pending && <p className="muted" role="status">{t("skills.searching")}</p>}
                   {search.failed && <p className="field-error" role="alert">{t("skills.searchFailed")}</p>}
                   {search.q !== "" && !search.pending && !search.failed && shown.length === 0 && (
@@ -258,15 +231,15 @@ export function SkillsScreen({ prefill }: { prefill?: string } = {}) {
                       {shown.map((s) => {
                         const hit = byName.get(s.name);
                         return (
-                          <li key={s.name}>
-                            <button type="button" className="list-item" aria-current={selected === s.name} onClick={() => select(s.name)}>
-                              <strong>{s.name}</strong>
-                              <span className="muted">{s.description}</span>
+                          <li key={s.name} className="skill-item" data-selected={selected === s.name}>
+                            <button type="button" className="list-item" aria-current={selected === s.name} aria-expanded={selected === s.name && expanded} onClick={() => pickSkill(s.name)}>
+                              <strong><span className="skill-caret" aria-hidden="true">{selected === s.name && expanded ? "▾" : "▸"}</span>{s.name}</strong>
+                              <span className="muted skill-clip">{s.description}</span>
                               {hit && hit.field !== "name" && (
                                 <span className="skill-hit"><em>{t(MATCH_KEY[hit.field])}</em>{hit.snippet ? `: ${hit.snippet}` : ""}</span>
                               )}
-                              {s.updatedAt && <span className="muted">{t("skills.updated", { ts: s.updatedAt })}</span>}
                             </button>
+                            {selected === s.name && expanded && files && <SkillTree key={s.name} skill={s.name} files={files} current={editing ? "SKILL.md" : file} onPick={pickFile} />}
                           </li>
                         );
                       })}
@@ -292,17 +265,34 @@ export function SkillsScreen({ prefill }: { prefill?: string } = {}) {
                     activeUpload.current = null;
                     // After "back" the new skill waits in the hidden pane: say that it is there.
                     setNotice(openRef.current ? null : t("skills.upload.done", { n }));
+                    resetView();
                     setSelectedState(n);
                   }
                   else { setNotice(t("skills.upload.done", { n })); }
                 }} onFailed={(err, name) => { setNotice(null); recordInstallFailure(name, err); }} onClose={() => select(null)} />
               );
             })()}
-            {selected !== null && selected !== "@new" && selected !== "@upload" && <SkillLoader key={selected} name={selected} onSaved={() => list.reload()} onDeleted={(n) => {
-              list.reload();
-              select(null);
-              setNotice(t("skills.deleted", { n }));
-            }} />}
+            {skill !== null && editing && (
+              <SkillEditor key={skill} name={skill} onCancel={() => setEditing(false)} onSaved={() => {
+                setEditing(false);
+                setFile("SKILL.md");
+                setFlash(t("common.saved"));
+                setVersion((n) => n + 1);
+                list.reload();
+              }} />
+            )}
+            {skill !== null && !editing && (
+              <SkillDetail
+                key={skill} name={skill} file={file} version={version} flash={flash} files={files} filesError={filesError}
+                info={list.data?.find((x) => x.name === skill)}
+                onEdit={() => { setFlash(null); setEditing(true); }}
+                onDeleted={(n) => {
+                  list.reload();
+                  select(null);
+                  setNotice(t("skills.deleted", { n }));
+                }}
+              />
+            )}
           </>
         }
       />

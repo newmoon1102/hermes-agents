@@ -82,7 +82,7 @@ describe("skills: delete", () => {
     const ipc = backend();
     render(<SkillsScreen />);
     fireEvent.click(await screen.findByRole("button", { name: /code-review/ }));
-    await screen.findByLabelText("Nội dung");
+    await screen.findByRole("button", { name: "Sửa SKILL.md" });
     return ipc;
   };
 
@@ -104,7 +104,7 @@ describe("skills: delete", () => {
     await waitFor(() => expect(ipc.last("skill_archive")?.args).toEqual({ name: "code-review" }));
     await screen.findByText(/Đã xóa kỹ năng “code-review”/);
     await waitFor(() => expect(items()).toHaveLength(1));
-    expect(screen.queryByLabelText("Nội dung")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Sửa SKILL.md" })).toBeNull();
   });
 
   it("a failure keeps the skill and shows the error", async () => {
@@ -116,7 +116,7 @@ describe("skills: delete", () => {
     });
     render(<SkillsScreen />);
     fireEvent.click(await screen.findByRole("button", { name: /code-review/ }));
-    await screen.findByLabelText("Nội dung");
+    await screen.findByRole("button", { name: "Sửa SKILL.md" });
     fireEvent.click(screen.getByRole("button", { name: "Xóa kỹ năng" }));
     fireEvent.click(within(screen.getByRole("group", { name: "Xóa kỹ năng" })).getByRole("button", { name: "Xóa" }));
     expect(await screen.findByRole("alert")).toBeInTheDocument();
@@ -141,20 +141,20 @@ describe("skills: export", () => {
     });
     render(<SkillsScreen />);
     fireEvent.click(await screen.findByRole("button", { name: /code-review/ }));
-    fireEvent.click(await screen.findByRole("button", { name: "Xuất file .skill" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Xuất .skill" }));
     await waitFor(() => expect(ipc.last("skill_export")?.args).toEqual({ name: "code-review" }));
   }
 
   it("shows where the package was saved and what was left out", async () => {
     await open({ path: "D:\\x\\code-review.skill", files: ["SKILL.md"], sizeBytes: 10, warnings: ["'a b' was not exported"] });
-    const done = await screen.findByRole("status");
+    const done = (await screen.findByText(/Đã xuất 1 file/)).parentElement!;
     expect(done).toHaveTextContent("D:\\x\\code-review.skill");
     expect(done).toHaveTextContent("'a b' was not exported");
   });
 
   it("says nothing when the save dialog is cancelled", async () => {
     await open(null);
-    await waitFor(() => expect(screen.getByRole("button", { name: "Xuất file .skill" })).toBeEnabled());
-    expect(screen.queryByRole("status")).toBeNull();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Xuất .skill" })).toBeEnabled());
+    expect(screen.queryByText(/Đã xuất/)).toBeNull();
   });
 });

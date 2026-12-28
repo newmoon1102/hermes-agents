@@ -654,6 +654,21 @@ impl FileSkillStore {
         Ok(out)
     }
 
+    /// `SKILL.md` and then every supporting file, with sizes, for the skill's file tree.
+    pub fn file_list(&self, name: &str) -> CmdResult<Vec<SkillFile>> {
+        let base = self.skill_dir(name)?;
+        if !self.file(name)?.is_file() {
+            return Err(err(ErrorCode::ENotFound, format!("skill '{name}' not found")));
+        }
+        Ok(std::iter::once("SKILL.md".to_string())
+            .chain(self.supporting_files(name)?)
+            .map(|path| {
+                let size_bytes = std::fs::symlink_metadata(base.join(&path)).map(|m| m.len()).unwrap_or(0);
+                SkillFile { path, size_bytes }
+            })
+            .collect())
+    }
+
     /// Text of one supporting file: relative path validated, no symlink on the way, inside the skill folder,
     /// UTF-8 text only, at most `VIEW_FILE_MAX_BYTES`.
     pub fn view_file(&self, name: &str, file: &str) -> CmdResult<String> {
