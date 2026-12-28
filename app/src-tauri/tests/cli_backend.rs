@@ -51,7 +51,7 @@ async fn run(f: &Fixture, mode: CliMode, kind: RunKind) -> (Arc<CollectSink>, Cl
     let mut settings = f.settings.clone();
     settings.cli_mode = mode;
     let sink = Arc::new(CollectSink::default());
-    let r = CliRun { settings: &settings, kind, app_session_id: APP_SESSION, text: PROMPT, model: Some("claude-sonnet-5-5"), resume: None };
+    let r = CliRun { settings: &settings, kind, app_session_id: APP_SESSION, text: PROMPT, model: Some("claude-sonnet-5-5"), resume: None, prompt_file: None };
     let o = run_cli(&r, sink.as_ref()).await;
     (sink, o)
 }
@@ -258,7 +258,7 @@ async fn g_stop_mid_run_kills_the_child() {
     let settings = f.settings.clone();
     let s2 = sink.clone();
     let task = tokio::spawn(async move {
-        let r = CliRun { settings: &settings, kind: RunKind::Interactive, app_session_id: "s", text: PROMPT, model: None, resume: None };
+        let r = CliRun { settings: &settings, kind: RunKind::Interactive, app_session_id: "s", text: PROMPT, model: None, resume: None, prompt_file: None };
         run_cli(&r, s2.as_ref()).await
     });
     let pid2_file = f.out.join("pid2");

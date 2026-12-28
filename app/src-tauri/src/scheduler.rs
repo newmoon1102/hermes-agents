@@ -285,7 +285,7 @@ fn launch_scheduled_cli(app: &AppHandle, s: &Schedule, settings: AppSettings) ->
         tauri::async_runtime::spawn(async move {
             let _ = gate_rx.await;
             let st = app2.state::<AppState>();
-            let env = crate::cli::CliEnv { sessions: st.sessions.clone(), audit: st.audit.clone(), clock: st.clock.clone() };
+            let env = crate::cli::CliEnv { sessions: st.sessions.clone(), audit: st.audit.clone(), memory: st.memory.clone(), clock: st.clock.clone() };
             let r = run_cli_scheduled(&env, &settings, &session2, &prompt, sink2.as_ref()).await;
             st.runs.lock().unwrap_or_else(|p| p.into_inner()).remove(&run_id2);
             let _ = tx.send(r);

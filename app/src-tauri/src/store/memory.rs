@@ -254,6 +254,18 @@ impl FileMemoryStore {
         write_file(&self.dir.join("usage.json"), &json, false, &self.clock)
     }
 
+    /// The system prompt addition of a Claude Code CLI run, as a file (the CLI reads it; a `.cmd` launcher could not
+    /// take it as an argument, and the process list would show it). Named by content, so runs never overwrite
+    /// each other's.
+    pub fn cli_prompt_file(&self, content: &str) -> CmdResult<PathBuf> {
+        let path = self.dir.join("cli").join(format!("{}.md", &crate::util::sha256_hex(content.as_bytes())[..16]));
+        let _g = self.lock.lock().unwrap_or_else(|p| p.into_inner());
+        if read_text_opt(&path)?.as_deref() != Some(content) {
+            write_file(&path, content.as_bytes(), false, &self.clock)?;
+        }
+        Ok(path)
+    }
+
     /// Keys of the clean-up hints the user does not want to see again.
     pub fn dismissed(&self) -> CmdResult<Vec<String>> {
         match read_text_opt(&self.dir.join("dismissed.json"))? {
