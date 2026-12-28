@@ -33,6 +33,11 @@ const table: [string, () => Promise<unknown>, string, Record<string, unknown> | 
   ["sessionArchive", () => api.sessionArchive("id1"), "session_archive", { sessionId: "id1" }],
   ["memoryGet", () => api.memoryGet(), "memory_get", undefined],
   ["memorySave", () => api.memorySave("MEMORY", "x"), "memory_save", { name: "MEMORY", content: "x" }],
+  ["memoryNotes", () => api.memoryNotes(), "memory_notes", undefined],
+  ["memoryNoteSave", () => api.memoryNoteSave(null, { kind: "lesson", scope: null, text: "x" }), "memory_note_save", { id: null, kind: "lesson", scope: null, text: "x" }],
+  ["memoryNoteArchive", () => api.memoryNoteArchive("n1", true), "memory_note_archive", { id: "n1", archived: true }],
+  ["memoryDecide", () => api.memoryDecide("s1", false), "memory_decide", { id: "s1", save: false }],
+  ["memorySuggestion", () => api.memorySuggestion("s1"), "memory_suggestion", { id: "s1" }],
   ["skillsList", () => api.skillsList(), "skills_list", undefined],
   ["skillGet", () => api.skillGet("demo"), "skill_get", { name: "demo" }],
   ["skillSave", () => api.skillSave("demo", "d", "b"), "skill_save", { name: "demo", description: "d", body: "b" }],
@@ -65,11 +70,11 @@ const table: [string, () => Promise<unknown>, string, Record<string, unknown> | 
 ];
 
 describe("commands contract", () => {
-  it("covers_all_51_wrappers", () => {
+  it("covers_all_56_wrappers", () => {
     const wrappers = Object.keys(api).sort();
-    expect(table).toHaveLength(51);
+    expect(table).toHaveLength(56);
     expect(table.map((r) => r[0]).sort()).toEqual(wrappers);
-    expect(new Set(table.map((r) => r[2])).size).toBe(51);
+    expect(new Set(table.map((r) => r[2])).size).toBe(56);
   });
 
   it.each(table)("every_wrapper_invokes_expected_command: %s", async (_name, call, cmd, args) => {

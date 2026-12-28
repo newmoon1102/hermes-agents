@@ -1,0 +1,65 @@
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import type { MemoryNotes, MemorySuggestion } from "../api/types";
+import { StepGroup } from "../components/StepGroup";
+import { MemoryScreen } from "../screens/MemoryScreen";
+import type { ToolItem } from "../state/agent";
+import { installIpc } from "../test/ipc";
+
+const note = { file: "MEMORY" as const, kind: "project" as const, added: "2026-12-20", source: "user", from: null };
+const suggestion: MemorySuggestion = {
+  id: "00000000000000a1", created: "c", kind: "lesson", scope: "/w/app", text: "chạy test offline", why: "bạn nhắc", replaces: null, from: null, status: "pending",
+};
+const data: MemoryNotes = {
+  notes: [
+    { ...note, id: "n1", scope: null, text: "ghi chú chung", sent: true, cut: false },
+    { ...note, id: "n2", scope: "/w/old", text: "ghi chú thư mục cũ", sent: false, cut: false },
+  ],
+  archived: [{ ...note, id: "a1", scope: null, text: "ghi chú cũ" }],
+  pending: [suggestion], used: 13, budget: 8000, folders: ["/w/app"], inject: true,
+};
+
+describe("memory notes screen", () => {
+  it("groups by folder, says what is not sent, archives and decides", async () => {
+    const ipc = installIpc((cmd) => (cmd === "memory_notes" ? data : null));
+    render(<MemoryScreen />);
+    const common = await screen.findByRole("region", { name: "Chung (mọi thư mục)" });
+    expect(within(common).getByText("ghi chú chung")).toBeInTheDocument();
+    expect(screen.getByText("Không gửi: thư mục này không có trong Cài đặt")).toBeInTheDocument();
+    fireEvent.click(within(common).getByRole("button", { name: "Lưu trữ" }));
+    await screen.findByText("ghi chú chung");
+    expect(ipc.last("memory_note_archive")?.args).toEqual({ id: "n1", archived: true });
+    fireEvent.click(screen.getByRole("tab", { name: /Chờ duyệt/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Lưu" }));
+    await screen.findByText("chạy test offline");
+    expect(ipc.last("memory_decide")?.args).toEqual({ id: suggestion.id, save: true });
+  });
+
+  it("adds a note for one folder", async () => {
+    const ipc = installIpc((cmd) => (cmd === "memory_notes" ? data : null));
+    render(<MemoryScreen />);
+    await screen.findByText("ghi chú chung");
+    fireEvent.click(screen.getByRole("button", { name: "+ Thêm ghi nhớ" }));
+    const form = screen.getByLabelText("Nội dung ghi nhớ").closest("form") as HTMLElement;
+    fireEvent.change(within(form).getByLabelText("Nội dung ghi nhớ"), { target: { value: "dùng py -3" } });
+    fireEvent.change(within(form).getByLabelText("Phạm vi"), { target: { value: "/w/app" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Lưu" }));
+    await screen.findByText("ghi chú chung");
+    expect(ipc.last("memory_note_save")?.args).toEqual({ id: null, kind: "project", scope: "/w/app", text: "dùng py -3" });
+  });
+});
+
+describe("suggestion in the chat", () => {
+  it("shows outside the folded steps and saves on click", async () => {
+    const ipc = installIpc((cmd) => (cmd === "memory_suggestion" ? suggestion : null));
+    const tool: ToolItem = {
+      kind: "tool", id: 1, callId: "c1", name: "memory_suggest", input: {}, phase: "done",
+      output: `Queued as memory-suggestion:${suggestion.id}.`, isError: false,
+    };
+    render(<StepGroup tools={[tool]} approvals={{}} onApprove={() => undefined} />);
+    const card = await screen.findByRole("group", { name: "Đề xuất ghi nhớ" });
+    fireEvent.click(within(card).getByRole("button", { name: "Lưu" }));
+    await within(card).findByText("Đã lưu vào bộ nhớ.");
+    expect(ipc.last("memory_decide")?.args).toEqual({ id: suggestion.id, save: true });
+  });
+});

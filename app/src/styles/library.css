@@ -21,6 +21,18 @@
 .lib-actions { display: flex; gap: 0.5rem; margin-top: 0.75rem; flex-wrap: wrap; }
 .lib-row-actions { display: flex; gap: 0.35rem; flex-wrap: wrap; }
 
+/* Memory notes */
+.note-list { display: flex; flex-direction: column; gap: 0.55rem; }
+.note-group { margin: 0.4rem 0 0; font-size: 0.85rem; color: var(--muted); }
+.note-card { display: flex; gap: 0.75rem; align-items: flex-start; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); padding: 0.6rem 0.8rem; }
+.note-card p { margin: 0; overflow-wrap: anywhere; }
+.note-body { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 0.2rem; }
+.note-meta { color: var(--muted); font-size: 0.82rem; }
+.note-row { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+.note-form { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 0.4rem; }
+.memory-suggest { border: 1px dashed var(--border); border-radius: 8px; background: var(--surface); padding: 0.5rem 0.75rem; margin-top: 0.4rem; }
+.memory-suggest p { margin: 0 0 0.4rem; overflow-wrap: anywhere; }
+
 /* Skill upload (T3) */
 .skill-preview { display: flex; flex-direction: column; gap: 0.6rem; }
 .skill-files { margin: 0; padding-left: 1.2rem; overflow-wrap: anywhere; }

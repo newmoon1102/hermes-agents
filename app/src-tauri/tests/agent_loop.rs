@@ -1199,7 +1199,7 @@ async fn f6_full_memory_still_lets_user_through() {
     let part = &sys[sys.find("## Memory").unwrap()..];
     // Memory now sits in the tail block, after the workspace section and before the date line.
     let part = &part[..part.find("Date:").unwrap()];
-    assert!(part.chars().filter(|c| *c == 'm').count() <= 5000, "MEMORY is limited to its own budget");
+    assert!(part.chars().filter(|c| *c == 'm').count() > 4000, "MEMORY is cut to the room left, not dropped");
     assert!(part.chars().filter(|c| *c == 'm' || *c == 'u').count() <= 8000);
 }
 
@@ -1540,4 +1540,23 @@ async fn a_bad_file_stops_the_run_before_anything_is_stored_or_sent() {
     }
     assert!(bodies(&f).is_empty());
     assert!(f.sessions.load(SESSION).unwrap().is_none());
+}
+
+#[tokio::test]
+async fn memory_suggest_queues_without_asking_and_refuses_secrets() {
+    let calls = vec![
+        tool_turn("s1", "memory_suggest", json!({"kind":"lesson","scope":"workspace","text":"run tests offline","why":"the user said so"})),
+        tool_turn("s2", "memory_suggest", json!({"kind":"project","scope":"everywhere","text":"password: hunter2222","why":"seen"})),
+        text_turn("ok"),
+    ];
+    let f = fixture(calls, false, |_| {}).await;
+    run(&f, "hi").await.unwrap();
+    assert_eq!(f.sink.approvals_seen(), 0);
+    let queued = f.memory.suggested.lock().unwrap().clone();
+    assert_eq!(queued.len(), 1);
+    assert!(queued[0].scope.as_deref().is_some_and(|s| s.ends_with("ws")), "{:?}", queued[0].scope);
+    assert!(f.memory.memory.lock().unwrap().is_empty(), "nothing is remembered yet");
+    let out = f.sink.tool_output("s1", ToolPhase::Done).unwrap();
+    assert!(out.contains("memory-suggestion:"), "{out}");
+    assert!(f.sink.tool_output("s2", ToolPhase::Error).unwrap().contains("password"));
 }

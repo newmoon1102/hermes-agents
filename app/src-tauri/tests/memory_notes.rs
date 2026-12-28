@@ -1,0 +1,98 @@
+//! Memory notes: headers, archive instead of delete, suggestions, and what a chat is given.
+
+use hermes_companion_lib::agent::{MemoryStore, NewSuggestion};
+use hermes_companion_lib::store::memory::FileMemoryStore;
+use hermes_companion_lib::store::notes::{self, NoteKind, SENT_CAP};
+use hermes_companion_lib::util::Clock;
+use std::sync::Arc;
+
+fn store() -> (tempfile::TempDir, FileMemoryStore) {
+    let dir = tempfile::tempdir().unwrap();
+    let clock: Clock = Arc::new(|| chrono::DateTime::parse_from_rfc3339("2026-12-28T09:00:00+00:00").unwrap().into());
+    let s = FileMemoryStore::new(dir.path(), clock);
+    (dir, s)
+}
+
+fn suggestion(text: &str, replaces: Option<&str>) -> NewSuggestion {
+    NewSuggestion { kind: NoteKind::Lesson, scope: Some("/w/app".into()), text: text.into(), why: "you said so".into(), replaces: replaces.map(str::to_string), from: None }
+}
+
+#[test]
+fn hand_written_entries_are_global_notes_and_headers_round_trip() {
+    let (_d, s) = store();
+    s.save("MEMORY", "old fact\n§\nsecond fact").unwrap();
+    s.create_note(NoteKind::Preference, None, "answer in Vietnamese", "user", None).unwrap();
+    s.create_note(NoteKind::Lesson, Some("C:\\w\\a --> §".replace('§', "x")), "use py -3", "user", Some("chat -->".into())).unwrap();
+    let n = s.active_notes().unwrap();
+    assert_eq!(n.iter().map(|n| n.text.as_str()).collect::<Vec<_>>(), ["old fact", "second fact", "use py -3", "answer in Vietnamese"]);
+    assert_eq!((n[0].kind, n[0].scope.clone(), n[0].added.clone()), (NoteKind::Project, None, None));
+    assert_eq!(n[2].scope.as_deref(), Some("C:\\w\\a --> x"));
+    assert_eq!(n[2].from.as_deref(), Some("chat -->"));
+    assert_eq!((n[3].file.as_str(), n[3].added.as_deref()), ("USER", Some("2026-12-28")));
+}
+
+#[test]
+fn archive_and_restore_move_a_note_without_losing_it() {
+    let (d, s) = store();
+    s.save("MEMORY", "keep\n§\nold fact").unwrap();
+    let id = s.active_notes().unwrap()[1].id.clone();
+    s.archive_note(&id).unwrap();
+    assert_eq!(s.active_notes().unwrap().len(), 1);
+    let a = s.archived_notes().unwrap();
+    assert_eq!((a[0].text.as_str(), a[0].file.as_str()), ("old fact", "MEMORY"));
+    s.restore_note(&a[0].id).unwrap();
+    assert_eq!(s.active_notes().unwrap().len(), 2);
+    assert!(s.archived_notes().unwrap().is_empty());
+    // Both rewrites of an existing file left a backup behind.
+    let backups = std::fs::read_dir(d.path().join("memories")).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().contains(".bak.")).count();
+    assert!(backups >= 1);
+    assert!(s.archive_note("nope").is_err());
+}
+
+#[test]
+fn a_suggestion_is_used_only_after_the_user_saves_it() {
+    let (_d, s) = store();
+    s.save("MEMORY", "the app is called Hermes").unwrap();
+    let id = s.suggest(suggestion("the app is called Athena", Some("the app is called Hermes"))).unwrap();
+    assert_eq!(s.active_notes().unwrap().len(), 1, "nothing changes before the user saves");
+    assert!(s.suggest(suggestion("the app is called Athena", None)).is_err(), "asked once");
+    assert!(s.suggest(suggestion("x", Some("not a note"))).is_err());
+    s.decide(&id, true, None, Some("Rename".into())).unwrap();
+    let n = s.active_notes().unwrap();
+    assert_eq!(n.len(), 1);
+    assert_eq!((n[0].text.as_str(), n[0].source.as_deref(), n[0].from.as_deref()), ("the app is called Athena", Some("suggestion"), Some("Rename")));
+    assert_eq!(s.archived_notes().unwrap()[0].text, "the app is called Hermes");
+    assert!(s.decide(&id, false, None, None).is_err(), "decided once");
+
+    let no = s.suggest(suggestion("run tests offline", None)).unwrap();
+    s.decide(&no, false, None, None).unwrap();
+    assert_eq!(s.suggestions().unwrap().iter().filter(|x| x.status == "rejected").count(), 1);
+    assert!(s.suggest(suggestion("run tests offline", None)).is_err(), "a rejected note is not asked again");
+}
+
+#[test]
+fn a_chat_gets_its_folders_notes_and_the_newest_within_the_budget() {
+    let (_d, s) = store();
+    s.create_note(NoteKind::Project, None, "global", "user", None).unwrap();
+    s.create_note(NoteKind::Project, Some("/w/app/".into()), "here", "user", None).unwrap();
+    s.create_note(NoteKind::Project, Some("/w/other".into()), "elsewhere", "user", None).unwrap();
+    let n = s.active_notes().unwrap();
+    assert_eq!(notes::select(&n, &["/w/app".to_string()]), [6, 4, 0]);
+
+    let (_d, s) = store();
+    s.save("MEMORY", &vec!["o".repeat(1900); 5].join("\n§\n")).unwrap();
+    s.create_note(NoteKind::Project, None, &"n".repeat(1900), "user", None).unwrap();
+    let n = s.active_notes().unwrap();
+    let sent = notes::select(&n, &[]);
+    assert_eq!(sent[5], 1900, "the newest note is always kept");
+    assert_eq!(sent[0], 0, "the oldest is left out");
+    assert!(sent.iter().sum::<usize>() <= SENT_CAP);
+}
+
+#[test]
+fn secrets_are_recognised() {
+    for t in ["key sk-ant-REDACTED", "password: hunter2222", "token=ghp_abcdefghijklmnopqrstuvwx"] {
+        assert!(notes::looks_secret(t), "{t}");
+    }
+    assert!(!notes::looks_secret("the token budget is 8000 characters"));
+}

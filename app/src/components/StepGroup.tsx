@@ -3,6 +3,7 @@ import type { ApprovalDecision } from "../api/types";
 import { t, toolLabel } from "../i18n/vi";
 import type { PendingApproval, ToolItem } from "../state/agent";
 import { ApprovalCard } from "./ApprovalCard";
+import { MemorySuggestionCard, suggestionId } from "./MemorySuggestionCard";
 import { isActive, isFailed, ToolCard } from "./ToolCard";
 
 /** "12s", "4m 46s", "1h 02m". */
@@ -79,6 +80,10 @@ export function StepGroup({ tools, approvals, onApprove }: Props) {
           {tools.map((x) => <ToolCard key={x.id} tool={x} />)}
         </ul>
       )}
+      {tools.map((x) => {
+        const id = x.name === "memory_suggest" && !x.isError ? suggestionId(x) : null;
+        return id ? <MemorySuggestionCard key={id} id={id} /> : null;
+      })}
       {pending.map((ap) => <ApprovalCard key={ap.callId} approval={ap} onDecide={(d) => onApprove(ap.callId, d)} />)}
     </div>
   );

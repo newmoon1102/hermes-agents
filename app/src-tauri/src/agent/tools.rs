@@ -3,13 +3,14 @@
 //! `execute` re-checks everything right before acting, so a file that changed while the
 //! approval card was open is never written blindly. No tool deletes anything.
 
-use super::{git, github, mcp, sandbox, search, shell, valid_skill_name, web, MemoryStore, RunKind, SkillStore};
+use super::{git, github, mcp, sandbox, search, shell, valid_skill_name, web, MemoryStore, NewSuggestion, RunKind, SkillStore};
 use crate::audit::AuditLog;
 use crate::codeintel;
 use crate::docs;
 use crate::error::{err, redact, CmdResult};
 use crate::fs_guard::{self, atomic_write, backup_copy, canonical_roots, display_path, guard_read, is_within, precheck};
 use crate::office;
+use crate::store::notes::{self, NoteKind};
 use crate::model::{AppSettings, AuditAction, AuditEntry, AuditResult, Backend, CommandError, ErrorCode, Provider, TodoItem, TodoStatus};
 use crate::tasks::{assign, TaskAssigner, TaskInput, TaskPermission};
 use crate::util::{rfc3339, sha256_hex, Clock};
@@ -116,6 +117,7 @@ pub enum Call {
     /// `sandbox` is the container the user approved; `None` runs on the host.
     Run { command: String, cwd: PathBuf, timeout: std::time::Duration, sandbox: Option<sandbox::Sandbox> },
     MemoryAdd { target: String, text: String },
+    MemorySuggest { new: NewSuggestion },
     /// A proposal document already built and validated; it only goes to the Inbox.
     Propose { markdown: String, count: usize },
     /// Checked background tasks, exactly as listed on the approval card.
@@ -213,7 +215,7 @@ pub fn tool_available_with(kind: RunKind, settings: &AppSettings, brave: bool, n
             "web_search" => settings.web_search_enabled && brave,
             "github_tools" | "github" | "git_publish" => settings.github_mcp_enabled,
             "doc_ocr" => settings.provider == Provider::Anthropic && settings.backend == Backend::Api,
-            "ask_user" | "run_agents" | "propose_change" => true,
+            "ask_user" | "run_agents" | "propose_change" | "memory_suggest" => true,
             "assign_task" => settings.backend == Backend::Api,
             n => READ_ONLY.contains(&n) || FILE_WRITE.contains(&n) || GIT_WRITE.contains(&n) || matches!(n, "memory_add" | "skill_save"),
         },
@@ -450,6 +452,18 @@ pub fn tool_schemas_with(kind: RunKind, settings: &AppSettings, brave: bool) -> 
             "Append a short durable note to memory (target \"memory\") or about the user (target \"user\").",
             json!({"target": {"type": "string", "enum": ["memory", "user"]}, "text": {"type": "string"}}),
             &["target", "text"],
+        ),
+        schema(
+            "memory_suggest",
+            "Queue one note for the user to save later (nothing is remembered until they do). For a correction from the user, a stated convention or preference, or a way that worked after failed attempts. scope \"workspace\" means only the current folder.",
+            json!({
+                "kind": {"type": "string", "enum": ["preference", "project", "lesson"]},
+                "scope": {"type": "string", "enum": ["workspace", "everywhere"]},
+                "text": {"type": "string", "description": "One short self-contained sentence"},
+                "why": {"type": "string", "description": "What the user said, or what you tried"},
+                "replaces": {"type": "string", "description": "Exact text of the outdated note this replaces"}
+            }),
+            &["kind", "scope", "text", "why"],
         ),
         schema(
             "propose_change",
@@ -889,6 +903,7 @@ pub fn prepare(env: &ToolEnv, name: &str, input: &Value) -> CmdResult<Prepared> 
                 | "sheet_edit"
                 | "run_command"
                 | "memory_add"
+                | "memory_suggest"
                 | "skill_view"
                 | "skill_save"
                 | "todo_write"
@@ -1217,6 +1232,23 @@ pub fn prepare(env: &ToolEnv, name: &str, input: &Value) -> CmdResult<Prepared> 
             }
             let summary = format!("Add to {target} memory: {text}");
             Ok(Prepared { call: Call::MemoryAdd { target, text }, approval: Some(approval_info(summary, None)) })
+        }
+        "memory_suggest" => {
+            let kind = NoteKind::parse(&str_arg(input, "kind")?).ok_or_else(|| err(ErrorCode::EParse, "kind must be \"preference\", \"project\" or \"lesson\""))?;
+            let text = str_arg(input, "text")?;
+            let why = str_arg(input, "why")?;
+            let replaces = input.get("replaces").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()).map(str::to_string);
+            let scope = match str_arg(input, "scope")?.as_str() {
+                "everywhere" => None,
+                "workspace" => Some(env.settings.allowed_roots.first().cloned().ok_or_else(|| err(ErrorCode::EInvalidState, "no workspace folder is configured; use scope \"everywhere\""))?),
+                _ => return Err(err(ErrorCode::EParse, "scope must be \"workspace\" or \"everywhere\"")),
+            };
+            let all = format!("{text}\n{why}");
+            if notes::looks_secret(&all) || redact(&redact(&all, Some(env.key)), env.brave_key) != all {
+                return Err(err(ErrorCode::EParse, "a note must not contain a key or password"));
+            }
+            let from = Some(env.session_id.to_string());
+            Ok(Prepared { call: Call::MemorySuggest { new: NewSuggestion { kind, scope, text, why, replaces, from } }, approval: None })
         }
         "propose_change" => {
             let (markdown, count) = crate::proposals::chat::build_document(env.session_id, input)?;
@@ -2126,6 +2158,16 @@ pub async fn execute(env: &ToolEnv<'_>, call: Call) -> CmdResult<ToolOutput> {
                     Err(er)
                 }
             }
+        }
+        Call::MemorySuggest { new } => {
+            let text = new.text.clone();
+            let id = env.memory.suggest(new)?;
+            audit(env, AuditAction::AgentMemory, |e| {
+                e.reason = Some("memory_suggest".into());
+                e.hash_after = Some(sha256_hex(text.as_bytes()));
+                e.message = Some(format!("suggested, not saved (session {})", env.session_id));
+            })?;
+            ok(format!("Queued as memory-suggestion:{id}. The user decides later; nothing is remembered yet. Go on with the task."))
         }
         Call::Propose { markdown, count } => {
             let n = env.proposals.submit(&chat_source(env), &markdown)?;
