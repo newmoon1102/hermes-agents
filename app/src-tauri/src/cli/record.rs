@@ -5,7 +5,7 @@
 use super::gate::Gate;
 use super::spawn::{app_note, is_valid_cli_session_id, run_cli, CliOutcome, CliRun};
 use crate::agent::approval::{Approvals, SessionAllow};
-use crate::agent::{AgentEvent, AgentSink, MemoryStore, RunKind, TASK_SESSION_PREFIX};
+use crate::agent::{NoProposals, ProposalSink, SkillStore, AgentEvent, AgentSink, MemoryStore, RunKind, TASK_SESSION_PREFIX};
 use crate::audit::AuditLog;
 use crate::model::*;
 use crate::store::memory::FileMemoryStore;
@@ -35,6 +35,8 @@ pub struct CliEnv {
     pub memory: Arc<FileMemoryStore>,
     pub skills: Arc<FileSkillStore>,
     pub session_allow: Arc<SessionAllow>,
+    /// Inbox and background tasks, for `propose_change` and `assign_task`.
+    pub proposals: Arc<dyn ProposalSink>,
     pub agent_home: PathBuf,
     /// The app's own folders: never readable as workspace files, never writable.
     pub protected: Vec<PathBuf>,
@@ -49,6 +51,7 @@ impl CliEnv {
             memory: st.memory.clone(),
             skills: st.skills.clone(),
             session_allow: st.session_allow.clone(),
+            proposals: Arc::new(NoProposals),
             agent_home: st.agent_home.clone(),
             protected: st.protected_paths(),
             clock: st.clock.clone(),
@@ -206,12 +209,30 @@ impl Drop for SaveOnDrop {
 
 /// Run one CLI turn for app session `session_id`: resume the stored CLI conversation, stream to `sink`,
 /// then save the session and audit observed edits.
+#[allow(clippy::too_many_arguments)]
 pub async fn run_cli_recorded(
     env: &CliEnv,
     settings: &AppSettings,
     kind: RunKind,
     session_id: &str,
     text: &str,
+    model: Option<&str>,
+    sink: &dyn AgentSink,
+    approvals: &Approvals,
+) -> RecordedRun {
+    run_cli_skill(env, settings, kind, session_id, text, None, model, sink, approvals).await
+}
+
+/// [`run_cli_recorded`] for a message sent with `/<skill>` (or a task that names one): the skill goes to the CLI
+/// with the message, not into the saved chat.
+#[allow(clippy::too_many_arguments)]
+pub async fn run_cli_skill(
+    env: &CliEnv,
+    settings: &AppSettings,
+    kind: RunKind,
+    session_id: &str,
+    text: &str,
+    skill: Option<&str>,
     model: Option<&str>,
     sink: &dyn AgentSink,
     approvals: &Approvals,
@@ -241,11 +262,16 @@ pub async fn run_cli_recorded(
     let rsink = RecSink { inner: sink, rec: rec.clone(), cli_id: cli_id.clone(), env, audited: Default::default(), source, done: Mutex::new(None) };
     // Memory notes, as the API backend gets them. The CLI keeps the system prompt of a conversation's first
     // request, so a resumed chat sees the notes it started with. A file that cannot be written only costs the notes.
-    let notes = crate::agent::prompt::memory_section(settings, env.memory.as_ref(), kind, false);
+    let notes = crate::agent::prompt::memory_section(settings, env.memory.as_ref(), kind, true);
     let gate = Gate::new(env, settings, kind, session_id, text, approvals);
     let note = app_note(gate.may_run_commands());
-    let prompt_file = (!notes.is_empty()).then(|| env.memory.cli_prompt_file(&format!("{note}{notes}\n")).ok()).flatten();
-    let run = CliRun { gate: &gate, app_session_id: session_id, text, model, resume: resume.as_deref(), prompt_file: prompt_file.as_deref() };
+    let tools_note = super::athena::note(kind, settings, gate.may_write(), env.skills.as_ref());
+    let prompt_file = (!notes.is_empty() || !tools_note.is_empty()).then(|| env.memory.cli_prompt_file(&format!("{note}{tools_note}{notes}\n")).ok()).flatten();
+    let mut sent = text.to_string();
+    if let Some((name, (body, files))) = skill.and_then(|n| env.skills.view_parts(n).ok().map(|s| (n, s))) {
+        crate::agent::prompt::append_invoked_skill_parts(&mut sent, name, &body, files.as_deref());
+    }
+    let run = CliRun { gate: &gate, app_session_id: session_id, text: &sent, model, resume: resume.as_deref(), prompt_file: prompt_file.as_deref() };
     let outcome = run_cli(&run, &rsink).await;
     if let Some(id) = outcome.cli_session_id.clone() {
         *cli_id.lock().unwrap_or_else(|p| p.into_inner()) = Some(id);

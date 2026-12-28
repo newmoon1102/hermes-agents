@@ -256,7 +256,7 @@ export function toInput(d: TaskDraft, id: string | null, cli = false): TaskInput
   return {
     id, title: d.title.trim(), request: d.request.trim(), doneWhen: d.doneWhen.trim() || null,
     workspace: d.workspace, model: (d.model === OTHER_MODEL ? d.customModel.trim() : d.model) || null,
-    skill: cli ? null : d.skill || null, permission: d.permission,
+    skill: d.skill || null, permission: d.permission,
     branchMode: d.permission === "read_only" ? "current" : d.branchMode,
     limits: {
       maxRounds: cli ? RANGES.rounds.def : Number(d.rounds),

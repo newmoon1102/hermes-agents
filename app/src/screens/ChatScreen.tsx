@@ -83,7 +83,8 @@ export function ChatScreen(
   const [active, setActive] = useState(0);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [skillsError, setSkillsError] = useState(false);
-  const slashEnabled = backend !== "claudeCode";
+  /** The CLI takes no attached files. */
+  const attachEnabled = backend !== "claudeCode";
   const [files, setFiles] = useState<PendingFile[]>([]);
   const filesRef = useRef<PendingFile[]>([]);
   filesRef.current = files;
@@ -123,11 +124,11 @@ export function ChatScreen(
   };
 
   useEffect(() => {
-    if (slashEnabled) void refreshSkills();
+    void refreshSkills();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [slashEnabled]);
+  }, []);
 
-  const query = slashEnabled && dismissed !== draft ? slashQuery(draft, cursor) : null;
+  const query = dismissed !== draft ? slashQuery(draft, cursor) : null;
   const matches = useMemo(() => (query === null ? [] : filterSkills(skills, query)), [skills, query]);
   const menuOpen = query !== null;
   const listOpen = menuOpen && matches.length > 0;
@@ -266,7 +267,7 @@ export function ChatScreen(
   const submit = async () => {
     // Capture everything the send depends on before any await.
     const typed = draft.trim();
-    const sentFiles = slashEnabled ? filesRef.current : [];
+    const sentFiles = attachEnabled ? filesRef.current : [];
     const text = typed || (sentFiles.length > 0 ? t("attach.only") : "");
     if (!text || running || sending.current) return;
     const sessionId = state.sessionId;
@@ -275,7 +276,7 @@ export function ChatScreen(
       ...(sentFiles.length > 0 ? { attachments: toInputs(sentFiles), shown: toShown(sentFiles) } : {}),
     };
     let known = skills;
-    const looksSlash = slashEnabled && typed ? /^\/([A-Za-z0-9_-]+)(\s|$)/.exec(text) : null;
+    const looksSlash = typed ? /^\/([A-Za-z0-9_-]+)(\s|$)/.exec(text) : null;
     const retry = looksSlash !== null && failedText.current === text;
     let plainRetry = false;
     if (looksSlash && (retry || !skills.some((s) => s.name === looksSlash[1]))) {
@@ -304,7 +305,7 @@ export function ChatScreen(
       setFiles([]);
       setAttachError(null);
     }
-    const inv = slashEnabled && !plainRetry ? parseInvocation(text, known) : null;
+    const inv = !plainRetry ? parseInvocation(text, known) : null;
     void agent.send(text, inv ? inv.name : undefined, sessionId, options);
   };
 
@@ -328,7 +329,7 @@ export function ChatScreen(
     <section
       className={dropping ? "chat chat-dropping" : "chat"}
       aria-labelledby="chat-title"
-      {...(slashEnabled
+      {...(attachEnabled
         ? {
           onDragEnter: (e: DragEvent<HTMLElement>) => { if (hasFiles(e)) { e.preventDefault(); dragDepth.current++; setDropping(!running); } },
           onDragOver: (e: DragEvent<HTMLElement>) => { if (hasFiles(e)) e.preventDefault(); }, // without this the browser refuses the drop
@@ -361,7 +362,7 @@ export function ChatScreen(
           </span>
         )}
         {state.context && <ContextMeter context={state.context} />}
-        {backend !== "claudeCode" && <CheckpointPanel sessionId={state.sessionId} disabled={running} refreshKey={running} />}
+        <CheckpointPanel sessionId={state.sessionId} disabled={running} refreshKey={running} />
         <button type="button" className="btn chat-new" disabled={running} onClick={() => void onSelect("")}>{t("chat.newChatButton")}</button>
       </header>
 
@@ -442,8 +443,8 @@ export function ChatScreen(
             void submit();
           }}
         >
-          {slashEnabled && <PendingChips files={files} onRemove={removeFile} disabled={running} />}
-          {slashEnabled && (
+          {attachEnabled && <PendingChips files={files} onRemove={removeFile} disabled={running} />}
+          {attachEnabled && (
             <>
               <button
                 type="button"
@@ -479,15 +480,11 @@ export function ChatScreen(
             value={draft}
             placeholder={t("chat.inputPlaceholder")}
             aria-describedby={hintId}
-            {...(slashEnabled
-              ? {
-                "aria-autocomplete": "list" as const,
-                "aria-controls": listOpen ? listId : undefined,
-                "aria-activedescendant": listOpen ? slashOptionId(listId, activeIdx) : undefined,
-              }
-              : {})}
+            aria-autocomplete="list"
+            aria-controls={listOpen ? listId : undefined}
+            aria-activedescendant={listOpen ? slashOptionId(listId, activeIdx) : undefined}
             onChange={(e) => {
-              if (slashEnabled && draft === "" && e.target.value.startsWith("/")) void refreshSkills();
+              if (draft === "" && e.target.value.startsWith("/")) void refreshSkills();
               setDismissed(null);
               setSkillsError(false);
               if (failedText.current !== null && failedText.current !== e.target.value.trim()) failedText.current = null;
@@ -498,7 +495,7 @@ export function ChatScreen(
             onSelect={(e) => setCursor(e.currentTarget.selectionStart ?? 0)}
             onKeyDown={onKeyDown}
             onPaste={(e) => {
-              const pasted = slashEnabled ? Array.from(e.clipboardData?.files ?? []) : [];
+              const pasted = attachEnabled ? Array.from(e.clipboardData?.files ?? []) : [];
               if (pasted.length === 0) return; // plain text pastes as usual
               e.preventDefault();
               void addFiles(pasted);
@@ -530,7 +527,7 @@ export function ChatScreen(
                 className="icon-btn icon-send"
                 aria-label={t("chat.send")}
                 title={t("chat.send")}
-                disabled={draft.trim() === "" && !(slashEnabled && files.length > 0)}
+                disabled={draft.trim() === "" && !(attachEnabled && files.length > 0)}
               >
                 <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" /></svg>
               </button>
@@ -551,7 +548,7 @@ export function ChatScreen(
           />
         )}
         </div>
-        <p id={hintId} className="chat-hint">{slashEnabled ? t("chat.hint") : t("chat.hintNoSkill")}</p>
+        <p id={hintId} className="chat-hint">{t("chat.hint")}</p>
       </div>
     </section>
   );

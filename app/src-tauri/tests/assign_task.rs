@@ -10,7 +10,7 @@ use hermes_companion_lib::agent::approval::Approvals;
 use hermes_companion_lib::agent::{run_agent, tools, AgentEnv, AgentEvent, AgentSink, ProposalSink, RunKind, RunParams};
 use hermes_companion_lib::anthropic::AnthropicConfig;
 use hermes_companion_lib::commands::settings::add_workspace;
-use hermes_companion_lib::commands::tasks::{archive_task, assign_tasks, check_assign, stop_task, TASK_BACKEND_CLI};
+use hermes_companion_lib::commands::tasks::{archive_task, assign_tasks, check_assign, stop_task};
 use hermes_companion_lib::error::CmdResult;
 use hermes_companion_lib::model::*;
 use hermes_companion_lib::settings::default_settings;
@@ -207,7 +207,7 @@ impl Fix {
 // ------------------------------------------------------------------ availability
 
 #[test]
-fn only_an_interactive_api_chat_has_the_tool() {
+fn only_an_interactive_chat_has_the_tool() {
     let s = default_settings();
     let offered = |kind, s: &AppSettings| tools::tool_schemas(kind, s).iter().any(|t| t["name"] == "assign_task");
     assert!(offered(RunKind::Interactive, &s));
@@ -216,7 +216,7 @@ fn only_an_interactive_api_chat_has_the_tool() {
     }
     let mut cli = s.clone();
     cli.backend = Backend::ClaudeCode;
-    assert!(!offered(RunKind::Interactive, &cli));
+    assert!(offered(RunKind::Interactive, &cli));
 }
 
 #[tokio::test]
@@ -387,8 +387,7 @@ fn creation_checks_again_with_the_current_settings() {
     assert_eq!(assign_tasks(&f.st, &source(), &six).unwrap_err().code, ErrorCode::ELimit);
     assert!(assign_tasks(&f.st, &source(), &[input(json!({})), input(json!({"workspace": "/etc"}))]).is_err());
     f.st.settings.write().unwrap().backend = Backend::ClaudeCode;
-    assert_eq!(assign_tasks(&f.st, &source(), &six[..1]).unwrap_err().detail.as_deref(), Some(TASK_BACKEND_CLI));
-    assert!(f.tasks().is_empty());
+    assert!(assign_tasks(&f.st, &source(), &six[..1]).is_ok(), "the CLI backend runs tasks too");
 }
 
 /// An id in the input must not turn the call into an edit of the user's draft.

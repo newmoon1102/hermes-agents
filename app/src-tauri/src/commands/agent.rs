@@ -235,7 +235,7 @@ pub fn start_run(app: &AppHandle, kind: RunKind, req: AgentSendRequest) -> CmdRe
 
 /// Claude Code CLI path: no API key, no approvals registry use; same run registry and `agent:*` events.
 fn start_cli_run(app: &AppHandle, kind: RunKind, req: AgentSendRequest, settings: AppSettings) -> CmdResult<AgentStarted> {
-    use crate::cli::{run_cli_recorded, CliEnv};
+    use crate::cli::{run_cli_skill, CliEnv};
     let state = app.state::<AppState>();
     // The CLI picks its own default model; only an explicit request model is forwarded.
     let model = req.model.clone().filter(|m| !m.trim().is_empty());
@@ -258,6 +258,10 @@ fn start_cli_run(app: &AppHandle, kind: RunKind, req: AgentSendRequest, settings
     }
     let sink: Arc<dyn AgentSink> = Arc::new(TauriSink { app: app.clone(), run_id: run_id.clone() });
     let approvals = Arc::new(Approvals::new());
+    let skill = req.skill.clone().map(|s| s.trim().to_string()).filter(|s| !s.is_empty() && kind == RunKind::Interactive);
+    if let Some(name) = &skill {
+        crate::agent::check_invoked_skill(state.skills.as_ref(), name)?;
+    }
     let text = req.text;
     let (gate_tx, gate_rx) = tokio::sync::oneshot::channel::<()>();
     let task = {
@@ -265,8 +269,8 @@ fn start_cli_run(app: &AppHandle, kind: RunKind, req: AgentSendRequest, settings
         tauri::async_runtime::spawn(async move {
             let _ = gate_rx.await;
             let st = app2.state::<AppState>();
-            let env = CliEnv::of(&st);
-            let _ = run_cli_recorded(&env, &settings, kind, &session2, &text, model.as_deref(), sink2.as_ref(), &approvals2).await;
+            let env = CliEnv { proposals: Arc::new(InboxSink(app2.clone())), ..CliEnv::of(&st) };
+            let _ = run_cli_skill(&env, &settings, kind, &session2, &text, skill.as_deref(), model.as_deref(), sink2.as_ref(), &approvals2).await;
             st.runs.lock().unwrap_or_else(|p| p.into_inner()).remove(&run_id2);
         })
     };

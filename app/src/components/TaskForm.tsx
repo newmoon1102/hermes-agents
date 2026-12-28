@@ -234,15 +234,14 @@ export function TaskForm({ initial, settings, onSettings, run, onDone, onCancel 
             <div className="field">
               <label htmlFor={`${uid}-skill`}>{t("tasks.form.skill")}</label>
               <select
-                id={`${uid}-skill`} value={cli ? "" : d.skill} disabled={cli} aria-describedby={cli ? `${uid}-skill-hint` : undefined}
+                id={`${uid}-skill`} value={d.skill}
                 onChange={(e) => set({ skill: e.target.value })}
               >
                 <option value="">{t("tasks.form.noSkill")}</option>
                 {d.skill !== "" && !skillNames.includes(d.skill) && <option value={d.skill}>{d.skill}</option>}
                 {skillNames.map((n) => <option key={n} value={n}>{n}</option>)}
               </select>
-              {cli && <p id={`${uid}-skill-hint`} className="muted tform-hint">{t("tasks.form.skillCli")}</p>}
-              {!cli && skills.status === "error" && <p className="field-error" role="alert">{t("tasks.form.skillsFailed")}</p>}
+              {skills.status === "error" && <p className="field-error" role="alert">{t("tasks.form.skillsFailed")}</p>}
             </div>
           </div>
           {d.model === OTHER_MODEL && field("customModel", "composer.customModel", (p) => (

@@ -302,7 +302,6 @@ export const vi = {
   "chat.done": "Hoàn tất",
   "chat.runFailed": "Lượt chạy gặp lỗi",
   "chat.hint": "Enter để gửi · Shift+Enter xuống dòng · / để chọn skill",
-  "chat.hintNoSkill": "Enter để gửi · Shift+Enter xuống dòng",
   "chat.latest": "↓ Mới nhất",
   "chat.welcome": "Xin chào! Hôm nay bạn muốn agent giúp gì?",
   "checkpoint.button": "↩ Quay lại ({n})",
@@ -633,7 +632,7 @@ export const vi = {
   "tasks.notice.assigned": "Đã giao việc.",
   "tasks.notice.archived": "Đã lưu trữ “{title}”.",
   "tasks.cliNotice":
-    "Đang dùng Claude Code CLI: mọi lần sửa file và chạy lệnh của việc đều chờ bạn duyệt. Không chạy lệnh khi lệnh shell tắt hoặc đang bật sandbox. Không dùng kỹ năng của ứng dụng. Giới hạn số vòng và token không áp dụng, chỉ giới hạn thời gian có hiệu lực.",
+    "Đang dùng Claude Code CLI: mọi lần sửa file và chạy lệnh của việc đều chờ bạn duyệt. Không chạy lệnh khi lệnh shell tắt hoặc đang bật sandbox. Giới hạn số vòng và token không áp dụng, chỉ giới hạn thời gian có hiệu lực.",
   "tasks.error.cliNoShell":
     "Claude Code CLI không chạy được lệnh shell khi lệnh shell đang tắt hoặc đang bật sandbox. Hãy giao việc ở mức quyền khác, hoặc đổi cài đặt.",
   "tasks.reason.cliAuth":
@@ -751,7 +750,6 @@ export const vi = {
   "tasks.form.tokens": "Ngân sách token",
   "tasks.form.range": "Từ {min} đến {max}.",
   "tasks.form.limitCli": "Không áp dụng cho Claude Code CLI.",
-  "tasks.form.skillCli": "Việc chạy bằng Claude Code CLI không dùng kỹ năng của ứng dụng.",
   "tasks.form.cliModel": "Mặc định của Claude Code CLI",
   "tasks.form.scope": "Việc chỉ thấy thư mục {folder}. Mọi thao tác ghi đều vào Nhật ký.",
   "tasks.form.saveDraft": "Lưu nháp",

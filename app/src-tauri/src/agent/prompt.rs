@@ -250,7 +250,7 @@ pub(crate) fn memory_section(settings: &AppSettings, memory: &dyn MemoryStore, k
     out
 }
 
-fn skills_section(skills: &dyn SkillStore) -> String {
+pub(crate) fn skills_section(skills: &dyn SkillStore) -> String {
     let mut out = String::new();
     if let Ok(list) = skills.list() {
         if !list.is_empty() {

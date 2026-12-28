@@ -24,6 +24,7 @@ pub fn app_note(bash: bool) -> String {
 
 const STDERR_CAP: usize = 4000;
 /// One stdout line is capped at this many bytes; the rest of an oversized line is dropped.
+use super::athena;
 use super::gate::{Gate, Screen};
 use serde_json::{json, Value};
 
@@ -191,6 +192,7 @@ impl Control {
     }
 
     fn running(&mut self, id: &str, name: &str, input: &Value, sink: &dyn AgentSink) {
+        let name = athena::shown(name);
         if name == "Bash" {
             self.commands.insert(id.to_string());
         }
@@ -199,7 +201,7 @@ impl Control {
 
     fn deny_event(&mut self, id: &str, name: &str, input: &Value, why: &str, sink: &dyn AgentSink) {
         self.denied.insert(id.to_string());
-        sink.emit(tool_event(id, name, ToolPhase::Denied, input, Some(why)));
+        sink.emit(tool_event(id, athena::shown(name), ToolPhase::Denied, input, Some(why)));
     }
 
     async fn answer(&mut self, v: &Value, gate: &Gate<'_>, sink: &dyn AgentSink) {
@@ -210,7 +212,7 @@ impl Control {
                 let input = &r["input"]["tool_input"];
                 let name = r["input"]["tool_name"].as_str().unwrap_or("");
                 let id = r["tool_use_id"].as_str().or_else(|| r["input"]["tool_use_id"].as_str()).unwrap_or("");
-                match gate.screen(name, input) {
+                match gate.screen(id, name, input) {
                     Screen::Allow => {
                         self.running(id, name, input, sink);
                         self.hook(&request_id, "allow", "");
@@ -227,7 +229,7 @@ impl Control {
                 let input = &r["input"];
                 let name = r["tool_name"].as_str().unwrap_or("");
                 let id = r["tool_use_id"].as_str().unwrap_or(&request_id).to_string();
-                let verdict = match gate.screen(name, input) {
+                let verdict = match gate.screen(&id, name, input) {
                     Screen::Allow => Ok(()),
                     Screen::Ask => gate.approve(&id, name, input, sink).await,
                     Screen::Deny(why) => Err(why),
@@ -242,6 +244,22 @@ impl Control {
                         self.reply(&request_id, json!({"behavior":"deny","message":why}));
                     }
                 }
+            }
+            "mcp_message" if r["server_name"] == athena::SERVER => {
+                let m = &r["message"];
+                let params = &m["params"];
+                let result = match m["method"].as_str().unwrap_or("") {
+                    "initialize" => json!({"protocolVersion": params["protocolVersion"], "capabilities": {"tools": {}},
+                        "serverInfo": {"name": athena::SERVER, "version": env!("CARGO_PKG_VERSION")}}),
+                    "tools/list" => json!({"tools": gate.tool_list()}),
+                    "tools/call" => {
+                        let id = params["_meta"]["claudecode/toolUseId"].as_str().unwrap_or("");
+                        let (text, is_error) = gate.call(id, params["name"].as_str().unwrap_or(""), sink).await;
+                        json!({"content": [{"type": "text", "text": text}], "isError": is_error})
+                    }
+                    _ => json!({}),
+                };
+                self.reply(&request_id, json!({"mcp_response": {"jsonrpc": "2.0", "id": m.get("id").cloned().unwrap_or(json!(0)), "result": result}}));
             }
             _ => self.send(json!({"type":"control_response","response":{"subtype":"error","request_id":request_id,"error":"not supported"}})),
         }
@@ -265,7 +283,8 @@ impl Control {
 
     /// Tool events of the stream: a call is only "running" once the gate let it, and a refused one stays refused.
     fn adjust(&mut self, mut ev: AgentEvent) -> Option<AgentEvent> {
-        if let AgentEvent::Tool { call_id, phase, .. } = &mut ev {
+        if let AgentEvent::Tool { call_id, name, phase, .. } = &mut ev {
+            *name = athena::shown(name).to_string();
             match phase {
                 ToolPhase::Running => *phase = ToolPhase::Requested,
                 ToolPhase::Done | ToolPhase::Error => {
@@ -553,7 +572,7 @@ pub async fn run_cli(run: &CliRun<'_>, sink: &dyn AgentSink) -> CliOutcome {
     }
     // The hook comes first: the prompt is sent only once the CLI has accepted it, so no tool can run unseen.
     let mut session = Control::new(tx);
-    session.send(json!({"type":"control_request","request_id":INIT_ID,"request":{"subtype":"initialize",
+    session.send(json!({"type":"control_request","request_id":INIT_ID,"request":{"subtype":"initialize", "sdkMcpServers":[athena::SERVER],
         "hooks":{"PreToolUse":[{"matcher":null,"hookCallbackIds":["athena"]}]}}}));
     let stderr_buf = Arc::new(Mutex::new(String::new()));
     let stderr_task = child.stderr.take().map(|mut se| {

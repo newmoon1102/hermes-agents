@@ -5,7 +5,7 @@ mod common;
 
 use common::{cli_env, fixed_clock, CollectSink};
 use hermes_companion_lib::agent::approval::Approvals;
-use hermes_companion_lib::agent::{checkpoint, AgentEvent, RunKind};
+use hermes_companion_lib::agent::{checkpoint, AgentEvent, MemoryStore, RunKind, SessionStore};
 use hermes_companion_lib::tasks::model::TaskPermission;
 use hermes_companion_lib::cli::{run_cli_recorded, CliEnv};
 use hermes_companion_lib::model::*;
@@ -35,7 +35,7 @@ fn fx(calls: &[(&str, serde_json::Value)]) -> Fx {
         std::fs::create_dir_all(d).unwrap();
     }
     let work = std::fs::canonicalize(work).unwrap();
-    let mut body = String::from("cat > /dev/null\nprintf '%s\\n' \"$@\" > \"$OUT/argv\"\n");
+    let mut body = String::from("cat > \"$OUT/stdin\"\nprintf '%s\\n' \"$@\" > \"$OUT/argv\"\n");
     for (n, (tool, input)) in calls.iter().enumerate() {
         let input: serde_json::Value = serde_json::from_str(&input.to_string().replace("$WORK", &work.display().to_string())).unwrap();
         let hook = serde_json::json!({"type":"control_request","request_id":format!("h{n}"),"request":{"subtype":"hook_callback","tool_use_id":format!("t{n}"),"input":{"tool_name":tool,"tool_input":input}}});
@@ -46,6 +46,12 @@ fn fx(calls: &[(&str, serde_json::Value)]) -> Fx {
         body.push_str(&format!(
             "cat \"$OUT/req.{n}\"\nIFS= read -r a <&3\nprintf '%s' \"$a\" > \"$OUT/reply.{n}.hook\"\ncase \"$a\" in *'\"permissionDecision\":\"ask\"'*)\n  cat \"$OUT/ask.{n}\"\n  IFS= read -r b <&3\n  printf '%s' \"$b\" > \"$OUT/reply.{n}.ask\";;\nesac\n"
         ));
+        if tool.starts_with("mcp__athena__") {
+            // The CLI calls the tool; the fake does so even after a refusal, as a faulty one could.
+            let call = serde_json::json!({"type":"control_request","request_id":format!("m{n}"),"request":{"subtype":"mcp_message","server_name":"athena","message":{"jsonrpc":"2.0","id":n,"method":"tools/call","params":{"name":tool.trim_start_matches("mcp__athena__"),"arguments":input,"_meta":{"claudecode/toolUseId":format!("t{n}")}}}}});
+            std::fs::write(out.join(format!("mcp.{n}")), format!("{call}\n")).unwrap();
+            body.push_str(&format!("cat \"$OUT/mcp.{n}\"\nIFS= read -r c <&3\nprintf '%s' \"$c\" > \"$OUT/reply.{n}.mcp\"\n"));
+        }
     }
     body.push_str("echo '{\"type\":\"result\",\"is_error\":false,\"result\":\"ok\"}'\n");
     let claude = tmp.path().join("claude");
@@ -212,4 +218,103 @@ async fn an_old_cli_is_refused_with_advice() {
     std::fs::write(&f.settings.cli_path, "#!/bin/sh\necho \"error: unknown option '--permission-prompt-tool'\" >&2\nexit 1\n").unwrap();
     let events = f.run(RunKind::Interactive, &[]).await;
     assert!(events.iter().any(|e| matches!(e, AgentEvent::Error(x) if x.message.contains("claude update"))), "{events:?}");
+}
+
+/// The tools/list answer, asked the way the CLI does.
+async fn listed(mode: CliMode) -> String {
+    let mut f = fx(&[]);
+    f.settings.cli_mode = mode;
+    let script = std::fs::read_to_string(&f.settings.cli_path).unwrap();
+    let ask = r#"echo '{"type":"control_request","request_id":"l","request":{"subtype":"mcp_message","server_name":"athena","message":{"jsonrpc":"2.0","id":1,"method":"tools/list"}}}'
+IFS= read -r c <&3
+printf '%s' "$c" > "$OUT/list"
+"#;
+    std::fs::write(&f.settings.cli_path, script.replace("echo '{\"type\":\"result\"", &format!("{ask}echo '{{\"type\":\"result\""))).unwrap();
+    f.run(RunKind::Interactive, &[]).await;
+    std::fs::read_to_string(f.out.join("list")).unwrap()
+}
+
+#[tokio::test]
+async fn the_app_tools_are_listed_and_file_changes_only_when_editing() {
+    let edit = listed(CliMode::AcceptEdits).await;
+    for name in ["memory_suggest", "chat_search", "doc_read", "doc_edit", "sheet_edit", "skill_view", "ask_user", "assign_task", "todo_write"] {
+        assert!(edit.contains(&format!("\"name\":\"{name}\"")), "{name}: {edit}");
+    }
+    for name in ["read_file", "write_file", "run_command", "web_fetch", "run_agents", "git_commit"] {
+        assert!(!edit.contains(&format!("\"name\":\"{name}\"")), "{name}");
+    }
+    let read = listed(CliMode::ReadOnly).await;
+    assert!(read.contains("\"name\":\"doc_read\"") && !read.contains("\"name\":\"doc_edit\""), "{read}");
+}
+
+#[tokio::test]
+async fn an_app_tool_runs_only_after_its_card_is_allowed() {
+    let note = serde_json::json!({"target": "memory", "text": "tra loi bang tieng Viet"});
+    let f = fx(&[("mcp__athena__memory_add", note.clone())]);
+    let events = f.run(RunKind::Interactive, &[ApprovalDecision::Deny]).await;
+    assert_eq!(cards(&events)[0].0, "memory_add");
+    assert!(f.reply(0, "mcp").contains("did not approve"), "{}", f.reply(0, "mcp"));
+    assert!(f.env.memory.notes().unwrap().is_empty());
+
+    let f = fx(&[("mcp__athena__memory_add", note)]);
+    let events = f.run(RunKind::Interactive, &[ApprovalDecision::Once]).await;
+    assert!(f.reply(0, "mcp").contains("\"isError\":false"), "{}", f.reply(0, "mcp"));
+    assert_eq!(f.env.memory.notes().unwrap().len(), 1);
+    // The person sees the app's own name, not the protocol's.
+    assert!(events.iter().any(|e| matches!(e, AgentEvent::Tool { name, phase: ToolPhase::Running, .. } if name == "memory_add")), "{events:?}");
+}
+
+#[tokio::test]
+async fn todo_list_and_a_question_work_without_cards() {
+    let f = fx(&[
+        ("mcp__athena__todo_write", serde_json::json!({"todos": [{"content": "doc bao cao", "status": "in_progress"}]})),
+        ("mcp__athena__ask_user", serde_json::json!({"question": "Thang nao?"})),
+    ]);
+    let sink = Arc::new(CollectSink::default());
+    let approvals = Arc::new(Approvals::new());
+    let (s2, a2) = (sink.clone(), approvals.clone());
+    let answer = tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            let id = s2.events.lock().unwrap().iter().find_map(|e| if let AgentEvent::Question { call_id, .. } = e { Some(call_id.clone()) } else { None });
+            if let Some(id) = id {
+                if a2.answers.answer(&id, "thang 3") {
+                    break;
+                }
+            }
+        }
+    });
+    let run = run_cli_recorded(&f.env, &f.settings, RunKind::Interactive, SID, "go", None, sink.as_ref(), &approvals);
+    tokio::time::timeout(Duration::from_secs(30), run).await.expect("the run ended");
+    answer.abort();
+    assert!(f.reply(1, "mcp").contains("User answered: thang 3"), "{}", f.reply(1, "mcp"));
+    assert!(cards(&sink.events.lock().unwrap()).is_empty());
+    assert_eq!(f.env.sessions.load_todos(SID).unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_word_file_is_changed_after_the_card_and_saved_for_rewind() {
+    use std::io::Write as _;
+    let f = fx(&[("mcp__athena__doc_edit", serde_json::json!({"path": "a.docx", "edits": [{"old": "cu", "new": "moi"}]}))]);
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    zip.start_file("word/document.xml", zip::write::SimpleFileOptions::default()).unwrap();
+    zip.write_all(br#"<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>ban cu</w:t></w:r></w:p></w:body></w:document>"#).unwrap();
+    std::fs::write(f.work.join("a.docx"), zip.finish().unwrap().into_inner()).unwrap();
+    let before = std::fs::read(f.work.join("a.docx")).unwrap();
+    let events = f.run(RunKind::Interactive, &[ApprovalDecision::Once]).await;
+    assert_eq!(cards(&events)[0].0, "doc_edit");
+    assert!(f.reply(0, "mcp").contains("\"isError\":false"), "{}", f.reply(0, "mcp"));
+    assert_ne!(std::fs::read(f.work.join("a.docx")).unwrap(), before);
+    assert_eq!(checkpoint::list(&f.home, SID).len(), 1);
+}
+
+#[tokio::test]
+async fn a_picked_skill_goes_to_the_cli_but_not_into_the_saved_chat() {
+    use hermes_companion_lib::agent::SkillStore;
+    let f = fx(&[]);
+    f.env.skills.save("review", "checks a report", "BUOC-RIENG: doc so lieu truoc").unwrap();
+    let sink = CollectSink::default();
+    hermes_companion_lib::cli::run_cli_skill(&f.env, &f.settings, RunKind::Interactive, SID, "xem bao cao", Some("review"), None, &sink, &Approvals::new()).await;
+    assert!(std::fs::read_to_string(f.out.join("stdin")).unwrap().contains("BUOC-RIENG"));
+    assert!(!serde_json::to_string(&f.env.sessions.get(SID).unwrap().unwrap().messages).unwrap().contains("BUOC-RIENG"));
 }

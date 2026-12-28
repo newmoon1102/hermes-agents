@@ -384,11 +384,13 @@ async fn memory_notes_reach_the_cli_in_a_file_and_the_used_ones_are_counted() {
     let at = args.iter().position(|a| a == "--append-system-prompt-file").expect("file flag");
     let text = std::fs::read_to_string(&args[at + 1]).unwrap();
     assert!(text.starts_with("You are running inside Athena") && text.contains("cargo test offline") && text.contains("[[memory:"));
-    assert!(!text.contains("memory_search"));
+    assert!(text.contains("mcp__athena__<name>") && text.contains("memory_search"));
     assert_eq!(f.env.memory.usage().unwrap().get(&reference), Some(&1));
     // With memory off the run is as before.
     let mut off = f.settings.clone();
     off.inject_memory = false;
     run_cli_recorded(&f.env, &off, RunKind::Interactive, "0b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8", "hi", None, &sink, &Default::default()).await;
-    assert!(argv(&f, 1).iter().any(|a| a == "--append-system-prompt"));
+    let args = argv(&f, 1);
+    let at = args.iter().position(|a| a == "--append-system-prompt-file").expect("the app's tools are still described");
+    assert!(!std::fs::read_to_string(&args[at + 1]).unwrap().contains("cargo test offline"));
 }

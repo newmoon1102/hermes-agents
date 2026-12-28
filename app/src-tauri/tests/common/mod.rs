@@ -174,6 +174,7 @@ pub fn cli_env(home: &std::path::Path, audit: &std::path::Path, clock: hermes_co
         memory: Arc::new(FileMemoryStore::new(home.to_path_buf(), clock.clone())),
         skills: Arc::new(FileSkillStore::new(home.to_path_buf(), clock.clone())),
         session_allow: Default::default(),
+        proposals: Arc::new(hermes_companion_lib::agent::NoProposals),
         agent_home: home.to_path_buf(),
         protected: vec![home.to_path_buf(), audit.to_path_buf()],
         clock,
