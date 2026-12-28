@@ -68,6 +68,7 @@ export const skillSave = (name: string, description: string, body: string): Prom
   invoke<SkillDoc>("skill_save", { name, description, body });
 export const skillFiles = (name: string) => invoke<SkillFile[]>("skill_files", { name });
 export const skillFile = (name: string, path: string) => invoke<string>("skill_file", { name, path });
+export const skillFileSave = (name: string, path: string, content: string) => invoke<void>("skill_file_save", { name, path, content });
 /** Opens the save dialog; null when the user cancels. */
 export const skillExport = (name: string) => invoke<SkillExportReport | null>("skill_export", { name });
 export const skillImport = (fileName: string, dataBase64: string, overwrite: boolean, dryRun: boolean): Promise<SkillImportReport> =>

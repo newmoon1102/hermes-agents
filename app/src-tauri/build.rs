@@ -47,6 +47,7 @@ fn main() {
             "skill_export",
             "skill_files",
             "skill_file",
+            "skill_file_save",
             "schedules_list",
             "schedule_save",
             "schedule_run_now",

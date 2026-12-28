@@ -1,6 +1,6 @@
 /** The file tree of one skill and the pane that shows the picked file, with the skill's actions. */
 import { useState } from "react";
-import { skillArchive, skillExport, skillFile } from "../api/commands";
+import { skillArchive, skillExport, skillFile, skillFileSave } from "../api/commands";
 import type { CommandError, SkillExportReport, SkillFile, SkillInfo } from "../api/types";
 import { useLoad } from "../hooks/useLoad";
 import { t, toCommandError } from "../i18n/vi";
@@ -95,15 +95,53 @@ export function SkillTree({ skill, files, current, onPick }: { skill: string; fi
   return <div className="skill-tree" role="group" aria-label={t("skills.tree", { n: skill })}>{level(toTree(files), "", 0)}</div>;
 }
 
-function FileText({ skill, path }: { skill: string; path: string }) {
+/** The path bar and content of one file. A text file other than `SKILL.md` (which has its own form) can be edited. */
+function FileView({ skill, path, size, onSaved }: { skill: string; path: string; size: number | undefined; onSaved: () => void }) {
   const load = useLoad(() => skillFile(skill, path), []);
-  if (load.status === "error") {
-    if (load.error.code === "E_PARSE") return <p className="muted skill-noview">{t("skills.binary")}</p>;
-    if (load.error.code === "E_LIMIT") return <p className="muted skill-noview">{t("skills.tooBig")}</p>;
-    return <ErrorPanel error={load.error} onRetry={load.reload} />;
-  }
-  if (load.data === null) return <Loading />;
-  return <pre className="skill-source">{load.data}</pre>;
+  const [draft, setDraft] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<CommandError | null>(null);
+  const editable = path !== "SKILL.md";
+  const save = async () => {
+    if (draft === null) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await skillFileSave(skill, path, draft);
+      onSaved();
+    } catch (e) {
+      setError(toCommandError(e));
+      setBusy(false);
+    }
+  };
+  const text = load.status === "error" ? null : load.data;
+  const readOnly = load.status === "error" && (load.error.code === "E_PARSE" || load.error.code === "E_LIMIT");
+
+  return (
+    <>
+      <div className="skill-pathbar">
+        <code>{skill}/{path}</code>
+        <span>{size === undefined ? "" : formatSize(size)}{readOnly ? ` · ${t("skills.readOnly")}` : ""}</span>
+        {editable && text !== null && draft === null && (
+          <button type="button" className="btn skill-btn" onClick={() => setDraft(text)}><Icon name="edit" />{t("skills.editFile")}</button>
+        )}
+        {draft !== null && (
+          <span className="skill-actions">
+            <button type="button" className="btn" disabled={busy} onClick={() => { setDraft(null); setError(null); }}>{t("skills.cancelEdit")}</button>
+            <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void save()}>{t("skills.saveFile")}</button>
+          </span>
+        )}
+      </div>
+      {error && <ErrorPanel error={error} />}
+      {draft !== null ? (
+        <textarea className="skill-file-edit" aria-label={t("skills.fileContent", { p: path })} spellCheck={false} value={draft} onChange={(e) => setDraft(e.target.value)} />
+      ) : load.status === "error" ? (
+        load.error.code === "E_PARSE" ? <p className="muted skill-noview">{t("skills.binary")}</p>
+          : load.error.code === "E_LIMIT" ? <p className="muted skill-noview">{t("skills.tooBig")}</p>
+          : <ErrorPanel error={load.error} onRetry={load.reload} />
+      ) : text === null ? <Loading /> : <pre className="skill-source">{text}</pre>}
+    </>
+  );
 }
 
 interface DetailProps {
@@ -116,10 +154,11 @@ interface DetailProps {
   version: number;
   flash: string | null;
   onEdit: () => void;
+  onFileSaved: () => void;
   onDeleted: (name: string) => void;
 }
 
-export function SkillDetail({ name, info, files, filesError, file, version, flash, onEdit, onDeleted }: DetailProps) {
+export function SkillDetail({ name, info, files, filesError, file, version, flash, onEdit, onFileSaved, onDeleted }: DetailProps) {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [more, setMore] = useState(false);
@@ -179,11 +218,7 @@ export function SkillDetail({ name, info, files, filesError, file, version, flas
         </div>
       )}
       {filesError && <ErrorPanel error={filesError} />}
-      <div className="skill-pathbar">
-        <code>{name}/{file}</code>
-        <span>{entry ? formatSize(entry.sizeBytes) : ""}{file === "SKILL.md" ? "" : ` · ${t("skills.readOnly")}`}</span>
-      </div>
-      <FileText key={`${file}#${version}`} skill={name} path={file} />
+      <FileView key={`${file}#${version}`} skill={name} path={file} size={entry?.sizeBytes} onSaved={onFileSaved} />
     </div>
   );
 }

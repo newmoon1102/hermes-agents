@@ -104,3 +104,26 @@ fn the_file_list_leads_with_skill_md_and_every_entry_can_be_read() {
     assert!(s.view_file("x", "assets/logo.bin").is_err());
     assert!(s.file_list("none").is_err());
 }
+
+#[test]
+fn a_supporting_file_is_saved_with_a_backup_and_its_line_endings() {
+    let tmp = tempfile::tempdir().unwrap();
+    put(tmp.path(), "x/SKILL.md", b"---\ndescription: d\n---\nt\n");
+    put(tmp.path(), "x/scripts/run.bat", b"echo one\r\necho two\r\n");
+    put(tmp.path(), "x/logo.bin", &[0, 159]);
+    let s = store(tmp.path());
+    let (path, text) = s.save_file("x", "scripts/run.bat", "echo 1\necho 2\n").unwrap();
+    assert_eq!(text, "echo 1\r\necho 2\r\n");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+    let backups: Vec<_> = std::fs::read_dir(tmp.path().join("skills/x/scripts")).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("run.bat.bak")).collect();
+    assert_eq!(backups.len(), 1);
+    assert_eq!(std::fs::read(backups[0].path()).unwrap(), b"echo one\r\necho two\r\n");
+    // The copy is not part of the skill, and only listed text files can be written.
+    assert_eq!(s.supporting_files("x").unwrap(), ["logo.bin", "scripts/run.bat"]);
+    let backup = format!("scripts/{}", backups[0].file_name().to_string_lossy());
+    for refused in ["SKILL.md", "new.txt", "../x/SKILL.md", "logo.bin", backup.as_str()] {
+        assert!(s.save_file("x", refused, "y").is_err(), "{refused}");
+    }
+    assert!(!tmp.path().join("skills/x/new.txt").exists());
+    assert!(s.save_file("x", "scripts/run.bat", &"a".repeat(200 * 1024 + 1)).is_err());
+}

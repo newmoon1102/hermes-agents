@@ -669,6 +669,33 @@ impl FileSkillStore {
             .collect())
     }
 
+    /// New text for a supporting file that is already there and is text (`SKILL.md` is saved by `save_doc`). The
+    /// previous version is kept as a `.bak` copy; a file with CRLF line endings keeps them. Returns the file's path
+    /// and the text as written.
+    pub fn save_file(&self, name: &str, file: &str, content: &str) -> CmdResult<(PathBuf, String)> {
+        // Only what the file tree lists: no new files, no links, no backup copies.
+        if !self.supporting_files(name)?.iter().any(|f| f == file) {
+            return Err(err(ErrorCode::ENotFound, format!("'{file}' is not an editable file of skill '{name}'")));
+        }
+        let _g = self.lock.lock().unwrap_or_else(|p| p.into_inner());
+        let old = self.view_file(name, file)?;
+        let text = if old.contains("\r\n") { content.replace("\r\n", "\n").replace('\n', "\r\n") } else { content.to_string() };
+        if text.contains('\0') {
+            return Err(err(ErrorCode::EParse, "the text holds a NUL character"));
+        }
+        if text.len() as u64 > VIEW_FILE_MAX_BYTES {
+            return Err(err(ErrorCode::ELimit, format!("'{file}' would be {} bytes; the limit is {VIEW_FILE_MAX_BYTES}", text.len())));
+        }
+        let path = self.skill_dir(name)?.join(file);
+        if text != old {
+            // Written through a new file, which would otherwise lose an executable bit.
+            let permissions = std::fs::metadata(&path).map_err(|e| CommandError::io("read skill file", &e))?.permissions();
+            write_file(&path, text.as_bytes(), true, &self.clock)?;
+            std::fs::set_permissions(&path, permissions).map_err(|e| CommandError::io("set file permissions", &e))?;
+        }
+        Ok((path, text))
+    }
+
     /// Text of one supporting file: relative path validated, no symlink on the way, inside the skill folder,
     /// UTF-8 text only, at most `VIEW_FILE_MAX_BYTES`.
     pub fn view_file(&self, name: &str, file: &str) -> CmdResult<String> {
