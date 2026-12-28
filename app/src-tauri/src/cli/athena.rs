@@ -41,6 +41,12 @@ pub fn tool_list(kind: RunKind, settings: &AppSettings, may_write: bool) -> Vec<
         .collect()
 }
 
+/// The person watches this list in the app, and it shows only what was last written.
+const TODO_GUIDANCE: &str = " For a task of 3 or more steps, show your plan with todo_write first, keep one item \
+in_progress, and call todo_write again as soon as a step is done. Always bring the list up to date before your final \
+answer: never say the work is finished while the list shows otherwise. If you stop to wait for the user, leave that \
+step in_progress and say you are waiting.";
+
 /// The part of the system prompt about these tools, with the skill list.
 pub fn note(kind: RunKind, settings: &AppSettings, may_write: bool, skills: &FileSkillStore) -> String {
     let names: Vec<String> = tool_list(kind, settings, may_write).iter().filter_map(|t| t["name"].as_str().map(str::to_string)).collect();
@@ -51,9 +57,12 @@ pub fn note(kind: RunKind, settings: &AppSettings, may_write: bool, skills: &Fil
     let mut out = format!(
         "\n\n## Athena tools\nThe app's own tools are named {PREFIX}<name>: {}. Word, Excel and PDF files are read \
          with doc_outline, doc_read, doc_search and sheet_query and changed with doc_edit and sheet_edit, not with \
-         Read, Edit or Bash. Use todo_write to show your plan in the app.",
+         Read, Edit or Bash.",
         names.join(", ")
     );
+    if has("todo_write") {
+        out.push_str(TODO_GUIDANCE);
+    }
     if has("memory_suggest") {
         out.push_str(" When the user corrects you or states a preference, queue it with memory_suggest; chat_search finds what was said in earlier chats.");
     }
