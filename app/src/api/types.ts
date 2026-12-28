@@ -187,7 +187,7 @@ export interface ScheduleRun { file: string; startedAt: string; sizeBytes: numbe
 
 // ---- Background tasks ----
 export type TaskStatus = "draft" | "queued" | "running" | "waiting" | "done" | "failed" | "stopped" | "interrupted";
-export type TaskPermission = "read_only" | "edit" | "edit_and_run";
+export type TaskPermission = "read_only" | "edit" | "edit_and_run" | "run_ask_once" | "run_auto";
 export interface TaskLimits {
   maxRounds: number;   // default 25, 1..=100
   maxMinutes: number;  // default 120, 1..=480

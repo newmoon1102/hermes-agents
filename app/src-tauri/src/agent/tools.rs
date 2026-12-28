@@ -223,7 +223,7 @@ pub fn tool_available_with(kind: RunKind, settings: &AppSettings, brave: bool, n
         },
         RunKind::Task(permission) => match name {
             "ask_user" | "propose_change" => true,
-            "run_command" => permission == TaskPermission::EditAndRun && settings.shell_enabled,
+            "run_command" => permission.runs_commands() && settings.shell_enabled,
             n => READ_ONLY.contains(&n) || (permission != TaskPermission::ReadOnly && (FILE_WRITE.contains(&n) || GIT_WRITE.contains(&n))),
         },
     }
@@ -939,7 +939,7 @@ pub fn prepare(env: &ToolEnv, name: &str, input: &Value) -> CmdResult<Prepared> 
         );
         let msg = if !known {
             format!("unknown tool '{name}'")
-        } else if name == "run_command" && matches!(env.kind, RunKind::Interactive | RunKind::Task(TaskPermission::EditAndRun)) {
+        } else if name == "run_command" && (env.kind == RunKind::Interactive || matches!(env.kind, RunKind::Task(p) if p.runs_commands())) {
             "shell commands are disabled in Settings".to_string()
         } else if name == "web_fetch" && env.kind == RunKind::Interactive {
             "web fetching is disabled in Settings".to_string()

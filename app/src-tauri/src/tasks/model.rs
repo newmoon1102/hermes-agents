@@ -58,7 +58,21 @@ pub fn can_transition(from: TaskStatus, to: TaskStatus) -> bool {
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub enum TaskPermission { ReadOnly, Edit, EditAndRun }
+pub enum TaskPermission {
+    ReadOnly,
+    Edit,
+    EditAndRun,
+    /// Like `EditAndRun`, but one yes covers the ordinary edits and commands of the run.
+    RunAskOnce,
+    /// Like `EditAndRun`, but only high-risk calls ask (`agent::risk`).
+    RunAuto,
+}
+
+impl TaskPermission {
+    pub fn runs_commands(self) -> bool {
+        matches!(self, TaskPermission::EditAndRun | TaskPermission::RunAskOnce | TaskPermission::RunAuto)
+    }
+}
 
 /// A missing field takes its default.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -273,7 +287,7 @@ pub fn check_workspace(settings: &AppSettings, workspace: &str) -> CmdResult<()>
 pub fn check_permission(settings: &AppSettings, permission: TaskPermission) -> CmdResult<()> {
     // The CLI runs commands on the host: not with the shell off or the sandbox on.
     let no_shell = !settings.shell_enabled || settings.shell_sandbox;
-    if settings.backend == Backend::ClaudeCode && permission == TaskPermission::EditAndRun && no_shell {
+    if settings.backend == Backend::ClaudeCode && permission.runs_commands() && no_shell {
         return Err(err(ErrorCode::EConfig, "a task on the Claude Code CLI backend cannot run commands with the shell off or the sandbox on; choose another permission or the API backend").with_detail(TASK_CLI_NO_SHELL));
     }
     Ok(())

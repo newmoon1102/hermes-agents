@@ -112,7 +112,7 @@ pub fn build_env<I: IntoIterator<Item = (String, String)>>(vars: I) -> Vec<(Stri
 pub fn effective_mode(kind: RunKind, mode: CliMode) -> CliMode {
     match kind {
         RunKind::Interactive => mode,
-        RunKind::Task(TaskPermission::Edit | TaskPermission::EditAndRun) => CliMode::AcceptEdits,
+        RunKind::Task(TaskPermission::Edit | TaskPermission::EditAndRun | TaskPermission::RunAskOnce | TaskPermission::RunAuto) => CliMode::AcceptEdits,
         RunKind::Scheduled | RunKind::Task(TaskPermission::ReadOnly) => CliMode::ReadOnly,
     }
 }

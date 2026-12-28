@@ -16,6 +16,7 @@ pub mod github;
 pub mod mcp;
 pub mod mem;
 pub mod prompt;
+pub mod risk;
 pub mod sandbox;
 pub mod search;
 pub mod shell;
@@ -638,7 +639,9 @@ impl Rt<'_> {
             ev(ToolPhase::Error, Some(&t), true);
             return result(t, true);
         }
-        if let Some(info) = &prepared.approval {
+        let root = self.env.settings.allowed_roots.first().map(String::as_str).unwrap_or("");
+        let free = risk::without_asking(self.p.kind, &name, &input, root, self.approvals);
+        if let Some(info) = prepared.approval.as_ref().filter(|_| !free) {
             let key = tools::session_key(&name, &input);
             let allowable = tools::session_allowable(&name);
             if !(allowable && self.env.session_allow.is_allowed(&self.p.session_id, &key)) {
@@ -682,6 +685,7 @@ impl Rt<'_> {
                         }
                         ApprovalDecision::Session | ApprovalDecision::Once => {}
                     }
+                    risk::allowed_by_user(self.p.kind, &name, &input, root, self.approvals);
                 }
             }
         }

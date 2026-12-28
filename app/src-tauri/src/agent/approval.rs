@@ -16,6 +16,8 @@ pub struct Approvals {
     tools: Mutex<HashMap<String, String>>,
     /// Pending `ask_user` questions of the same run (dropped together with the approvals on stop).
     pub answers: Answers,
+    /// An "ask once" task run got its yes.
+    pub granted: std::sync::atomic::AtomicBool,
 }
 
 /// Longest answer handed to the model (characters); longer text is clipped.

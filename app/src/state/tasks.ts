@@ -100,8 +100,12 @@ export function knownTaskError(e: CommandError): string | null {
 
 // ---- Detail ----
 
+/** Levels that include shell commands. */
+export const runsCommands = (p: TaskPermission): boolean => p === "edit_and_run" || p === "run_ask_once" || p === "run_auto";
+
 export const PERMISSION_LABEL: Record<TaskPermission, ViKey> = {
   read_only: "tasks.permission.readOnly", edit: "tasks.permission.edit", edit_and_run: "tasks.permission.editAndRun",
+  run_ask_once: "tasks.permission.askOnce", run_auto: "tasks.permission.auto",
 };
 
 /** The card a waiting task shows, as the event that opened it; null when the backend could not keep it (too large). */
@@ -244,7 +248,7 @@ export function validateTask(d: TaskDraft, roots: string[], cli = false, provide
   if (d.model === OTHER_MODEL && !isModelIdFor(provider, d.customModel.trim())) {
     errors.customModel = t(provider === "fpt" ? "composer.badModelFpt" : "composer.badModel");
   }
-  if (cli && noShell && d.permission === "edit_and_run") errors.permission = t("tasks.invalid.cliNoShell");
+  if (cli && noShell && runsCommands(d.permission)) errors.permission = t("tasks.invalid.cliNoShell");
   for (const k of cli ? (["minutes"] as const) : (["rounds", "minutes", "tokens"] as const)) {
     const { min, max } = RANGES[k];
     const n = Number(d[k]);

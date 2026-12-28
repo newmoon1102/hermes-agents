@@ -4,12 +4,12 @@
 
 use super::athena;
 use super::record::CliEnv;
+use crate::agent::risk;
 use crate::agent::approval::Approvals;
 use crate::agent::checkpoint::Recorder;
 use crate::agent::tools::{self, Call, Prepared, ToolEnv};
 use crate::agent::{truncate, AgentEvent, AgentSink, RunKind, SessionStore, DENIED_TEXT, RESULT_CAP};
 use crate::model::*;
-use crate::tasks::TaskPermission;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -52,7 +52,7 @@ impl<'a> Gate<'a> {
     /// Commands: a chat that may edit, or an "edit and run" task, with the shell on. Not with the sandbox on: the
     /// CLI runs on the host.
     pub fn may_run_commands(&self) -> bool {
-        matches!(self.kind, RunKind::Interactive | RunKind::Task(TaskPermission::EditAndRun)) && self.may_write() && self.settings.shell_enabled && !self.settings.shell_sandbox
+        (self.kind == RunKind::Interactive || matches!(self.kind, RunKind::Task(p) if p.runs_commands())) && self.may_write() && self.settings.shell_enabled && !self.settings.shell_sandbox
     }
 
     fn tool_env(&self) -> ToolEnv<'_> {
@@ -183,7 +183,9 @@ impl<'a> Gate<'a> {
         let key = tools::session_key(app_name, &app_input);
         let allowable = tools::session_allowable(app_name);
         let allowed = || allowable && self.env.session_allow.is_allowed(self.session_id, &key);
-        if let Some(info) = prepared.approval.as_ref().filter(|_| !allowed()) {
+        let root = self.settings.allowed_roots.first().map(String::as_str).unwrap_or("");
+        let free = risk::without_asking(self.kind, app_name, &app_input, root, self.approvals);
+        if let Some(info) = prepared.approval.as_ref().filter(|_| !allowed() && !free) {
             let rx = self.approvals.register_tool(call_id, app_name);
             sink.emit(AgentEvent::Approval {
                 call_id: call_id.to_string(),
@@ -210,6 +212,7 @@ impl<'a> Gate<'a> {
                 ApprovalDecision::Session if allowable => self.env.session_allow.allow(self.session_id, &key),
                 ApprovalDecision::Session | ApprovalDecision::Once => {}
             }
+            risk::allowed_by_user(self.kind, app_name, &app_input, root, self.approvals);
         }
         // An app tool runs exactly what was on the card (it refuses a file that changed since).
         if athena::app_tool(name).is_some() {
