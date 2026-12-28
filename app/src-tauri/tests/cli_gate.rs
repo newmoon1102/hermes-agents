@@ -358,3 +358,25 @@ async fn files_and_effort_reach_the_cli_and_the_files_stay_in_the_chat() {
     assert!(serde_json::to_string(&saved.messages).unwrap().contains("NOI-DUNG-TEP"));
     assert_eq!(saved.title, "xem tep");
 }
+
+#[tokio::test]
+async fn a_task_on_its_own_asks_only_for_high_risk_calls() {
+    use hermes_companion_lib::tasks::TaskPermission;
+    let calls = [
+        ("Write", j(serde_json::json!({"file_path": "$WORK/a.txt", "content": "hi"}))),
+        ("Bash", j(serde_json::json!({"command": "ls"}))),
+        ("Bash", j(serde_json::json!({"command": "rm a.txt"}))),
+        ("Write", j(serde_json::json!({"file_path": "$WORK/.env", "content": "K=1"}))),
+    ];
+    let f = fx(&calls);
+    let events = f.run(RunKind::Task(TaskPermission::RunAuto), &[ApprovalDecision::Deny]).await;
+    let asked: Vec<String> = cards(&events).into_iter().map(|c| c.0).collect();
+    assert_eq!(asked, ["run_command"], "only the deletion; a protected .env is refused before any card");
+    assert!(f.audit().contains("command: ls"), "what runs without a card is still recorded: {}", f.audit());
+
+    // Ask once: the first yes covers the ordinary calls after it, not the deletion.
+    let f = fx(&calls[..3]);
+    let events = f.run(RunKind::Task(TaskPermission::RunAskOnce), &[ApprovalDecision::Once, ApprovalDecision::Deny]).await;
+    let asked: Vec<String> = cards(&events).into_iter().map(|c| c.0).collect();
+    assert_eq!(asked, ["write_file", "run_command"]);
+}

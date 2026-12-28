@@ -6,7 +6,7 @@ import type { TasksStore } from "../hooks/useTasks";
 import { t, toCommandError, type ViKey } from "../i18n/vi";
 import { baseName, defaultModelOf, modelPresets, modelProvider } from "../state/composerOptions";
 import { addRoot } from "../state/settings";
-import { knownTaskError, OTHER_MODEL, RANGES, toDraft, toInput, validateTask, type TaskDraft, type TaskField } from "../state/tasks";
+import { knownTaskError, OTHER_MODEL, RANGES, runsCommands, toDraft, toInput, validateTask, type TaskDraft, type TaskField } from "../state/tasks";
 import { ErrorPanel } from "./ErrorPanel";
 import { GrowingTextarea } from "./GrowingTextarea";
 
@@ -14,6 +14,8 @@ const PERMISSIONS: { value: TaskPermission; label: ViKey; note: ViKey }[] = [
   { value: "read_only", label: "tasks.permission.readOnly", note: "tasks.permission.readOnlyNote" },
   { value: "edit", label: "tasks.permission.edit", note: "tasks.permission.editNote" },
   { value: "edit_and_run", label: "tasks.permission.editAndRun", note: "tasks.permission.editAndRunNote" },
+  { value: "run_ask_once", label: "tasks.permission.askOnce", note: "tasks.permission.askOnceNote" },
+  { value: "run_auto", label: "tasks.permission.auto", note: "tasks.permission.autoNote" },
 ];
 /** The CLI cannot run commands with the shell off or the sandbox on. */
 const NO_SHELL: { note: ViKey; disabled: boolean } = { note: "tasks.permission.runCliNote", disabled: true };
@@ -255,7 +257,7 @@ export function TaskForm({ initial, settings, onSettings, run, onDone, onCancel 
             aria-describedby={errors.permission && `${uid}-permission-err`}
           >
             <legend>{t("tasks.form.permission")}</legend>
-            {PERMISSIONS.map((p) => ({ ...p, disabled: false, ...(noShell && p.value === "edit_and_run" && NO_SHELL) })).map(({ value, label, note, disabled }) => (
+            {PERMISSIONS.map((p) => ({ ...p, disabled: false, ...(noShell && runsCommands(p.value) && NO_SHELL) })).map(({ value, label, note, disabled }) => (
               <label key={value} className={`tform-choice${disabled ? " tform-choice-off" : ""}`}>
                 <input
                   type="radio" name={`${uid}-permission`} checked={d.permission === value} disabled={disabled}
@@ -270,7 +272,8 @@ export function TaskForm({ initial, settings, onSettings, run, onDone, onCancel 
             ))}
             {errors.permission && <p id={`${uid}-permission-err`} className="field-error">{errors.permission}</p>}
             <div role="status">
-              {!noShell && d.permission === "edit_and_run" && <p className="notice notice-warn">{t("tasks.permission.runWarning")}</p>}
+              {!noShell && runsCommands(d.permission) && <p className="notice notice-warn">{t("tasks.permission.runWarning")}</p>}
+              {!noShell && (d.permission === "run_ask_once" || d.permission === "run_auto") && <p className="notice notice-warn">{t("tasks.permission.autoWarning")}</p>}
             </div>
           </fieldset>
           <fieldset>

@@ -202,6 +202,7 @@ export function TaskDetail({ task, defaultModel, busy, cli, actions, notice, err
             {waiting && (
               <Fact title={t("tasks.detail.waiting")} className="tdetail-waiting">
                 <p>{t(waiting.kind === "question" ? "tasks.waiting.question" : "tasks.waiting.approval", { summary: waiting.summary })}</p>
+                {waiting.kind === "approval" && task.permission === "run_ask_once" && <p className="muted">{t("tasks.permission.askOnceCard")}</p>}
                 {cardLost && <p className="field-error" role="alert">{t("tasks.detail.noCard")}</p>}
                 <p className="muted">{t("tasks.detail.waitingNote", { n: limits.maxMinutes })}</p>
               </Fact>

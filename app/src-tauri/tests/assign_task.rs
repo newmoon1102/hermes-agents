@@ -339,6 +339,9 @@ async fn bad_input_is_refused_before_a_card_and_creates_nothing() {
         json!({"workspace": format!("{}/sub", f.ws)}),
         json!({"workspace": ""}),
         json!({"permission": "admin"}),
+        // Only the person may let a task work without asking.
+        json!({"permission": "run_auto"}),
+        json!({"permission": "run_ask_once"}),
         json!({"permission": null}),
         json!({"model": "bad model!"}),
         json!({"skill": "no-such-skill"}),

@@ -39,6 +39,10 @@ pub fn parse_tasks(input: &Value, settings: &AppSettings, skills: &dyn SkillStor
         t.title = one_line(&redact(&t.title));
         t.request = redact(&t.request);
         t.done_when = t.done_when.map(|d| redact(&d));
+        // Only the person may let a task work without asking.
+        if matches!(t.permission, TaskPermission::RunAskOnce | TaskPermission::RunAuto) {
+            return Err(err(ErrorCode::EDenied, "permission must be read_only, edit or edit_and_run"));
+        }
         validate_input(&t, settings, skills)
     };
     items
@@ -79,6 +83,8 @@ pub fn card_detail(tasks: &[TaskInput]) -> String {
             TaskPermission::ReadOnly => "read_only (cannot change files)",
             TaskPermission::Edit => "edit (may change files, each change needs approval)",
             TaskPermission::EditAndRun => "edit_and_run (may change files and run commands, each needs approval)",
+            // `parse_tasks` refuses these from the agent.
+            TaskPermission::RunAskOnce | TaskPermission::RunAuto => "edit_and_run (may change files and run commands)",
         };
         out += &format!("{}. {}\n", i + 1, t.title);
         out += &format!("   workspace: {}\n   permission: {permission}\n", t.workspace);
