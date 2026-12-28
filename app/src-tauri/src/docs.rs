@@ -153,6 +153,39 @@ pub fn load(path: &Path, agent_home: &Path) -> CmdResult<Document> {
     Ok(with_ocr(doc, agent_home, &hash))
 }
 
+/// The text of an attached Word, Excel or PowerPoint file: every section, sheet or slide, up to `max_chars`.
+/// `name` only picks the parser. Nothing is read from or written to disk.
+pub fn attached_text(name: &str, bytes: &[u8], max_chars: usize) -> CmdResult<String> {
+    let parse: fn(&[u8]) -> CmdResult<Document> = match kind_of(Path::new(name))? {
+        Kind::Xlsx => parse_xlsx,
+        Kind::Docx => parse_docx,
+        Kind::Pptx => parse_pptx,
+        _ => return Err(parse_err("not an Office file")),
+    };
+    let doc = guarded(bytes, parse)?;
+    let word = match doc.kind {
+        Kind::Xlsx => "sheet",
+        Kind::Pptx => "slide",
+        _ => "section",
+    };
+    let mut out = String::new();
+    let mut used = 0;
+    for u in &doc.units {
+        let head = format!("--- {word} \"{}\"{} ---", u.name, if u.hidden { " (hidden)" } else { "" });
+        let lines = std::iter::once(head.as_str()).chain(u.lines.iter().map(|(_, l)| l.as_str()));
+        for l in lines {
+            used += l.chars().count() + 1;
+            if used > max_chars {
+                out.push_str("...[the rest of the file is cut off here: it is too long to attach. Tell the user; a file in a workspace folder can be read in full.]\n");
+                return Ok(out);
+            }
+            out.push_str(l);
+            out.push('\n');
+        }
+    }
+    Ok(out)
+}
+
 // ------------------------------------------------------------------ OCR of scanned PDF pages
 
 pub const MAX_OCR_PAGES: usize = 5;
