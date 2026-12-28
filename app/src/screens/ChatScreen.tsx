@@ -7,6 +7,8 @@ import { CheckpointPanel } from "../components/CheckpointPanel";
 import { ContextMeter } from "../components/ContextMeter";
 import { SessionBar } from "../components/SessionBar";
 import { RunStrips, RunTimeline } from "../components/RunTimeline";
+import { CliQuotaLine } from "../components/CliQuotaLine";
+import { LIMIT_PREFIX, resetTime } from "../state/quota";
 import { SkillSlashMenu, slashOptionId } from "../components/SkillSlashMenu";
 import { StatusIndicator } from "../components/StatusIndicator";
 import { useAgent } from "../hooks/useAgent";
@@ -27,6 +29,7 @@ import { cacheStats, cacheText } from "../state/usage";
 const WORKSPACE_NOT_ALLOWED = "workspace_not_allowed";
 
 function errorText(e: CommandError, backend: Backend, provider: Provider): string {
+  if (e.detail?.startsWith(LIMIT_PREFIX)) return t("chat.cliLimit", { at: resetTime(Number(e.detail.slice(LIMIT_PREFIX.length))) });
   if (e.code === "E_AUTH" && backend === "claudeCode") return t("chat.cliLogin");
   if (e.code === "E_CONFIG" && backend === "claudeCode") return t("chat.cliConfigError", { message: e.message });
   if (e.code === "E_CONFIG" && e.detail === WORKSPACE_NOT_ALLOWED) return t("chat.folderNotAllowed");
@@ -362,6 +365,7 @@ export function ChatScreen(
 
       <div className="chat-notices">
         {backend === "claudeCode" && <p className="notice" role="note" data-testid="cli-banner">{t("chat.cliBanner")}</p>}
+        {backend === "claudeCode" && <CliQuotaLine refreshKey={running} />}
         {sessions.status === "error" && <p className="notice notice-warn" role="status">{t("chat.sessionsFailed")}</p>}
         {loadError && <p className="notice notice-error" role="alert">{t("chat.errorBubble", { message: loadError.message })}</p>}
       </div>

@@ -20,6 +20,9 @@ export type CliMode = "readOnly" | "acceptEdits";
 export type Provider = "anthropic" | "fpt";
 export type SandboxEngine = "docker" | "podman";
 export interface CliCheck { found: boolean; path: string | null; version: string | null; message: string | null; }
+/** The Claude plan quota as the CLI last reported it. Times are Unix seconds; `used` is 0 to 1. */
+export interface QuotaWindow { used: number; resetsAt: number; }
+export interface CliQuota { fiveHour: QuotaWindow | null; sevenDay: QuotaWindow | null; blockedUntil: number | null; at: string; }
 export type HookEvent = "preToolUse" | "postToolUse";
 export interface HookRule {
   name: string;

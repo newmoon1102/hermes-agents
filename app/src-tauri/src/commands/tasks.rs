@@ -22,6 +22,15 @@ impl TaskHost for AppTaskHost {
         self.0.state::<AppState>().settings()
     }
 
+    fn quota_wait(&self) -> Option<std::time::Duration> {
+        let st = self.0.state::<AppState>();
+        if st.settings().backend != Backend::ClaudeCode {
+            return None;
+        }
+        let now = (st.clock)().timestamp();
+        crate::cli::quota::blocked_until(&st.agent_home, &st.clock).map(|at| std::time::Duration::from_secs((at - now).max(0) as u64 + 30))
+    }
+
     fn env(&self, settings: AppSettings) -> CmdResult<AgentEnv> {
         let key = api_key_for(&settings)?;
         Ok(api_env(&self.0, settings, key, None))
@@ -29,7 +38,7 @@ impl TaskHost for AppTaskHost {
 
     fn cli_env(&self) -> CmdResult<CliEnv> {
         let st = self.0.state::<AppState>();
-        Ok(CliEnv { proposals: Arc::new(InboxSink(self.0.clone())), ..CliEnv::of(&st) })
+        Ok(CliEnv { proposals: Arc::new(InboxSink(self.0.clone())), on_limit: Some(limit_notice(self.0.clone())), ..CliEnv::of(&st) })
     }
 
     fn sink(&self, run_id: &str) -> Arc<dyn AgentSink> {
@@ -94,6 +103,17 @@ impl Notifier for OsNotifier {
     fn show(&self, body: &str) {
         let _ = self.0.notification().builder().body(body).show();
     }
+}
+
+/// An OS notification that the plan quota ran out, under the same rules as the task ones.
+pub fn limit_notice(app: AppHandle) -> Arc<dyn Fn(i64) + Send + Sync> {
+    Arc::new(move |at| {
+        let os = OsNotifier(app.clone());
+        if os.enabled() && !os.window_focused() {
+            let when = chrono::DateTime::from_timestamp(at, 0).map(|t| t.with_timezone(&chrono::Local).format("%H:%M %d/%m").to_string());
+            os.show(&format!("Đã hết hạn mức gói Claude. Dùng lại được lúc {}.", when.unwrap_or_default()));
+        }
+    })
 }
 
 /// Startup: from here on submitted tasks run in the background.

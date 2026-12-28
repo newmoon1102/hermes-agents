@@ -273,7 +273,7 @@ fn start_cli_run(app: &AppHandle, kind: RunKind, req: AgentSendRequest, settings
         tauri::async_runtime::spawn(async move {
             let _ = gate_rx.await;
             let st = app2.state::<AppState>();
-            let env = CliEnv { proposals: Arc::new(InboxSink(app2.clone())), ..CliEnv::of(&st) };
+            let env = CliEnv { proposals: Arc::new(InboxSink(app2.clone())), on_limit: Some(crate::commands::tasks::limit_notice(app2.clone())), ..CliEnv::of(&st) };
             let message = CliMessage { text: &text, skill: skill.as_deref(), attachments: &attachments, model: model.as_deref(), effort: effort.as_deref() };
             let _ = run_cli_message(&env, &settings, kind, &session2, message, sink2.as_ref(), &approvals2).await;
             st.runs.lock().unwrap_or_else(|p| p.into_inner()).remove(&run_id2);

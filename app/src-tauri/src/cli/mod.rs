@@ -3,6 +3,7 @@
 //! The app never reads the CLI's credentials. Contract: outputs/T1-contract.md sections 3-5.
 
 pub mod athena;
+pub mod quota;
 pub mod gate;
 pub mod record;
 pub mod spawn;

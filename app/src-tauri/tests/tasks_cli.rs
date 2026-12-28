@@ -97,6 +97,10 @@ impl TaskHost for Host {
     fn updated(&self, u: &TaskUpdate) {
         self.updates.lock().unwrap().push(u.clone());
     }
+    fn quota_wait(&self) -> Option<Duration> {
+        let now = (self.st.clock)().timestamp();
+        hermes_companion_lib::cli::quota::blocked_until(&self.st.agent_home, &self.st.clock).map(|at| Duration::from_secs((at - now).max(0) as u64 + 1))
+    }
 }
 
 fn cli_env(st: &AppState) -> CliEnv {
@@ -461,4 +465,22 @@ async fn cli_tasks_share_the_two_slots_and_the_folder_lock() {
     f.reach(&w1, Done).await;
     f.reach(&w2, Failed).await; // it starts on the API backend, which this host does not have
     assert!(!f.called("w2"));
+}
+
+#[tokio::test]
+async fn a_task_stopped_by_the_quota_waits_and_then_continues() {
+    let reset = chrono::Local::now().timestamp() + 2;
+    let limit = format!(
+        r#"echo '{{"type":"rate_limit_event","rate_limit_info":{{"status":"rejected","resetsAt":{reset},"rateLimitType":"five_hour"}}}}'
+echo '{{"type":"result","is_error":true,"result":"limit","session_id":"{CLI_ID}"}}'"#
+    );
+    // The first call finds the quota used up; the ones after it succeed.
+    let f = fixture(&script(&[RECORD, INIT, &format!("if [ ! -e \"$OUT/limited\" ]; then : > \"$OUT/limited\"\n{limit}\nexit 0\nfi"), RESULT]), MINUTE);
+    let id = f.start("quota", ReadOnly);
+    let done = f.reach(&id, Done).await;
+    assert!(chrono::Local::now().timestamp() >= reset, "it did not wait for the reset");
+    assert_eq!(f.statuses(&id), vec![Queued, Running, Failed, Queued, Running, Done]);
+    assert_eq!(done.stop_reason.as_deref(), Some("end_turn"));
+    // The second run resumes the same CLI conversation.
+    assert!(f.argv("Continue").iter().any(|a| a == &format!("--resume={CLI_ID}")));
 }

@@ -50,6 +50,7 @@ fn main() {
             "schedule_runs",
             "schedule_run_read",
             "cli_check",
+            "cli_quota",
             "task_list",
             "task_get",
             "task_save",

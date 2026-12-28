@@ -76,6 +76,7 @@ const REASONS: Record<string, ViKey> = {
   "error:max_tokens": "tasks.reason.replyCut",
   "error:context_limit": "tasks.reason.contextLimit", "error:internal": "tasks.reason.internal",
   "error:task_cli_no_shell": "tasks.error.cliNoShell",
+  "error:cli_usage_limit": "tasks.reason.cliLimit",
 };
 /** Codes whose usual text is about the API key. The record does not say which backend ran, so these leave it open. */
 const CLI_REASONS: Record<string, ViKey> = { "error:E_AUTH": "tasks.reason.cliAuth", "error:E_CONFIG": "tasks.reason.cliConfig" };

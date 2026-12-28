@@ -12,7 +12,7 @@ use crate::model::*;
 use crate::state::AppState;
 use crate::store::schedules::{next_run, ScheduleStore};
 use crate::util::Clock;
-use chrono::{DateTime, Local};
+use chrono::{DateTime, Local, TimeZone};
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -108,6 +108,7 @@ fn next_after(s: &Schedule, now: &DateTime<Local>) -> Option<DateTime<Local>> {
 pub fn record_outcome(store: &ScheduleStore, clock: &Clock, s: &Schedule, result: CmdResult<String>) -> RunReport {
     let now = clock();
     let (mut file, mut error) = (None, None);
+    let retry = result.as_ref().err().and_then(|e| crate::cli::quota::reset_of(e.detail.as_deref()));
     match result {
         Ok(text) => {
             let body = if text.trim().is_empty() { "(the run produced no text)".to_string() } else { text };
@@ -120,13 +121,17 @@ pub fn record_outcome(store: &ScheduleStore, clock: &Clock, s: &Schedule, result
             // The list of results gets an entry for the failure, with the provider's own detail (the table line stays short).
             let _ = store.write_failed_run(&s.id, &e);
             error = Some(match e.detail.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
+                // The person reads this line; the reset time is the schedule's next run.
+                _ if retry.is_some() => "Đã hết hạn mức gói Claude; sẽ chạy lại khi hạn mức được đặt lại.".to_string(),
                 Some(d) => format!("{} ({})", e.message, d),
                 None => e.message,
             });
         }
     }
     let status = if error.is_none() { ScheduleStatus::Ok } else { ScheduleStatus::Error };
-    if let Err(e) = store.record_run(&s.id, &now, status, error.clone(), next_after(s, &now)) {
+    // A run refused for lack of quota is tried again a minute after the quota comes back.
+    let again = retry.filter(|_| s.enabled).and_then(|at| Local.timestamp_opt(at + 60, 0).single()).filter(|t| *t > now);
+    if let Err(e) = store.record_run(&s.id, &now, status, error.clone(), again.or_else(|| next_after(s, &now))) {
         error = Some(error.map(|x| format!("{x}; ")).unwrap_or_default() + &format!("could not record the run: {}", e.message));
     }
     RunReport { schedule_id: s.id.clone(), ok: error.is_none(), file, error }
@@ -212,6 +217,10 @@ impl ScheduledRun {
 /// One scheduled run on the Claude Code CLI backend: read-only whatever `cliMode` says, new session, final text
 /// returned (an error result is returned as `Err`). Shared by `launch_scheduled` and the tests.
 pub async fn run_cli_scheduled(env: &crate::cli::CliEnv, settings: &AppSettings, session_id: &str, prompt: &str, sink: &dyn AgentSink) -> CmdResult<RunSummary> {
+    // Nothing is started while the quota is known to be used up.
+    if let Some(at) = crate::cli::quota::blocked_until(&env.agent_home, &env.clock) {
+        return Err(err(ErrorCode::ELimit, "the Claude plan usage limit is reached").with_detail(format!("{}:{at}", crate::cli::quota::LIMIT_MARK)));
+    }
     let r = crate::cli::run_cli_recorded(env, settings, RunKind::Scheduled, session_id, prompt, None, sink, &Approvals::new()).await;
     match r.error {
         Some(e) => Err(e),
@@ -285,7 +294,7 @@ fn launch_scheduled_cli(app: &AppHandle, s: &Schedule, settings: AppSettings) ->
         tauri::async_runtime::spawn(async move {
             let _ = gate_rx.await;
             let st = app2.state::<AppState>();
-            let env = crate::cli::CliEnv::of(&st);
+            let env = crate::cli::CliEnv { on_limit: Some(crate::commands::tasks::limit_notice(app2.clone())), ..crate::cli::CliEnv::of(&st) };
             let r = run_cli_scheduled(&env, &settings, &session2, &prompt, sink2.as_ref()).await;
             st.runs.lock().unwrap_or_else(|p| p.into_inner()).remove(&run_id2);
             let _ = tx.send(r);

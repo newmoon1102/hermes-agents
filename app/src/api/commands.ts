@@ -3,7 +3,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   AgentSendRequest, AgentStarted, ApplyPreview, ApplyResult, ApprovalDecision, AppInfo,
-  AppSettings, AuditPage, CliCheck, DecisionResult, MemoryDoc, MemoryHint, MemoryNotes, MemorySuggestion, NoteDraft, ProposalDocSummary, ProposalDocument,
+  AppSettings, AuditPage, CliCheck, CliQuota, DecisionResult, MemoryDoc, MemoryHint, MemoryNotes, MemorySuggestion, NoteDraft, ProposalDocSummary, ProposalDocument,
   Schedule, ScheduleInput, ScheduleRun, SecretSlotName, SecretStatus, SessionSummary,
   SessionView, SkillDoc, SkillHit, SkillImportReport, SkillInfo,
   CheckpointView, GitOverview, RepoInfo, RewindResult, StorageArea, TaskInput, TaskNotifyCheck, TaskRecord,
@@ -118,3 +118,4 @@ export const taskNotifyCheck = (): Promise<TaskNotifyCheck> => invoke<TaskNotify
 export const taskGit = (id: string): Promise<GitOverview> => invoke<GitOverview>("task_git", { id });
 
 export const cliCheck = (): Promise<CliCheck> => invoke<CliCheck>("cli_check");
+export const cliQuota = (): Promise<CliQuota | null> => invoke<CliQuota | null>("cli_quota");

@@ -7,3 +7,9 @@ use tauri::State;
 pub async fn cli_check(state: State<'_, AppState>) -> Result<CliCheck, CommandError> {
     Ok(crate::cli::check(&state.settings()).await)
 }
+
+/// The plan quota as the CLI last reported it; `None` before the first CLI run.
+#[tauri::command]
+pub async fn cli_quota(state: State<'_, AppState>) -> Result<Option<crate::cli::quota::CliQuota>, CommandError> {
+    Ok(crate::cli::quota::load(&state.agent_home))
+}
