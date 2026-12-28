@@ -1412,9 +1412,20 @@ fn apply_edit(before: &str, old: &str, new: &str) -> CmdResult<String> {
     if old.is_empty() {
         return Err(err(ErrorCode::EParse, "'old' must not be empty"));
     }
-    match before.matches(old).count() {
+    // A model writes `\n`; a file from Windows has `\r\n`. Match either way and keep the file's line endings.
+    let windows = before.contains("\r\n");
+    let to_windows = |s: &str| s.replace("\r\n", "\n").replace('\n', "\r\n");
+    let exact = before.matches(old).count();
+    let (old, new) = if exact == 0 && windows {
+        (to_windows(old), to_windows(new))
+    } else if windows && (!old.contains('\n') || old.contains("\r\n")) {
+        (old.to_string(), to_windows(new))
+    } else {
+        (old.to_string(), new.to_string())
+    };
+    match before.matches(&old).count() {
         0 => Err(err(ErrorCode::EOldNotFound, "'old' text was not found in the file")),
-        1 => Ok(before.replacen(old, new, 1)),
+        1 => Ok(before.replacen(&old, &new, 1)),
         n => Err(err(ErrorCode::EOldNotUnique, format!("'old' text matches {n} places; include more context"))),
     }
 }
@@ -2532,5 +2543,24 @@ mod read_file_tests {
         assert!(read_file(&p, 0, None).unwrap_err().message.contains("binary"));
         let (_d, p) = file("a.csv", b"a,b\n1,2\n");
         assert!(read_file(&p, 0, None).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod edit_line_ending_tests {
+    use super::*;
+
+    #[test]
+    fn edits_written_with_lf_apply_to_a_crlf_file_and_keep_crlf() {
+        let file = "a = 1\r\nb = 2\r\nc = 3\r\n";
+        assert_eq!(apply_edit(file, "a = 1\nb = 2", "a = 1\nb = 20").unwrap(), "a = 1\r\nb = 20\r\nc = 3\r\n");
+        // one line replaced by several, and text already written with CRLF
+        assert_eq!(apply_edit(file, "c = 3", "c = 3\nd = 4").unwrap(), "a = 1\r\nb = 2\r\nc = 3\r\nd = 4\r\n");
+        assert_eq!(apply_edit(file, "b = 2\r\n", "").unwrap(), "a = 1\r\nc = 3\r\n");
+        assert_eq!(apply_edit("x\ny\n", "x\ny", "x\nz").unwrap(), "x\nz\n");
+        // a file with both kinds: the lines that matched as sent stay as sent
+        assert_eq!(apply_edit("x\ny\nz\r\n", "x\ny", "p\nq").unwrap(), "p\nq\nz\r\n");
+        assert_eq!(apply_edit("k\r\nv\r\nk\r\nv\r\n", "k\nv", "n").unwrap_err().code, ErrorCode::EOldNotUnique);
+        assert_eq!(apply_edit(file, "a = 9\nb = 2", "").unwrap_err().code, ErrorCode::EOldNotFound);
     }
 }
