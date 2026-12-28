@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { skillArchive, skillGet, skillSave, skillsList, skillsSearch } from "../api/commands";
-import type { CommandError, SkillDoc, SkillHit } from "../api/types";
+import { skillArchive, skillExport, skillGet, skillSave, skillsList, skillsSearch } from "../api/commands";
+import type { CommandError, SkillDoc, SkillExportReport, SkillHit } from "../api/types";
 import { AsyncView } from "../components/AsyncView";
 import { EmptyState } from "../components/EmptyState";
 import { GrowingTextarea } from "../components/GrowingTextarea";
@@ -39,6 +39,38 @@ function DeleteSkill({ name, onDeleted }: { name: string; onDeleted: (name: stri
           <p>{t("skills.deleteAsk", { n: name })}</p>
           <button type="button" className="btn btn-danger" disabled={busy} onClick={() => void run()}>{t("skills.deleteYes")}</button>
           <button type="button" className="btn" disabled={busy} autoFocus onClick={() => { setAsking(false); setError(null); }}>{t("skills.deleteCancel")}</button>
+        </div>
+      )}
+      {error && <ErrorPanel error={error} />}
+    </div>
+  );
+}
+
+/** Saves the stored skill as a .skill file; unsaved edits in the form are not part of it. */
+function ExportSkill({ name }: { name: string }) {
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState<SkillExportReport | null>(null);
+  const [error, setError] = useState<CommandError | null>(null);
+  const run = async () => {
+    setBusy(true);
+    setDone(null);
+    setError(null);
+    try {
+      setDone(await skillExport(name));
+    } catch (e) {
+      setError(toCommandError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="skill-export">
+      <button type="button" className="btn" disabled={busy} onClick={() => void run()}>{t("skills.export")}</button>
+      <p className="muted">{t("skills.exportHint")}</p>
+      {done && (
+        <div className="notice" role="status">
+          <p>{t("skills.exported", { p: done.path, n: done.files.length })}</p>
+          {done.warnings.length > 0 && <ul>{done.warnings.map((w) => <li key={w}>{w}</li>)}</ul>}
         </div>
       )}
       {error && <ErrorPanel error={error} />}
@@ -105,6 +137,7 @@ function SkillForm({ initial, draft, isNew, onSaved, onClean, onDeleted }: {
         {error && <ErrorPanel error={error} />}
         <button type="submit" className="btn btn-primary" disabled={busy}>{t("skills.save")}</button>
       </div>
+      {!isNew && initial && <ExportSkill name={initial.name} />}
       {!isNew && initial && onDeleted && <DeleteSkill name={initial.name} onDeleted={onDeleted} />}
     </form>
   );

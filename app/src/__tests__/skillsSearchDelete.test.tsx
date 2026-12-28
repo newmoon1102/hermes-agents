@@ -130,3 +130,31 @@ describe("skills: delete", () => {
     expect(screen.queryByRole("button", { name: "Xóa kỹ năng" })).toBeNull();
   });
 });
+
+describe("skills: export", () => {
+  async function open(answer: unknown) {
+    const ipc = installIpc((cmd) => {
+      if (cmd === "skills_list") return ALL;
+      if (cmd === "skill_get") return { name: "code-review", description: "d", body: "b", path: "p" };
+      if (cmd === "skill_export") return answer;
+      return null;
+    });
+    render(<SkillsScreen />);
+    fireEvent.click(await screen.findByRole("button", { name: /code-review/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Xuất file .skill" }));
+    await waitFor(() => expect(ipc.last("skill_export")?.args).toEqual({ name: "code-review" }));
+  }
+
+  it("shows where the package was saved and what was left out", async () => {
+    await open({ path: "D:\\x\\code-review.skill", files: ["SKILL.md"], sizeBytes: 10, warnings: ["'a b' was not exported"] });
+    const done = await screen.findByRole("status");
+    expect(done).toHaveTextContent("D:\\x\\code-review.skill");
+    expect(done).toHaveTextContent("'a b' was not exported");
+  });
+
+  it("says nothing when the save dialog is cancelled", async () => {
+    await open(null);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Xuất file .skill" })).toBeEnabled());
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+});

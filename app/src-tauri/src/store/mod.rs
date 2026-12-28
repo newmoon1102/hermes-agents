@@ -7,6 +7,7 @@ pub mod notes;
 pub mod tidy;
 pub mod schedules;
 pub mod sessions;
+pub mod skill_export;
 pub mod skill_import;
 pub mod skills;
 pub mod usage;

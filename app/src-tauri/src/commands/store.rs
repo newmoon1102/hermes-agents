@@ -254,6 +254,42 @@ pub async fn skill_import(
         .map_err(|e| err(ErrorCode::EIo, format!("import task failed: {e}")))?
 }
 
+/// Saves the skill as `<name>.skill` where the user picks in the native save dialog (opened from Rust, so the
+/// webview needs no dialog or file permission). `None` when the user cancels.
+#[tauri::command]
+pub async fn skill_export(app: tauri::AppHandle, state: State<'_, AppState>, name: String) -> Result<Option<SkillExportReport>, CommandError> {
+    use tauri::Manager;
+    use tauri_plugin_dialog::DialogExt;
+    let export = crate::store::skill_export::build_export(&state.skills, &name)?;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let mut dlg = app.dialog().file().set_file_name(format!("{name}.skill")).add_filter("Skill", &["skill"]);
+    if let Some(w) = app.get_webview_window("main") {
+        dlg = dlg.set_parent(&w);
+    }
+    dlg.save_file(move |f| {
+        let _ = tx.send(f);
+    });
+    let picked = rx.await.map_err(|_| err(ErrorCode::EIo, "save dialog closed unexpectedly"))?;
+    let Some(fp) = picked else { return Ok(None) };
+    let mut path = fp.into_path().map_err(|e| err(ErrorCode::EIo, format!("invalid picked path: {e}")))?;
+    // The dialog asked about replacing only the name it showed, so a name completed here must be new.
+    if !path.extension().is_some_and(|x| x.eq_ignore_ascii_case("skill")) {
+        let mut s = path.into_os_string();
+        s.push(".skill");
+        path = s.into();
+        if path.exists() {
+            return Err(err(ErrorCode::EIo, format!("'{}' already exists; choose another name", path.display())));
+        }
+    }
+    std::fs::write(&path, &export.bytes).map_err(|e| CommandError::io("save the skill package", &e))?;
+    let mut e = AuditLog::entry(AuditAction::SettingsChange, rfc3339(&(state.clock)()));
+    e.target_path = Some(path.to_string_lossy().to_string());
+    e.hash_after = Some(sha256_hex(&export.bytes));
+    e.message = Some(format!("skill '{name}' exported ({} files, {} bytes)", export.files.len(), export.bytes.len()));
+    state.audit.append(&e)?;
+    Ok(Some(SkillExportReport { path: path.to_string_lossy().to_string(), size_bytes: export.bytes.len() as u64, files: export.files, warnings: export.warnings }))
+}
+
 #[tauri::command]
 pub async fn schedules_list(state: State<'_, AppState>) -> Result<Vec<Schedule>, CommandError> {
     state.schedules.list()
