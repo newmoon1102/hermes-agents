@@ -1,4 +1,4 @@
-"""Builds the sample files the eval cases ask about (run: python3 -I make_fixtures.py). Files are committed, so this is
+"""Builds the sample files the eval cases ask about (run: py -3 -I make_fixtures.py; macOS/Linux: python3). Files are committed, so this is
 only needed to change them. Standard library only."""
 import os, zipfile
 

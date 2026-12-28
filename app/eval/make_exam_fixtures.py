@@ -1,6 +1,6 @@
 """Builds the harder sample files of the agent exam with the libraries real tools use (openpyxl, python-docx,
 python-pptx, reportlab). Files are committed, so this is only needed to change them:
-  python3 -I make_exam_fixtures.py     (prints the reference answers it computes from the same data)"""
+  py -3 -I make_exam_fixtures.py   (macOS/Linux: python3; prints the reference answers it computes from the same data)"""
 import datetime as dt, os, random
 from openpyxl import Workbook
 from openpyxl.styles import Font
