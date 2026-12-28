@@ -424,6 +424,8 @@ export const vi = {
   "tool.label.write_file": "ghi tệp",
   "tool.label.edit_file": "sửa tệp",
   "tool.label.multi_edit": "sửa nhiều chỗ",
+  "tool.label.doc_edit": "sửa tệp Word",
+  "tool.label.sheet_edit": "sửa ô Excel",
   "tool.label.list_dir": "xem thư mục",
   "tool.label.search_files": "tìm trong tệp",
   "tool.label.glob_files": "tìm tệp",

@@ -9,6 +9,7 @@ use crate::codeintel;
 use crate::docs;
 use crate::error::{err, redact, CmdResult};
 use crate::fs_guard::{self, atomic_write, backup_copy, canonical_roots, display_path, guard_read, is_within, precheck};
+use crate::office;
 use crate::model::{AppSettings, AuditAction, AuditEntry, AuditResult, Backend, CommandError, ErrorCode, Provider, TodoItem, TodoStatus};
 use crate::tasks::{assign, TaskAssigner, TaskInput, TaskPermission};
 use crate::util::{rfc3339, sha256_hex, Clock};
@@ -110,6 +111,7 @@ pub enum Call {
     Fetch { url: String },
     /// `existed` / `old_hash` are the state the user approved (None hash = file was absent).
     Write { path: String, content: String, existed: bool, old_hash: Option<String> },
+    Office { path: String, op: OfficeOp, old_hash: Option<String> },
     Edit { path: String, old: String, new: String, old_hash: Option<String> },
     /// `sandbox` is the container the user approved; `None` runs on the host.
     Run { command: String, cwd: PathBuf, timeout: std::time::Duration, sandbox: Option<sandbox::Sandbox> },
@@ -189,7 +191,7 @@ pub struct ToolOutput {
 }
 
 const READ_ONLY: &[&str] = &["list_dir", "read_file", "search_files", "glob_files", "skill_view", "todo_write", "git_info", "doc_outline", "doc_read", "doc_search", "sheet_query", "code_map", "code_symbols", "code_refs", "code_impact", "code_calls", "code_trace"];
-const FILE_WRITE: &[&str] = &["write_file", "edit_file", "multi_edit"];
+const FILE_WRITE: &[&str] = &["write_file", "edit_file", "multi_edit", "doc_edit", "sheet_edit"];
 /// Changes of a git repository (each asks every time; see `session_allowable`).
 const GIT_WRITE: &[&str] = &["git_init", "git_commit", "git_branch"];
 
@@ -424,6 +426,18 @@ pub fn tool_schemas_with(kind: RunKind, settings: &AppSettings, brave: bool) -> 
             "Apply 1..20 exact replacements to one file in order, all or nothing. Each `old` must match exactly once in the text as left by the previous edits. Needs user approval (shown as one combined diff); the file is backed up once.",
             json!({"path": {"type": "string"}, "edits": {"type": "array", "minItems": 1, "maxItems": 20, "items": {"type": "object", "properties": {"old": {"type": "string"}, "new": {"type": "string"}}, "required": ["old", "new"]}}}),
             &["path", "edits"],
+        ),
+        schema(
+            "doc_edit",
+            "Change text of a Word document (.docx) in place, keeping its formatting: 1..20 replacements, all or nothing. Each `old` is text within one paragraph or table cell (as doc_read shows it, without the `#` of a heading or the `|` between cells) and must occur exactly once. Headers, footers, footnotes, comments and paragraphs with tracked changes or fields cannot be changed. Needs user approval; the file is backed up first. Use this, not a shell command.",
+            json!({"path": {"type": "string"}, "edits": {"type": "array", "minItems": 1, "maxItems": 20, "items": {"type": "object", "properties": {"old": {"type": "string"}, "new": {"type": "string"}}, "required": ["old", "new"]}}}),
+            &["path", "edits"],
+        ),
+        schema(
+            "sheet_edit",
+            "Set cells of one sheet of an Excel workbook (.xlsx) in place, keeping cell formats. `value`: a number (send numbers as numbers, not text), a string, true/false, null to empty the cell, or a formula starting with `=`. In a date cell give YYYY-MM-DD. It does not insert or move rows. Formulas are calculated by Excel when the file is opened. Needs user approval; the file is backed up first. Use this, not a shell command.",
+            json!({"path": {"type": "string"}, "sheet": {"type": "string"}, "cells": {"type": "array", "minItems": 1, "maxItems": 100, "items": {"type": "object", "properties": {"cell": {"type": "string", "description": "Such as B7"}, "value": {"type": ["number", "string", "boolean", "null"]}}, "required": ["cell", "value"]}}}),
+            &["path", "sheet", "cells"],
         ),
         schema(
             "run_command",
@@ -706,6 +720,11 @@ fn in_git_dir(canon: &Path, roots_c: &[PathBuf]) -> bool {
 }
 
 fn guard_agent_write(env: &ToolEnv, raw: &str) -> CmdResult<(PathBuf, bool)> {
+    guard_agent_write_up_to(env, raw, fs_guard::MAX_WRITE_BYTES)
+}
+
+/// [`guard_agent_write`] with another limit on the size of the file that is replaced.
+fn guard_agent_write_up_to(env: &ToolEnv, raw: &str, max_bytes: u64) -> CmdResult<(PathBuf, bool)> {
     let c = candidate(env, raw)?;
     let roots = write_roots(env);
     precheck(&c, &roots)?;
@@ -736,8 +755,8 @@ fn guard_agent_write(env: &ToolEnv, raw: &str) -> CmdResult<(PathBuf, bool)> {
             if !meta.is_file() {
                 return denied(&canon, "target is not a regular file");
             }
-            if meta.len() > fs_guard::MAX_WRITE_BYTES {
-                return denied(&canon, "target is larger than 2 MiB");
+            if meta.len() > max_bytes {
+                return denied(&canon, &format!("target is larger than {} MiB", max_bytes / 1024 / 1024));
             }
             Ok((canon, true))
         }
@@ -866,6 +885,8 @@ pub fn prepare(env: &ToolEnv, name: &str, input: &Value) -> CmdResult<Prepared> 
                 | "write_file"
                 | "edit_file"
                 | "multi_edit"
+                | "doc_edit"
+                | "sheet_edit"
                 | "run_command"
                 | "memory_add"
                 | "skill_view"
@@ -1088,6 +1109,14 @@ pub fn prepare(env: &ToolEnv, name: &str, input: &Value) -> CmdResult<Prepared> 
                 call: Call::MultiEdit { path: raw, edits, old_hash: Some(sha256_hex(before.as_bytes())) },
                 approval: Some(approval_info(summary, Some(reviewable(unified_diff(&canon, &before, &after))?))),
             })
+        }
+        "doc_edit" | "sheet_edit" => {
+            let raw = str_arg(input, "path")?;
+            let op = parse_office(name, input)?;
+            let (canon, bytes) = read_office(env, &raw, &op)?;
+            let edited = op.apply(&bytes)?;
+            let summary = format!("Edit {} ({} change(s))", display_path(&canon), edited.changes.len());
+            Ok(Prepared { call: Call::Office { path: raw, op, old_hash: Some(sha256_hex(&bytes)) }, approval: Some(approval_info(summary, Some(reviewable(change_list(&edited.changes))?))) })
         }
         "ask_user" => {
             let (question, options) = parse_question(input)?;
@@ -1515,6 +1544,77 @@ fn write_audited(env: &ToolEnv, tool: &str, canon: &Path, exists: bool, new_byte
     }
 }
 
+// ---------------------------------------------------------------- Word and Excel
+
+/// The changes a `doc_edit` or `sheet_edit` call asks for.
+#[derive(Debug, Clone)]
+pub enum OfficeOp {
+    Doc(Vec<(String, String)>),
+    Sheet { sheet: String, cells: Vec<(String, office::CellValue)> },
+}
+
+impl OfficeOp {
+    fn tool(&self) -> &'static str {
+        match self {
+            OfficeOp::Doc(_) => "doc_edit",
+            OfficeOp::Sheet { .. } => "sheet_edit",
+        }
+    }
+
+    fn apply(&self, bytes: &[u8]) -> CmdResult<office::Edited> {
+        match self {
+            OfficeOp::Doc(edits) => office::docx_replace(bytes, edits),
+            OfficeOp::Sheet { sheet, cells } => office::xlsx_set(bytes, sheet, cells),
+        }
+    }
+}
+
+fn parse_office(name: &str, input: &Value) -> CmdResult<OfficeOp> {
+    if name == "doc_edit" {
+        return Ok(OfficeOp::Doc(parse_edits(input)?));
+    }
+    let sheet = str_arg(input, "sheet")?;
+    let cells = input.get("cells").and_then(|v| v.as_array()).filter(|a| (1..=100).contains(&a.len())).ok_or_else(|| err(ErrorCode::EParse, "'cells' must be a list of 1..100 {cell, value}"))?;
+    let cells = cells
+        .iter()
+        .map(|c| {
+            let cell = c.get("cell").and_then(|v| v.as_str()).ok_or_else(|| err(ErrorCode::EParse, "each entry needs a 'cell' such as B7"))?;
+            let value = match c.get("value") {
+                Some(Value::Null) => office::CellValue::Empty,
+                Some(Value::Bool(b)) => office::CellValue::Bool(*b),
+                Some(Value::Number(n)) => office::CellValue::Number(n.to_string()),
+                Some(Value::String(s)) if s.is_empty() => office::CellValue::Empty,
+                Some(Value::String(s)) => match s.strip_prefix('=') {
+                    Some(f) if !f.trim().is_empty() => office::CellValue::Formula(f.to_string()),
+                    _ => office::CellValue::Text(s.clone()),
+                },
+                _ => return Err(err(ErrorCode::EParse, format!("{cell}: 'value' must be a number, text, true/false or null"))),
+            };
+            Ok((cell.to_string(), value))
+        })
+        .collect::<CmdResult<_>>()?;
+    Ok(OfficeOp::Sheet { sheet, cells })
+}
+
+/// The path guard of a write, then the bytes of an existing document of the right kind.
+fn read_office(env: &ToolEnv, raw: &str, op: &OfficeOp) -> CmdResult<(PathBuf, Vec<u8>)> {
+    let (canon, exists) = guard_agent_write_up_to(env, raw, office::MAX_OFFICE_BYTES)?;
+    if !exists {
+        return Err(err(ErrorCode::ENotFound, "file does not exist; these tools change existing documents only").with_detail(display_path(&canon)));
+    }
+    let want = if matches!(op, OfficeOp::Doc(_)) { "docx" } else { "xlsx" };
+    if !canon.extension().is_some_and(|e| e.eq_ignore_ascii_case(want)) {
+        return Err(err(ErrorCode::EParse, format!("{} only changes .{want} files", op.tool())));
+    }
+    let bytes = std::fs::read(&canon).map_err(|e| CommandError::io("read file", &e))?;
+    Ok((canon, bytes))
+}
+
+/// The approval card: each changed place with the old and the new content.
+fn change_list(changes: &[office::Change]) -> String {
+    changes.iter().map(|c| format!("@@ {}\n-{}\n+{}\n", c.place, c.before, c.after)).collect()
+}
+
 // ---------------------------------------------------------------- execute
 
 /// F3: `Some(error output)` when the file is not in the state the user approved (existence or content hash differs).
@@ -1536,6 +1636,7 @@ fn changed_since_approval(canon: &Path, exists_now: bool, existed: bool, old_has
 pub fn write_target(env: &ToolEnv, call: &Call) -> Option<CmdResult<(PathBuf, bool)>> {
     match call {
         Call::Write { path, .. } | Call::Edit { path, .. } | Call::MultiEdit { path, .. } => Some(guard_agent_write(env, path)),
+        Call::Office { path, .. } => Some(guard_agent_write_up_to(env, path, office::MAX_OFFICE_BYTES)),
         _ => None,
     }
 }
@@ -1732,6 +1833,19 @@ pub async fn execute(env: &ToolEnv<'_>, call: Call) -> CmdResult<ToolOutput> {
             let after = apply_edits(&read_utf8(&canon)?, &edits)?;
             let note = write_audited(env, "multi_edit", &canon, true, after.as_bytes())?;
             ok(format!("Applied {} edits to {}{note}", edits.len(), display_path(&canon)))
+        }
+        Call::Office { path, op, old_hash } => {
+            let (canon, bytes) = read_office(env, &path, &op)?;
+            if let Some(out) = changed_since_approval(&canon, true, true, &old_hash) {
+                return Ok(out);
+            }
+            let edited = op.apply(&bytes)?;
+            let note = write_audited(env, op.tool(), &canon, true, &edited.bytes)?;
+            let mut out = format!("Changed {} place(s) in {}{note}", edited.changes.len(), display_path(&canon));
+            for n in &edited.notes {
+                out.push_str(&format!("\nNote: {n}"));
+            }
+            ok(out)
         }
         Call::Fetch { url } => {
             let reason = format!("web_fetch {}", web::audit_url(&url));

@@ -679,7 +679,7 @@ impl Rt<'_> {
             return result(text, is_error);
         }
         // Sub agents never write files at the same moment (the approval is checked against the file state at write time).
-        let _write_guard = if tag.is_some() && matches!(prepared.call, tools::Call::Write { .. } | tools::Call::Edit { .. } | tools::Call::MultiEdit { .. }) {
+        let _write_guard = if tag.is_some() && matches!(prepared.call, tools::Call::Write { .. } | tools::Call::Edit { .. } | tools::Call::MultiEdit { .. } | tools::Call::Office { .. }) {
             Some(self.write_lock.lock().await)
         } else {
             None
