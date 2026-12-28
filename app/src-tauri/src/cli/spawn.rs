@@ -24,6 +24,7 @@ pub fn app_note(bash: bool) -> String {
 
 const STDERR_CAP: usize = 4000;
 /// One stdout line is capped at this many bytes; the rest of an oversized line is dropped.
+use crate::model::Attachment;
 use super::athena;
 use super::gate::{Gate, Screen};
 use serde_json::{json, Value};
@@ -448,7 +449,11 @@ pub struct CliRun<'a> {
     pub gate: &'a Gate<'a>,
     pub app_session_id: &'a str,
     pub text: &'a str,
+    /// Files sent with the message: images, PDFs and plain-text files.
+    pub attachments: &'a [Attachment],
     pub model: Option<&'a str>,
+    /// `--effort`; `None` keeps the CLI's own choice.
+    pub effort: Option<&'a str>,
     /// The CLI conversation id stored in the app session, if any.
     pub resume: Option<&'a str>,
     /// Replaces the inline app note with a file holding the note and the memory notes.
@@ -546,6 +551,18 @@ pub async fn run_cli(run: &CliRun<'_>, sink: &dyn AgentSink) -> CliOutcome {
     let skip = if matches!(run.gate.kind, RunKind::Task(_)) { 0 } else { 1 };
     let extra: Vec<String> = roots.iter().skip(skip).map(|s| s.to_string()).collect();
     let mut args = build_args(effective_mode(run.gate.kind, run.gate.settings.cli_mode), run.gate.may_run_commands(), run.model, run.resume, &extra);
+    if let Some(e) = run.effort {
+        args.extend(["--effort".to_string(), e.to_string()]);
+    }
+    let web = run.gate.web_tools();
+    if let Some(i) = args.iter().position(|a| a == "--tools").filter(|_| !web.is_empty()) {
+        args[i + 1] = format!("{},{}", args[i + 1], web.join(","));
+    }
+    let content = match crate::agent::attachments::build_content(run.text, run.attachments) {
+        Ok(Value::String(text)) => json!([{"type":"text","text":text}]),
+        Ok(blocks) => blocks,
+        Err(e) => return fail(sink, e),
+    };
     if let Some(file) = run.prompt_file {
         use_prompt_file(&mut args, file);
     }
@@ -645,7 +662,7 @@ pub async fn run_cli(run: &CliRun<'_>, sink: &dyn AgentSink) -> CliOutcome {
                                 return fail(sink, too_old());
                             }
                             session.ready = true;
-                            session.send(json!({"type":"user","message":{"role":"user","content":[{"type":"text","text":run.text}]}}));
+                            session.send(json!({"type":"user","message":{"role":"user","content":content}}));
                         }
                         continue;
                     }

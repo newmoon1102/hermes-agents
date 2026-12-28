@@ -12,6 +12,7 @@ export interface SendOptions {
   model?: string | null;
   /** null / absent = every configured folder. */
   workspace?: string | null;
+  effort?: string | null;
   /** Files sent with this message; `shown` is what the chat displays for them. */
   attachments?: AttachmentInput[];
   shown?: ViewAttachment[];
@@ -115,6 +116,7 @@ export function useAgent(initialSessionId?: string | null): UseAgent {
         sessionId, text: trimmed, model: options.model ?? null,
         ...(skill ? { skill } : {}),
         ...(options.workspace ? { workspace: options.workspace } : {}),
+        ...(options.effort ? { effort: options.effort } : {}),
         ...(options.attachments?.length ? { attachments: options.attachments } : {}),
       });
       dispatch({ type: "runStarted", runId: started.runId, sessionId: started.sessionId });

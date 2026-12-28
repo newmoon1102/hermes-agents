@@ -55,7 +55,7 @@ async fn run(f: &Fixture, mode: CliMode, kind: RunKind) -> (Arc<CollectSink>, Cl
     let env = common::cli_env(&f.tmp.path().join("home"), &f.tmp.path().join("audit.jsonl"), common::fixed_clock());
     let approvals = Approvals::default();
     let gate = Gate::new(&env, &settings, kind, APP_SESSION, "test", &approvals);
-    let r = CliRun { gate: &gate, app_session_id: APP_SESSION, text: PROMPT, model: Some("claude-sonnet-5-5"), resume: None, prompt_file: None };
+    let r = CliRun { gate: &gate, app_session_id: APP_SESSION, text: PROMPT, attachments: &[], effort: None, model: Some("claude-sonnet-5-5"), resume: None, prompt_file: None };
     let o = run_cli(&r, sink.as_ref()).await;
     (sink, o)
 }
@@ -231,19 +231,19 @@ async fn f_tool_lists_per_mode_and_the_shell_setting() {
 
     run(&f, CliMode::ReadOnly, RunKind::Interactive).await;
     let a = argv(&f);
-    assert_eq!(tools_of(&a), "Read,Glob,Grep");
+    assert_eq!(tools_of(&a), "Read,Glob,Grep,WebSearch,WebFetch", "chat also gets the web tools the Settings switches allow");
     assert_eq!(mode_of(&a), "default");
 
     run(&f, CliMode::AcceptEdits, RunKind::Interactive).await;
-    assert_eq!(tools_of(&argv(&f)), "Read,Glob,Grep,Edit,Write,Bash");
+    assert_eq!(tools_of(&argv(&f)), "Read,Glob,Grep,Edit,Write,Bash,WebSearch,WebFetch");
 
     let mut off = fixture(&format!("{DUMP}\n{OK_RESULT}"));
     off.settings.shell_enabled = false;
     run(&off, CliMode::AcceptEdits, RunKind::Interactive).await;
     let a = argv(&off);
-    assert_eq!(tools_of(&a), "Read,Glob,Grep,Edit,Write");
+    assert_eq!(tools_of(&a), "Read,Glob,Grep,Edit,Write,WebSearch,WebFetch");
     assert_eq!(mode_of(&a), "default");
-    assert!(!a.iter().any(|x| x.contains("WebFetch")));
+    assert!(!a.iter().any(|x| x == "--allowedTools"), "nothing is pre-approved on the command line");
     assert_eq!(a[a.iter().position(|x| x == "--model").unwrap() + 1], "claude-sonnet-5-5");
 
     // Scheduled runs are forced read-only even when the setting says acceptEdits.
@@ -270,7 +270,7 @@ async fn g_stop_mid_run_kills_the_child() {
     let task = tokio::spawn(async move {
         let approvals = Approvals::default();
         let gate = Gate::new(&env, &settings, RunKind::Interactive, "s", "test", &approvals);
-        let r = CliRun { gate: &gate, app_session_id: "s", text: PROMPT, model: None, resume: None, prompt_file: None };
+        let r = CliRun { gate: &gate, app_session_id: "s", text: PROMPT, attachments: &[], effort: None, model: None, resume: None, prompt_file: None };
         run_cli(&r, s2.as_ref()).await
     });
     let pid2_file = f.out.join("pid2");

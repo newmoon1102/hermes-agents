@@ -177,17 +177,22 @@ pub struct AgentSendRequest {
     pub session_id: Option<String>,
     pub text: String,
     pub model: Option<String>,
-    /// Skill the user invoked with `/<name>` (API backend only; the CLI backend ignores it).
+    /// Skill the user invoked with `/<name>`.
     #[serde(default)]
     pub skill: Option<String>,
     /// Working folder chosen under the input box for this run. It must be one of the allowed folders in Settings;
-    /// the run then sees only that folder (API backend only). Empty / absent keeps all configured folders.
+    /// the run then sees only that folder. Empty / absent keeps all configured folders.
     #[serde(default)]
     pub workspace: Option<String>,
-    /// Files attached to this message (API backend only): images, PDFs and plain-text files.
+    /// Files attached to this message: images, PDFs and plain-text files.
     #[serde(default)]
     pub attachments: Vec<Attachment>,
+    /// How hard the model should think, one of [`EFFORTS`] (CLI backend only). Absent keeps the CLI's choice.
+    #[serde(default)]
+    pub effort: Option<String>,
 }
+/// What `--effort` of the Claude Code CLI takes.
+pub const EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 /// One attached file: the name is for display; the kind is decided from the bytes.
 #[derive(Debug, Clone, Serialize, Deserialize)] #[serde(rename_all = "camelCase")]
 pub struct Attachment { pub name: String, pub data_base64: String }

@@ -101,9 +101,9 @@ describe("attaching files to a message", () => {
     expect(screen.getByRole("list", { name: "Tệp đính kèm" })).toBeInTheDocument();
   });
 
-  it("the Claude Code CLI backend has no + button", async () => {
+  it("the Claude Code CLI backend takes files too", async () => {
     await open(defaultSettings(), "claudeCode");
-    expect(screen.queryByRole("button", { name: "Đính kèm tệp" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Đính kèm tệp" })).toBeInTheDocument();
   });
 
   it("a reopened chat shows the files of its messages as chips, never their content", async () => {
@@ -145,10 +145,10 @@ describe("attaching files to a message", () => {
     expect(screen.queryByText("Thả tệp vào đây để đính kèm")).toBeNull();
   });
 
-  it("a CLI-backend chat does not take drops", async () => {
+  it("a CLI-backend chat takes drops", async () => {
     await open(defaultSettings(), "claudeCode");
     const chat = document.querySelector("section.chat") as HTMLElement;
     fireEvent.dragEnter(chat, { dataTransfer: { types: ["Files"], files: [] } });
-    expect(screen.queryByText("Thả tệp vào đây để đính kèm")).toBeNull();
+    expect(screen.getByText("Thả tệp vào đây để đính kèm")).toBeInTheDocument();
   });
 });

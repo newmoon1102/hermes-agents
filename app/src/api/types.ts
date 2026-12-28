@@ -80,10 +80,12 @@ export type ApprovalDecision = "once" | "session" | "deny";
 export type ToolPhase = "requested" | "awaitingApproval" | "running" | "done" | "denied" | "error";
 export interface AgentSendRequest {
   sessionId: string | null; text: string; model: string | null; skill?: string | null;
-  /** One of `allowedRoots`, exactly as stored: the run then sees only that folder (API backend). */
+  /** One of `allowedRoots`, exactly as stored: the run then sees only that folder. */
   workspace?: string | null;
-  /** Files for this message (API backend): images, PDFs and plain-text files, as base64. */
+  /** Files for this message: images, PDFs and plain-text files, as base64. */
   attachments?: AttachmentInput[];
+  /** CLI backend only. */
+  effort?: string | null;
 }
 export interface AttachmentInput { name: string; dataBase64: string; }
 /** A file of a message as the chat shows it; `kind` is decided by the backend from the file's bytes. */

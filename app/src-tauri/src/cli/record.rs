@@ -7,6 +7,7 @@ use super::spawn::{app_note, is_valid_cli_session_id, run_cli, CliOutcome, CliRu
 use crate::agent::approval::{Approvals, SessionAllow};
 use crate::agent::{NoProposals, ProposalSink, SkillStore, AgentEvent, AgentSink, MemoryStore, RunKind, TASK_SESSION_PREFIX};
 use crate::audit::AuditLog;
+use crate::model::Attachment;
 use crate::model::*;
 use crate::store::memory::FileMemoryStore;
 use crate::state::AppState;
@@ -148,6 +149,20 @@ struct RecSink<'a> {
 }
 
 impl RecSink<'_> {
+    /// A web request: the address without its query, or the masked search words, as the API backend records them.
+    fn audit_web(&self, name: &str, input: &Value, reason: &str) {
+        let text = |k: &str| input.get(k).and_then(|v| v.as_str()).unwrap_or("");
+        let what = match name {
+            "WebFetch" => format!("web_fetch {}", crate::agent::web::audit_url(text("url"))),
+            _ => format!("web_search {}", crate::agent::search::audit_query(text("query"))),
+        };
+        let mut e = AuditLog::entry(AuditAction::AgentFetch, crate::util::rfc3339(&(self.env.clock)()));
+        e.actor = AUDIT_ACTOR.to_string();
+        e.reason = Some(what);
+        e.message = Some(reason.to_string());
+        let _ = self.env.audit.append(&e);
+    }
+
     fn audit_edit(&self, name: &str, input: &Value, reason: &str) {
         let mut e = AuditLog::entry(AuditAction::AgentWrite, crate::util::rfc3339(&(self.env.clock)()));
         e.actor = AUDIT_ACTOR.to_string();
@@ -174,6 +189,9 @@ impl AgentSink for RecSink<'_> {
         if let AgentEvent::Tool { call_id, name, phase: phase @ (ToolPhase::Running | ToolPhase::Done), input, .. } = &ev {
             if (name == "Edit" || name == "Write" || name == "Bash") && self.audited.lock().unwrap_or_else(|p| p.into_inner()).insert(call_id.clone()) {
                 self.audit_edit(name, input, if *phase == ToolPhase::Running { AUDIT_REASON } else { UNGATED_REASON });
+            }
+            if (name == "WebFetch" || name == "WebSearch") && self.audited.lock().unwrap_or_else(|p| p.into_inner()).insert(call_id.clone()) {
+                self.audit_web(name, input, if *phase == ToolPhase::Running { AUDIT_REASON } else { UNGATED_REASON });
             }
         }
         self.rec.lock().unwrap_or_else(|p| p.into_inner()).observe(&ev);
@@ -207,6 +225,17 @@ impl Drop for SaveOnDrop {
     }
 }
 
+/// What one chat message or task run sends to the CLI.
+#[derive(Default)]
+pub struct CliMessage<'a> {
+    pub text: &'a str,
+    /// Sent with `/<skill>` (or named by a task): the skill goes to the CLI with the message, not into the saved chat.
+    pub skill: Option<&'a str>,
+    pub attachments: &'a [Attachment],
+    pub model: Option<&'a str>,
+    pub effort: Option<&'a str>,
+}
+
 /// Run one CLI turn for app session `session_id`: resume the stored CLI conversation, stream to `sink`,
 /// then save the session and audit observed edits.
 #[allow(clippy::too_many_arguments)]
@@ -220,23 +249,20 @@ pub async fn run_cli_recorded(
     sink: &dyn AgentSink,
     approvals: &Approvals,
 ) -> RecordedRun {
-    run_cli_skill(env, settings, kind, session_id, text, None, model, sink, approvals).await
+    run_cli_message(env, settings, kind, session_id, CliMessage { text, model, ..Default::default() }, sink, approvals).await
 }
 
-/// [`run_cli_recorded`] for a message sent with `/<skill>` (or a task that names one): the skill goes to the CLI
-/// with the message, not into the saved chat.
-#[allow(clippy::too_many_arguments)]
-pub async fn run_cli_skill(
+/// [`run_cli_recorded`] with everything a message can carry.
+pub async fn run_cli_message(
     env: &CliEnv,
     settings: &AppSettings,
     kind: RunKind,
     session_id: &str,
-    text: &str,
-    skill: Option<&str>,
-    model: Option<&str>,
+    message: CliMessage<'_>,
     sink: &dyn AgentSink,
     approvals: &Approvals,
 ) -> RecordedRun {
+    let CliMessage { text, skill, attachments, model, effort } = message;
     let stored = match env.sessions.get(session_id) {
         Ok(f) => f,
         Err(e) => {
@@ -247,7 +273,16 @@ pub async fn run_cli_skill(
     // An invalid stored id (not UUID-shaped) is never passed to `--resume`: start a fresh CLI conversation.
     let resume = stored.as_ref().and_then(|f| f.cli_session_id.clone()).filter(|id| is_valid_cli_session_id(id));
     let mut base = stored.map(|f| f.messages).unwrap_or_default();
-    base.push(json!({"role":"user","content":[{"type":"text","text":text}]}));
+    // The chat keeps the files as the API backend saves them, so they show again when it is reopened.
+    let content = match crate::agent::attachments::build_content(text, attachments) {
+        Ok(Value::String(t)) => json!([{"type":"text","text":t}]),
+        Ok(blocks) => blocks,
+        Err(e) => {
+            sink.emit(AgentEvent::Error(e.clone()));
+            return RecordedRun { outcome: CliOutcome::default(), error: Some(e) };
+        }
+    };
+    base.push(json!({"role":"user","content":content}));
     let rec = Arc::new(Mutex::new(Recorder::default()));
     let cli_id: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
     let guard = SaveOnDrop {
@@ -271,7 +306,7 @@ pub async fn run_cli_skill(
     if let Some((name, (body, files))) = skill.and_then(|n| env.skills.view_parts(n).ok().map(|s| (n, s))) {
         crate::agent::prompt::append_invoked_skill_parts(&mut sent, name, &body, files.as_deref());
     }
-    let run = CliRun { gate: &gate, app_session_id: session_id, text: &sent, model, resume: resume.as_deref(), prompt_file: prompt_file.as_deref() };
+    let run = CliRun { gate: &gate, app_session_id: session_id, text: &sent, attachments, model, effort, resume: resume.as_deref(), prompt_file: prompt_file.as_deref() };
     let outcome = run_cli(&run, &rsink).await;
     if let Some(id) = outcome.cli_session_id.clone() {
         *cli_id.lock().unwrap_or_else(|p| p.into_inner()) = Some(id);

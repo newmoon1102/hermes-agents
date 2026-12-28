@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { settingsGet, workspacePick } from "../api/commands";
 import type { AppSettings, CommandError } from "../api/types";
 import { toCommandError } from "../i18n/vi";
-import { effectiveWorkspace, isModelIdFor, MODEL_KEYS, modelProvider, readChoice, WORKSPACE_KEY, writeChoice } from "../state/composerOptions";
+import { EFFORT_KEY, EFFORTS, type Effort, effectiveWorkspace, isModelIdFor, MODEL_KEYS, modelProvider, readChoice, WORKSPACE_KEY, writeChoice } from "../state/composerOptions";
 import { addRoot } from "../state/settings";
 
 export interface ComposerChoice {
@@ -12,6 +12,9 @@ export interface ComposerChoice {
   model: string | null;
   setWorkspace: (path: string | null) => void;
   setModel: (model: string | null) => void;
+  /** CLI backend only; null = the CLI's own choice. */
+  effort: Effort | null;
+  setEffort: (effort: Effort | null) => void;
   /** Opens the native dialog; a new folder is added to the settings and selected. */
   addFolder: () => Promise<"added" | "cancelled" | CommandError>;
 }
@@ -21,6 +24,11 @@ export function useComposerOptions(settings: AppSettings | null, onSettings?: (s
   const [storedModels, setStoredModels] = useState(() => ({
     anthropic: readChoice(MODEL_KEYS.anthropic), fpt: readChoice(MODEL_KEYS.fpt),
   }));
+  const [storedEffort, setStoredEffort] = useState(() => readChoice(EFFORT_KEY));
+  const setEffort = (effort: Effort | null) => {
+    setStoredEffort(effort ?? "");
+    writeChoice(EFFORT_KEY, effort ?? "");
+  };
   const provider = modelProvider(settings);
   const storedModel = storedModels[provider];
   const latest = useRef(settings);
@@ -52,6 +60,7 @@ export function useComposerOptions(settings: AppSettings | null, onSettings?: (s
   return {
     workspace: effectiveWorkspace(storedFolder, settings?.allowedRoots ?? []),
     model: isModelIdFor(provider, storedModel) ? storedModel : null,
-    setWorkspace, setModel, addFolder,
+    effort: EFFORTS.find((e) => e === storedEffort) ?? null,
+    setWorkspace, setModel, setEffort, addFolder,
   };
 }

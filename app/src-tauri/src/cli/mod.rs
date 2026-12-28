@@ -10,5 +10,5 @@ pub mod stream;
 
 pub use spawn::{check_batch_cwd, build_args, build_env, check, effective_mode, run_cli, CliOutcome, CliRun, app_note};
 pub use gate::Gate;
-pub use record::{run_cli_recorded, run_cli_skill, CliEnv, RecordedRun};
+pub use record::{run_cli_recorded, run_cli_message, CliMessage, CliEnv, RecordedRun};
 pub use stream::CliParser;

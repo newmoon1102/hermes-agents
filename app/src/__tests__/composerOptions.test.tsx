@@ -378,3 +378,26 @@ describe("composer options: menu behaviour", () => {
     expect(within(list()).queryByText(/^Mặc định \(/)).toBeNull();
   });
 });
+
+describe("composer options: effort (Claude Code)", () => {
+  const chip = () => screen.getByRole("button", { name: /^Mức suy luận:/ });
+
+  it("is offered for the CLI backend only, is remembered and is sent with the message", async () => {
+    localStorage.clear();
+    const ipc = backend({ backend: "claudeCode" });
+    render(<ChatScreen backend="claudeCode" settings={{ ...defaultSettings(), backend: "claudeCode" }} />);
+    await settle();
+    fireEvent.click(chip());
+    fireEvent.click(option("Cao"));
+    expect(chip()).toHaveTextContent("Cao");
+    expect(localStorage.getItem("hermes.chat.effort")).toBe("high");
+    fireEvent.change(input(), { target: { value: "hi" } });
+    await send(ipc);
+    expect((ipc.last("agent_send")?.args as { req: { effort?: string } }).req.effort).toBe("high");
+  });
+
+  it("is not offered on the API backend", async () => {
+    await open();
+    expect(screen.queryByRole("button", { name: /^Mức suy luận:/ })).toBeNull();
+  });
+});

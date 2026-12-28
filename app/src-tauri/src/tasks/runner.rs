@@ -11,7 +11,7 @@ use crate::agent::approval::{Approvals, SessionAllow};
 use crate::agent::{check_invoked_skill, input_tokens, run_agent, to_wire, AgentEnv, AgentEvent, AgentSink, RunHandle, RunKind, RunParams, RunSummary};
 use crate::cli::spawn::is_valid_cli_session_id;
 use crate::cli::stream::mask_secrets;
-use crate::cli::{run_cli_skill, CliEnv, RecordedRun};
+use crate::cli::{run_cli_message, CliMessage, CliEnv, RecordedRun};
 use crate::commands::agent::{model_ok, run_model, session_busy, settings_for_workspace, stop_run};
 use crate::error::{err, redact, CmdResult};
 use crate::fs_guard::is_within;
@@ -354,7 +354,7 @@ impl Job {
                 Err(e) => End::failed(&e),
             },
             Job::Cli { env, settings, kind, session_id, text, skill, model } => {
-                End::from_cli(run_cli_skill(env, settings, *kind, session_id, text, skill.as_deref(), model.as_deref(), sink, approvals).await)
+                End::from_cli(run_cli_message(env, settings, *kind, session_id, CliMessage { text, skill: skill.as_deref(), model: model.as_deref(), ..Default::default() }, sink, approvals).await)
             }
         }
     }
