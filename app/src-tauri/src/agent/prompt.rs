@@ -293,7 +293,8 @@ Only the workspace folder that contains the cwd is mounted, at /work; the rest o
 /// What the model must know about the shell of `run_command` on the user's machine: knowing only the OS, it writes
 /// `a; b`, which `cmd` passes to `a` as arguments.
 fn host_shell_note(os: &str) -> Option<&'static str> {
-    (os == "windows").then_some("Shell: run_command uses cmd.exe (`cmd /C`), not PowerShell or sh. Join commands with `&&` or `&`, never `;`. Write variables as %NAME% and use Windows commands (dir, type, findstr).\n")
+    (os == "windows").then_some("Shell: run_command uses cmd.exe (`cmd /C`), not PowerShell or sh. Join commands with `&&` or `&`, never `;`. Write variables as %NAME% and use Windows commands (dir, type, findstr). \
+Skills and documents often give Linux or macOS commands: run the Windows form instead (py -3 for python3, py -3 -m pip for pip, dir for ls, type for cat, findstr for grep, copy and move for cp and mv, set NAME=value for export). cmd has no heredoc: write a longer script with write_file, then run it.\n")
 }
 
 pub fn build_system_prompt(
@@ -336,7 +337,8 @@ mod tests {
 
     #[test]
     fn only_windows_is_told_about_cmd() {
-        assert!(host_shell_note("windows").unwrap().contains("never `;`"));
+        let note = host_shell_note("windows").unwrap();
+        assert!(note.contains("never `;`") && note.contains("py -3 for python3") && note.contains("no heredoc"));
         assert!(host_shell_note("linux").is_none() && host_shell_note("macos").is_none());
     }
 }

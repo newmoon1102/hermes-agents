@@ -39,7 +39,7 @@ Apply to every non-trivial request in this folder:
 - Replies and confirmations: Vietnamese. Agent/skill files and memory files: English. Japanese terms unchanged.
 - Agent file template (enforced by lint): frontmatter `name` (= file stem), `description` (≤1024 chars, no marketing words), `tools` (must include Read and Write; never Agent/Task), `model` (haiku|sonnet|opus); sections `## Start`, `## Knowledge`, `## Procedure`, `## Technical checks`, `## Common mistakes`; Start must point to the CONTRACT.
 - Every Technical check line must contain "passes when" (or "is a finding").
-- Lint command: `python3 tools/lint_agents.py agents` (on this machine use `py -3`; plain `python` is the Windows Store stub).
+- Lint command: `py -3 tools/lint_agents.py agents` (macOS/Linux: `python3`). On the Windows machine plain `python` was the Windows Store stub.
 - File naming for reports: `<type>_<topic>_v<N>.<ext>` in `.harness/output/`.
 
 ## 6. Memory

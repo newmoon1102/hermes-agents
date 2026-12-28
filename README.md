@@ -12,9 +12,14 @@ Cả ba theo `agent-contract.md` của /orchestrate (task card, OUT, `## Verific
 
 ## Cài
 
-- Chép `agents/*.md` vào `~/.claude/agents/` (mọi dự án) hoặc `<dự án>/.claude/agents/`.
+- Chép `agents/*.md` vào `~/.claude/agents/` (mọi dự án) hoặc `<dự án>/.claude/agents/`. Trên Windows (PowerShell, chạy ở thư mục repo):
+
+  ```powershell
+  New-Item -ItemType Directory -Force "$env:USERPROFILE\.claude\agents" | Out-Null
+  Copy-Item agents\*.md "$env:USERPROFILE\.claude\agents\"
+  ```
 - Khởi động lại Claude Code để agent được gọi đúng tên (khi đó danh sách tool mới bị khoá thật).
-- Kiểm tra: `python3 tools/lint_agents.py agents` phải báo PASS cho cả 3.
+- Kiểm tra: `py -3 tools/lint_agents.py agents` phải báo PASS cho cả 3 (macOS/Linux: `python3`).
 
 ## Gắn vào /orchestrate (đề xuất)
 

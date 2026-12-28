@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Lint Claude Code agent files against the /orchestrate agent template.
 
-Usage: python3 lint_agents.py <agents_dir>
+Usage: py -3 lint_agents.py <agents_dir>   (macOS/Linux: python3)
 """
 import re
 import sys

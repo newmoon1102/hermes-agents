@@ -28,8 +28,9 @@ Priorities: matching the contract's names and payloads, accessible markup, Vietn
 4. Write the change record to `OUT` with the contract's `## Verification` section (real command output summaries).
 
 ## Technical checks
-- `cd app && npx tsc --noEmit -p . 2>&1 | grep -E "<your files>"` → passes when no output.
-- `cd app && npx vitest run <your tests> 2>&1 | tail -8` → passes when `failed` is absent.
+Commands are written for Windows and also run on macOS and Linux (no `grep`, `tail` or pipes).
+- `cd app && npx tsc --noEmit -p .` → passes when no error names your files.
+- `cd app && npx vitest run <your tests>` → passes when the summary shows no `failed`.
 
 ## Common mistakes
 - Using a command or event name that differs from the contract → copy names from the contract tables.
