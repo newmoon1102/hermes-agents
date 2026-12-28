@@ -2,14 +2,19 @@
 //! events plus the CLI conversation id for `--resume`) and audits observed Edit/Write tool calls.
 //! Contract: outputs/T1-contract.md section 5.
 
-use super::spawn::{is_valid_cli_session_id, run_cli, CliOutcome, CliRun, APP_NOTE};
+use super::gate::Gate;
+use super::spawn::{app_note, is_valid_cli_session_id, run_cli, CliOutcome, CliRun};
+use crate::agent::approval::{Approvals, SessionAllow};
 use crate::agent::{AgentEvent, AgentSink, MemoryStore, RunKind, TASK_SESSION_PREFIX};
 use crate::audit::AuditLog;
 use crate::model::*;
 use crate::store::memory::FileMemoryStore;
+use crate::state::AppState;
 use crate::store::sessions::SqliteSessionStore;
+use crate::store::skills::FileSkillStore;
 use crate::util::Clock;
 use serde_json::{json, Value};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 pub const AUDIT_ACTOR: &str = "claude-code-cli";
@@ -18,7 +23,9 @@ pub const RESUME_NOTE: &str =
     "\n[The previous Claude Code CLI conversation could not be resumed. The next message starts a new CLI conversation; this chat history stays visible.]\n";
 /// Sorts after the deltas of the failed run.
 const RESUME_NOTE_SEQ: u64 = 1 << 40;
-pub const AUDIT_REASON: &str = "observed from Claude Code CLI; not gated by the app";
+pub const AUDIT_REASON: &str = "run by Claude Code CLI after the app allowed it";
+/// The CLI reported a change it never asked about.
+pub const UNGATED_REASON: &str = "observed from Claude Code CLI; not gated by the app";
 
 /// What the recorder needs from the app.
 #[derive(Clone)]
@@ -26,7 +33,27 @@ pub struct CliEnv {
     pub sessions: Arc<SqliteSessionStore>,
     pub audit: Arc<AuditLog>,
     pub memory: Arc<FileMemoryStore>,
+    pub skills: Arc<FileSkillStore>,
+    pub session_allow: Arc<SessionAllow>,
+    pub agent_home: PathBuf,
+    /// The app's own folders: never readable as workspace files, never writable.
+    pub protected: Vec<PathBuf>,
     pub clock: Clock,
+}
+
+impl CliEnv {
+    pub fn of(st: &AppState) -> Self {
+        CliEnv {
+            sessions: st.sessions.clone(),
+            audit: st.audit.clone(),
+            memory: st.memory.clone(),
+            skills: st.skills.clone(),
+            session_allow: st.session_allow.clone(),
+            agent_home: st.agent_home.clone(),
+            protected: st.protected_paths(),
+            clock: st.clock.clone(),
+        }
+    }
 }
 
 pub struct RecordedRun {
@@ -43,6 +70,7 @@ struct Recorder {
     assistant: Vec<Value>,
     results: Vec<Value>,
     error: Option<CommandError>,
+    calls: std::collections::HashSet<String>,
 }
 
 impl Recorder {
@@ -77,17 +105,20 @@ impl Recorder {
                 }
                 self.text.push_str(text);
             }
-            AgentEvent::Tool { call_id, name, phase: ToolPhase::Running, input, .. } => {
+            AgentEvent::Tool { call_id, name, phase: ToolPhase::Requested | ToolPhase::Running, input, .. } => {
+                if !self.calls.insert(call_id.clone()) {
+                    return;
+                }
                 if !self.results.is_empty() {
                     self.flush_round();
                 }
                 self.flush_text();
                 self.assistant.push(json!({"type":"tool_use","id":call_id,"name":name,"input":input}));
             }
-            AgentEvent::Tool { call_id, phase: p @ (ToolPhase::Done | ToolPhase::Error), output, is_error, .. } => {
+            AgentEvent::Tool { call_id, phase: p @ (ToolPhase::Done | ToolPhase::Error | ToolPhase::Denied), output, is_error, .. } => {
                 self.flush_assistant();
                 let mut b = json!({"type":"tool_result","tool_use_id":call_id,"content":output.clone().unwrap_or_default()});
-                if *is_error || *p == ToolPhase::Error {
+                if *is_error || *p != ToolPhase::Done {
                     b["is_error"] = json!(true);
                 }
                 self.results.push(b);
@@ -98,14 +129,15 @@ impl Recorder {
     }
 }
 
-/// Forwards every event to the real sink, records it, and audits observed Edit/Write calls as they happen
-/// (so a Stop mid-run keeps the entries). An audit failure never touches the run.
+/// Forwards every event to the real sink, records it, and audits edits and commands as the app allows them
+/// (so a Stop mid-run keeps the entries). One that reports success without having been asked is audited too. An audit failure never touches the run.
 struct RecSink<'a> {
     inner: &'a dyn AgentSink,
     rec: Arc<Mutex<Recorder>>,
     /// CLI conversation id, stored the moment `system/init` arrives so a Stop keeps it.
     cli_id: Arc<Mutex<Option<String>>>,
     env: &'a CliEnv,
+    audited: Mutex<std::collections::HashSet<String>>,
     /// Audit source: `task:<id>` for a background task, none for chat and scheduled runs.
     source: Option<String>,
     /// `Done` is held back until the session is saved, so the UI never reloads a stale session on `agent:done`.
@@ -113,13 +145,20 @@ struct RecSink<'a> {
 }
 
 impl RecSink<'_> {
-    fn audit_edit(&self, name: &str, input: &Value) {
+    fn audit_edit(&self, name: &str, input: &Value, reason: &str) {
         let mut e = AuditLog::entry(AuditAction::AgentWrite, crate::util::rfc3339(&(self.env.clock)()));
         e.actor = AUDIT_ACTOR.to_string();
-        e.reason = Some(AUDIT_REASON.to_string());
+        e.reason = Some(reason.to_string());
         e.source_path = self.source.clone();
         e.target_path = input.get("file_path").and_then(|p| p.as_str()).map(super::stream::mask_secrets);
-        e.message = Some(super::stream::mask_secrets(&format!("tool {name} (no content recorded)")));
+        let what = match input.get("command").and_then(|c| c.as_str()) {
+            Some(c) if name == "Bash" => format!("command: {}", c.chars().take(500).collect::<String>()),
+            _ => format!("tool {name} (no content recorded)"),
+        };
+        if name == "Bash" {
+            e.action = AuditAction::AgentCommand;
+        }
+        e.message = Some(super::stream::mask_secrets(&what));
         let _ = self.env.audit.append(&e);
     }
 }
@@ -129,9 +168,9 @@ impl AgentSink for RecSink<'_> {
         *self.cli_id.lock().unwrap_or_else(|p| p.into_inner()) = Some(id.to_string());
     }
     fn emit(&self, ev: AgentEvent) {
-        if let AgentEvent::Tool { name, phase: ToolPhase::Running, input, .. } = &ev {
-            if name == "Edit" || name == "Write" {
-                self.audit_edit(name, input);
+        if let AgentEvent::Tool { call_id, name, phase: phase @ (ToolPhase::Running | ToolPhase::Done), input, .. } = &ev {
+            if (name == "Edit" || name == "Write" || name == "Bash") && self.audited.lock().unwrap_or_else(|p| p.into_inner()).insert(call_id.clone()) {
+                self.audit_edit(name, input, if *phase == ToolPhase::Running { AUDIT_REASON } else { UNGATED_REASON });
             }
         }
         self.rec.lock().unwrap_or_else(|p| p.into_inner()).observe(&ev);
@@ -175,6 +214,7 @@ pub async fn run_cli_recorded(
     text: &str,
     model: Option<&str>,
     sink: &dyn AgentSink,
+    approvals: &Approvals,
 ) -> RecordedRun {
     let stored = match env.sessions.get(session_id) {
         Ok(f) => f,
@@ -198,12 +238,14 @@ pub async fn run_cli_recorded(
         cli_id: cli_id.clone(),
     };
     let source = matches!(kind, RunKind::Task(_)).then(|| format!("task:{}", session_id.strip_prefix(TASK_SESSION_PREFIX).unwrap_or(session_id)));
-    let rsink = RecSink { inner: sink, rec: rec.clone(), cli_id: cli_id.clone(), env, source, done: Mutex::new(None) };
+    let rsink = RecSink { inner: sink, rec: rec.clone(), cli_id: cli_id.clone(), env, audited: Default::default(), source, done: Mutex::new(None) };
     // Memory notes, as the API backend gets them. The CLI keeps the system prompt of a conversation's first
     // request, so a resumed chat sees the notes it started with. A file that cannot be written only costs the notes.
     let notes = crate::agent::prompt::memory_section(settings, env.memory.as_ref(), kind, false);
-    let prompt_file = (!notes.is_empty()).then(|| env.memory.cli_prompt_file(&format!("{APP_NOTE}{notes}\n")).ok()).flatten();
-    let run = CliRun { settings, kind, app_session_id: session_id, text, model, resume: resume.as_deref(), prompt_file: prompt_file.as_deref() };
+    let gate = Gate::new(env, settings, kind, session_id, text, approvals);
+    let note = app_note(gate.may_run_commands());
+    let prompt_file = (!notes.is_empty()).then(|| env.memory.cli_prompt_file(&format!("{note}{notes}\n")).ok()).flatten();
+    let run = CliRun { gate: &gate, app_session_id: session_id, text, model, resume: resume.as_deref(), prompt_file: prompt_file.as_deref() };
     let outcome = run_cli(&run, &rsink).await;
     if let Some(id) = outcome.cli_session_id.clone() {
         *cli_id.lock().unwrap_or_else(|p| p.into_inner()) = Some(id);

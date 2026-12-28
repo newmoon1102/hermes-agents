@@ -5,7 +5,8 @@ mod common;
 
 use common::CollectSink;
 use hermes_companion_lib::agent::{AgentEvent, RunKind};
-use hermes_companion_lib::cli::{check, run_cli, CliOutcome, CliRun};
+use hermes_companion_lib::agent::approval::Approvals;
+use hermes_companion_lib::cli::{check, run_cli, CliOutcome, CliRun, Gate};
 use hermes_companion_lib::model::*;
 use hermes_companion_lib::settings::default_settings;
 use std::os::unix::fs::PermissionsExt;
@@ -37,7 +38,7 @@ fn fixture(body: &str) -> Fixture {
     std::fs::create_dir_all(&work).unwrap();
     std::fs::create_dir_all(&out).unwrap();
     let claude = tmp.path().join("claude");
-    std::fs::write(&claude, format!("#!/bin/sh\nOUT='{}'\n{body}\n", out.display())).unwrap();
+    std::fs::write(&claude, common::claude_script(&out, body)).unwrap();
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
     let mut settings = default_settings();
     settings.backend = Backend::ClaudeCode;
@@ -51,7 +52,10 @@ async fn run(f: &Fixture, mode: CliMode, kind: RunKind) -> (Arc<CollectSink>, Cl
     let mut settings = f.settings.clone();
     settings.cli_mode = mode;
     let sink = Arc::new(CollectSink::default());
-    let r = CliRun { settings: &settings, kind, app_session_id: APP_SESSION, text: PROMPT, model: Some("claude-sonnet-5-5"), resume: None, prompt_file: None };
+    let env = common::cli_env(&f.tmp.path().join("home"), &f.tmp.path().join("audit.jsonl"), common::fixed_clock());
+    let approvals = Approvals::default();
+    let gate = Gate::new(&env, &settings, kind, APP_SESSION, "test", &approvals);
+    let r = CliRun { gate: &gate, app_session_id: APP_SESSION, text: PROMPT, model: Some("claude-sonnet-5-5"), resume: None, prompt_file: None };
     let o = run_cli(&r, sink.as_ref()).await;
     (sink, o)
 }
@@ -111,7 +115,7 @@ async fn a_full_stream_events_in_order_without_duplicate_text() {
             "status:Streaming",
             "delta:Hello ",
             "delta:world",
-            "tool:Read:Running",
+            "tool:Read:Requested",
             "tool:Read:Done",
             "delta:Done.",
             "done:end_turn"
@@ -219,7 +223,7 @@ async fn e_prompt_only_on_stdin_and_env_scrubbed() {
 }
 
 #[tokio::test]
-async fn f_tool_lists_per_mode_never_bash() {
+async fn f_tool_lists_per_mode_and_the_shell_setting() {
     let _g = serial();
     let f = fixture(&format!("{DUMP}\n{OK_RESULT}"));
     let tools_of = |a: &[String]| a[a.iter().position(|x| x == "--tools").unwrap() + 1].clone();
@@ -228,13 +232,18 @@ async fn f_tool_lists_per_mode_never_bash() {
     run(&f, CliMode::ReadOnly, RunKind::Interactive).await;
     let a = argv(&f);
     assert_eq!(tools_of(&a), "Read,Glob,Grep");
-    assert_eq!(mode_of(&a), "dontAsk");
+    assert_eq!(mode_of(&a), "default");
 
     run(&f, CliMode::AcceptEdits, RunKind::Interactive).await;
-    let a = argv(&f);
+    assert_eq!(tools_of(&argv(&f)), "Read,Glob,Grep,Edit,Write,Bash");
+
+    let mut off = fixture(&format!("{DUMP}\n{OK_RESULT}"));
+    off.settings.shell_enabled = false;
+    run(&off, CliMode::AcceptEdits, RunKind::Interactive).await;
+    let a = argv(&off);
     assert_eq!(tools_of(&a), "Read,Glob,Grep,Edit,Write");
-    assert_eq!(mode_of(&a), "acceptEdits");
-    assert!(!a.iter().any(|x| x.contains("Bash") || x.contains("WebFetch")));
+    assert_eq!(mode_of(&a), "default");
+    assert!(!a.iter().any(|x| x.contains("WebFetch")));
     assert_eq!(a[a.iter().position(|x| x == "--model").unwrap() + 1], "claude-sonnet-5-5");
 
     // Scheduled runs are forced read-only even when the setting says acceptEdits.
@@ -257,8 +266,11 @@ async fn g_stop_mid_run_kills_the_child() {
     let sink = Arc::new(CollectSink::default());
     let settings = f.settings.clone();
     let s2 = sink.clone();
+    let env = common::cli_env(&f.tmp.path().join("home"), &f.tmp.path().join("audit.jsonl"), common::fixed_clock());
     let task = tokio::spawn(async move {
-        let r = CliRun { settings: &settings, kind: RunKind::Interactive, app_session_id: "s", text: PROMPT, model: None, resume: None, prompt_file: None };
+        let approvals = Approvals::default();
+        let gate = Gate::new(&env, &settings, RunKind::Interactive, "s", "test", &approvals);
+        let r = CliRun { gate: &gate, app_session_id: "s", text: PROMPT, model: None, resume: None, prompt_file: None };
         run_cli(&r, s2.as_ref()).await
     });
     let pid2_file = f.out.join("pid2");

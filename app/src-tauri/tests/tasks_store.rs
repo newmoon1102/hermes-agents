@@ -427,6 +427,7 @@ fn submit_checks_the_permission_with_the_cli_backend_and_a_folder_that_is_no_lon
     shell.permission = TaskPermission::EditAndRun;
     let id = e.save(&shell).unwrap().id;
     e.st.settings.write().unwrap().backend = Backend::ClaudeCode;
+    e.st.settings.write().unwrap().shell_enabled = false;
     let refused = |x: hermes_companion_lib::model::CommandError| assert_eq!((x.code, x.detail.as_deref()), (ErrorCode::EConfig, Some(TASK_CLI_NO_SHELL)));
     refused(submit_task(&e.st, &id).unwrap_err());
     refused(e.save(&shell).unwrap_err());

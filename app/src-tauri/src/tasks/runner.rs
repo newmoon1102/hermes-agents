@@ -351,7 +351,7 @@ impl Job {
                 Err(e) => End::failed(&e),
             },
             Job::Cli { env, settings, kind, session_id, text, model } => {
-                End::from_cli(run_cli_recorded(env, settings, *kind, session_id, text, model.as_deref(), sink).await)
+                End::from_cli(run_cli_recorded(env, settings, *kind, session_id, text, model.as_deref(), sink, approvals).await)
             }
         }
     }

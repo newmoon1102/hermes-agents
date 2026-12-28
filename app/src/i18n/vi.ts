@@ -127,7 +127,7 @@ export const vi = {
   "settings.backend.legend": "Nguồn mô hình",
   "settings.cliMode": "Chế độ Claude Code",
   "settings.cliMode.readOnly": "Chỉ đọc (Read, Glob, Grep)",
-  "settings.cliMode.acceptEdits": "Cho phép sửa tệp (thêm Edit, Write)",
+  "settings.cliMode.acceptEdits": "Cho phép sửa tệp và chạy lệnh (duyệt từng lần)",
   "settings.cliPath": "Đường dẫn tới claude (để trống để tìm trong PATH)",
   "settings.invalidCliPath": "Đường dẫn không hợp lệ (tối đa 500 ký tự, không xuống dòng).",
   "settings.cliCheck": "Kiểm tra Claude Code",
@@ -136,7 +136,7 @@ export const vi = {
   "settings.cliFound": "Đã tìm thấy Claude Code: {path} (phiên bản {version})",
   "settings.cliNotFound": "Không tìm thấy Claude Code.",
   "settings.cliWarning":
-    "Ở chế độ Claude Code, ứng dụng không duyệt từng lệnh gọi công cụ và không kiểm soát đường dẫn ngoài thư mục làm việc và danh sách công cụ. Chế độ cho phép sửa tệp sẽ để CLI sửa tệp trong các thư mục đó mà không hỏi. Hook và plugin trong cài đặt cá nhân (user) của bạn vẫn chạy, kể cả khi chạy theo lịch; chỉ cài đặt của dự án và MCP bị bỏ qua. Hãy đăng nhập bằng lệnh `claude` trong terminal; ứng dụng không bao giờ thấy token đăng nhập.",
+    "Ở chế độ Claude Code, mọi lần sửa tệp và chạy lệnh đều chờ bạn duyệt, và agent chỉ đọc, sửa được trong thư mục làm việc. Lệnh đã duyệt chạy trên máy của bạn và có thể tác động ra ngoài thư mục; không chạy lệnh khi lệnh shell tắt hoặc đang bật sandbox. Hook và plugin trong cài đặt cá nhân (user) của bạn vẫn chạy, kể cả khi chạy theo lịch; chỉ cài đặt của dự án và MCP bị bỏ qua. Hãy đăng nhập bằng lệnh `claude` trong terminal; ứng dụng không bao giờ thấy token đăng nhập.",
   "settings.apiKeyOnlyApi": "Khóa này chỉ được dùng bởi backend API.",
   "settings.provider": "Nhà cung cấp",
   "settings.provider.anthropic": "Anthropic",
@@ -345,7 +345,7 @@ export const vi = {
   "chat.messages": "Danh sách tin nhắn",
   "chat.errorBubble": "Lỗi: {message}",
   "chat.cliBanner":
-    "Đang dùng Claude Code CLI: ứng dụng không hiện thẻ duyệt từng thao tác và không bảo vệ đường dẫn ngoài thư mục làm việc. Ở chế độ cho phép sửa tệp, CLI có thể sửa tệp mà không hỏi. Hook và plugin cá nhân của bạn vẫn chạy.",
+    "Đang dùng Claude Code CLI: mọi lần sửa tệp và chạy lệnh đều chờ bạn duyệt. Hook và plugin cá nhân của bạn vẫn chạy.",
   "composer.cliDefaultModel": "Mặc định của Claude Code",
   "composer.cliDefaultShort": "Model mặc định",
   "chat.cliLogin": "Claude Code chưa đăng nhập. Hãy chạy lệnh `claude` trong terminal để đăng nhập, rồi thử lại.",
@@ -633,9 +633,9 @@ export const vi = {
   "tasks.notice.assigned": "Đã giao việc.",
   "tasks.notice.archived": "Đã lưu trữ “{title}”.",
   "tasks.cliNotice":
-    "Đang dùng Claude Code CLI: CLI tự áp dụng mọi lần sửa file trong thư mục của việc, không có thẻ duyệt từng lần (các lần sửa mà CLI báo lại được ghi vào Nhật ký; một dòng báo quá lớn có thể không được ghi). Không có lệnh shell và không dùng kỹ năng của ứng dụng. Giới hạn số vòng và token không áp dụng, chỉ giới hạn thời gian có hiệu lực.",
+    "Đang dùng Claude Code CLI: mọi lần sửa file và chạy lệnh của việc đều chờ bạn duyệt. Không chạy lệnh khi lệnh shell tắt hoặc đang bật sandbox. Không dùng kỹ năng của ứng dụng. Giới hạn số vòng và token không áp dụng, chỉ giới hạn thời gian có hiệu lực.",
   "tasks.error.cliNoShell":
-    "Claude Code CLI không có lệnh shell nên không chạy được việc ở mức “Sửa file và chạy lệnh”. Hãy giao việc ở mức quyền khác, hoặc đổi nguồn mô hình sang API trong Cài đặt.",
+    "Claude Code CLI không chạy được lệnh shell khi lệnh shell đang tắt hoặc đang bật sandbox. Hãy giao việc ở mức quyền khác, hoặc đổi cài đặt.",
   "tasks.reason.cliAuth":
     "Lỗi: đăng nhập bị từ chối. Nếu việc này chạy bằng Claude Code CLI, hãy chạy lệnh `claude` trong terminal để đăng nhập, rồi chạy lại.",
   "tasks.reason.cliConfig":
@@ -743,10 +743,7 @@ export const vi = {
   "tasks.permission.editNote": "Chỉ sửa trong thư mục làm việc; mỗi lần sửa đều chờ bạn duyệt.",
   "tasks.permission.editAndRun": "Sửa file và chạy lệnh, hỏi từng lần",
   "tasks.permission.editAndRunNote": "Cả lệnh shell cũng chờ bạn duyệt.",
-  "tasks.permission.editCli": "Sửa file, không hỏi từng lần",
-  "tasks.permission.editCliNote": "Claude Code CLI tự sửa trong thư mục làm việc, không chờ bạn duyệt; các lần sửa mà CLI báo lại được ghi vào Nhật ký.",
-  "tasks.permission.editShort": "Sửa file",
-  "tasks.permission.runCliNote": "Không dùng được với Claude Code CLI: CLI không có lệnh shell.",
+  "tasks.permission.runCliNote": "Không dùng được với Claude Code CLI khi lệnh shell tắt hoặc đang bật sandbox.",
   "tasks.permission.runWarning": "Lệnh shell có thể tác động ra ngoài thư mục.",
   "tasks.form.limits": "Giới hạn",
   "tasks.form.rounds": "Số vòng tối đa",
@@ -765,7 +762,7 @@ export const vi = {
   "tasks.invalid.request": "Cần nhập yêu cầu cho agent.",
   "tasks.invalid.tooLong": "Dài {n} ký tự, tối đa {max}.",
   "tasks.invalid.workspace": "Cần chọn một thư mục làm việc.",
-  "tasks.invalid.cliNoShell": "Mức “Sửa file và chạy lệnh” không dùng được với Claude Code CLI. Hãy chọn mức quyền khác.",
+  "tasks.invalid.cliNoShell": "Mức “Sửa file và chạy lệnh” không dùng được với Claude Code CLI khi lệnh shell tắt hoặc đang bật sandbox. Hãy chọn mức quyền khác.",
   "tasks.invalid.range": "Nhập số nguyên từ {min} đến {max}.",
 
   // Skills

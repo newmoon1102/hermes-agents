@@ -15,11 +15,8 @@ const PERMISSIONS: { value: TaskPermission; label: ViKey; note: ViKey }[] = [
   { value: "edit", label: "tasks.permission.edit", note: "tasks.permission.editNote" },
   { value: "edit_and_run", label: "tasks.permission.editAndRun", note: "tasks.permission.editAndRunNote" },
 ];
-/** What differs with the Claude Code CLI: it applies edits by itself and has no shell. */
-const CLI_PERMISSIONS: Partial<Record<TaskPermission, { label?: ViKey; note: ViKey; disabled?: boolean }>> = {
-  edit: { label: "tasks.permission.editCli", note: "tasks.permission.editCliNote" },
-  edit_and_run: { note: "tasks.permission.runCliNote", disabled: true },
-};
+/** The CLI cannot run commands with the shell off or the sandbox on. */
+const NO_SHELL: { note: ViKey; disabled: boolean } = { note: "tasks.permission.runCliNote", disabled: true };
 const LIMIT_FIELDS: { field: "rounds" | "minutes" | "tokens"; label: ViKey }[] = [
   { field: "rounds", label: "tasks.form.rounds" },
   { field: "minutes", label: "tasks.form.minutes" },
@@ -49,6 +46,7 @@ export function TaskForm({ initial, settings, onSettings, run, onDone, onCancel 
   const uid = useId();
   const roots = settings.allowedRoots;
   const cli = settings.backend === "claudeCode";
+  const noShell = cli && (!settings.shellEnabled || settings.shellSandbox);
   const provider = modelProvider(settings);
   const [d, setD] = useState<TaskDraft>(() => toDraft(initial, roots, modelPresets(settings)));
   const [id, setId] = useState<string | null>(initial?.id ?? null);
@@ -62,7 +60,7 @@ export function TaskForm({ initial, settings, onSettings, run, onDone, onCancel 
   const repos = repoList.data ?? [];
   const chosenRepo = repos.find((r) => r.path === d.workspace) ?? null;
   const formRef = useRef<HTMLFormElement>(null);
-  const errors = tried > 0 ? validateTask(d, roots, cli, provider) : {};
+  const errors = tried > 0 ? validateTask(d, roots, cli, provider, noShell) : {};
   const latest = useRef(settings);
   latest.current = settings;
 
@@ -76,7 +74,7 @@ export function TaskForm({ initial, settings, onSettings, run, onDone, onCancel 
   const save = async (assign: boolean) => {
     if (busyRef.current) return;
     setError(null);
-    if (Object.keys(validateTask(d, roots, cli, provider)).length > 0) {
+    if (Object.keys(validateTask(d, roots, cli, provider, noShell)).length > 0) {
       setTried((n) => n + 1);
       return;
     }
@@ -252,13 +250,13 @@ export function TaskForm({ initial, settings, onSettings, run, onDone, onCancel 
           ))}
         </div>
         <div className="tform-side">
-          {/* A draft may hold a level the CLI refuses. It is not changed silently: "edit" applies edits unasked there. */}
+          {/* A draft may hold a level the CLI refuses. It is not changed silently. */}
           <fieldset
             role="radiogroup" tabIndex={-1} aria-invalid={errors.permission !== undefined}
             aria-describedby={errors.permission && `${uid}-permission-err`}
           >
             <legend>{t("tasks.form.permission")}</legend>
-            {PERMISSIONS.map((p) => ({ ...p, disabled: false, ...(cli && CLI_PERMISSIONS[p.value]) })).map(({ value, label, note, disabled }) => (
+            {PERMISSIONS.map((p) => ({ ...p, disabled: false, ...(noShell && p.value === "edit_and_run" && NO_SHELL) })).map(({ value, label, note, disabled }) => (
               <label key={value} className={`tform-choice${disabled ? " tform-choice-off" : ""}`}>
                 <input
                   type="radio" name={`${uid}-permission`} checked={d.permission === value} disabled={disabled}
@@ -273,7 +271,7 @@ export function TaskForm({ initial, settings, onSettings, run, onDone, onCancel 
             ))}
             {errors.permission && <p id={`${uid}-permission-err`} className="field-error">{errors.permission}</p>}
             <div role="status">
-              {!cli && d.permission === "edit_and_run" && <p className="notice notice-warn">{t("tasks.permission.runWarning")}</p>}
+              {!noShell && d.permission === "edit_and_run" && <p className="notice notice-warn">{t("tasks.permission.runWarning")}</p>}
             </div>
           </fieldset>
           <fieldset>

@@ -100,7 +100,7 @@ impl TaskHost for Host {
 }
 
 fn cli_env(st: &AppState) -> CliEnv {
-    CliEnv { sessions: st.sessions.clone(), audit: st.audit.clone(), memory: st.memory.clone(), clock: st.clock.clone() }
+    CliEnv::of(st)
 }
 
 struct Fix {
@@ -138,7 +138,7 @@ fn fixture(body: &str, minute: Duration) -> Fix {
 impl Fix {
     fn claude(&self, body: &str) {
         let p = self.tmp.path().join("claude");
-        std::fs::write(&p, format!("#!/bin/sh\nOUT='{}'\n{body}\n", self.out.display())).unwrap();
+        std::fs::write(&p, common::claude_script(&self.out, body)).unwrap();
         std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 
@@ -251,7 +251,7 @@ async fn a_read_only_task_runs_read_only_and_stores_the_report_totals_and_cli_se
     f.submit(&id);
     let t = f.reach(&id, Done).await;
     let a = f.argv("look");
-    assert_eq!((flag(&a, "--permission-mode").as_str(), flag(&a, "--tools").as_str()), ("dontAsk", "Read,Glob,Grep"));
+    assert_eq!((flag(&a, "--permission-mode").as_str(), flag(&a, "--tools").as_str()), ("default", "Read,Glob,Grep"));
     assert_eq!((flag(&a, "--add-dir"), flag(&a, "--model").as_str()), (f.ws.clone(), "claude-sonnet-5-5"));
     assert!(!a.iter().any(|x| x.starts_with("--resume")));
     assert_eq!(f.dump("look", "stdin"), "look\n\nDo it\n\nDone when: A list exists");
@@ -271,7 +271,7 @@ async fn an_edit_task_accepts_edits_in_its_one_folder_and_audits_them_as_the_tas
     let id = f.start("edit", Edit);
     f.reach(&id, Done).await;
     let a = f.argv("edit");
-    assert_eq!((flag(&a, "--permission-mode").as_str(), flag(&a, "--tools").as_str()), ("acceptEdits", "Read,Glob,Grep,Edit,Write"));
+    assert_eq!((flag(&a, "--permission-mode").as_str(), flag(&a, "--tools").as_str()), ("default", "Read,Glob,Grep,Edit,Write"));
     assert_eq!(flag(&a, "--add-dir"), f.ws, "the only folder");
     assert!(!a.iter().any(|x| x.contains("other") || x.contains("Bash") || x == "--model"), "{a:?}");
     assert_eq!(Path::new(f.dump("edit", "cwd").trim()), std::fs::canonicalize(&f.ws).unwrap());
@@ -287,6 +287,7 @@ async fn an_edit_task_accepts_edits_in_its_one_folder_and_audits_them_as_the_tas
 #[tokio::test(flavor = "multi_thread")]
 async fn edit_and_run_is_refused_when_saving_submitting_and_starting() {
     let f = fixture(&script(&[RECORD, INIT, GATE, RESULT]), MINUTE);
+    f.st.settings.write().unwrap().shell_enabled = false;
     let input = f.input("shell", EditAndRun);
     assert_eq!(f.save(&input).unwrap_err().detail.as_deref(), Some(TASK_CLI_NO_SHELL));
     f.st.settings.write().unwrap().backend = Backend::Api;
@@ -408,7 +409,7 @@ async fn a_rerun_and_a_chat_on_the_session_resume_the_cli_conversation() {
     // "Continue in Chat" is a normal chat run on the same session, not the task.
     let sink = CollectSink::default();
     let settings = f.st.settings();
-    let r = run_cli_recorded(&cli_env(&f.st), &settings, RunKind::Interactive, &format!("task-{id}"), "chat", None, &sink).await;
+    let r = run_cli_recorded(&cli_env(&f.st), &settings, RunKind::Interactive, &format!("task-{id}"), "chat", None, &sink, &Default::default()).await;
     assert!(r.outcome.ok && f.argv("chat").contains(&resume));
     let sources: Vec<_> = f.st.audit.read_all().unwrap().into_iter().filter(|e| e.action == AuditAction::AgentWrite).map(|e| e.source_path).collect();
     let task = Some(format!("task:{id}"));

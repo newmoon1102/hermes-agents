@@ -37,7 +37,7 @@ describe("Settings backend section", () => {
     expect(screen.getByLabelText("Chế độ Claude Code")).toBeInTheDocument();
     expect(screen.getByLabelText(/Đường dẫn tới claude/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Kiểm tra Claude Code" })).toBeInTheDocument();
-    expect(screen.getByText(/không duyệt từng lệnh gọi công cụ/)).toBeInTheDocument();
+    expect(screen.getByText(/đều chờ bạn duyệt/)).toBeInTheDocument();
   });
 
   it("cli_check_found_shows_path_and_version", async () => {

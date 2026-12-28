@@ -268,9 +268,9 @@ describe("With the Claude Code CLI backend", () => {
 
   it("shows the notice and no waiting UI while the task runs, and stops it", async () => {
     const ipc = await open(running({ rounds: 0, tokensIn: 0, tokensOut: 0 }), { settings });
-    expect(screen.getByRole("note")).toHaveTextContent(/không có thẻ duyệt từng lần/);
+    expect(screen.getByRole("note")).toHaveTextContent(/đều chờ bạn duyệt/);
     expect(within(screen.getByRole("list", { name: "Cấu hình và tiến độ" })).getAllByRole("listitem").map((x) => x.textContent))
-      .toEqual(["Thư mục: w", "Quyền: Sửa file", "Đã chạy 7 phút"]);
+      .toEqual(["Thư mục: w", "Quyền: Sửa file, hỏi từng lần", "Đã chạy 7 phút"]);
     await screen.findByText("Bước đã lưu");
     await fire("agent:tool", { runId: R, callId: "t1", name: "Edit", phase: "done", input: { file_path: "C:\\w\\a.md" }, output: "ok", isError: false });
     expect(await screen.findByRole("region", { name: "Tệp đã đổi (1)" })).toHaveTextContent("a.md");
@@ -300,9 +300,9 @@ describe("With the Claude Code CLI backend", () => {
     await open(done({ permission: "edit_and_run", status: "failed", finalText: null, stopReason: "error:task_cli_no_shell" }), {
       settings, over: (cmd) => { if (cmd === "task_submit") throw { code: "E_CONFIG", message: "x", detail: "task_cli_no_shell" }; },
     });
-    expect(screen.getByRole("region", { name: "Kết quả" })).toHaveTextContent("Claude Code CLI không có lệnh shell");
+    expect(screen.getByRole("region", { name: "Kết quả" })).toHaveTextContent("Claude Code CLI không chạy được lệnh shell");
     click("Chạy lại");
-    expect(await screen.findByRole("alert")).toHaveTextContent("Claude Code CLI không có lệnh shell");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Claude Code CLI không chạy được lệnh shell");
   });
 });
 

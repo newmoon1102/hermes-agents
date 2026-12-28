@@ -151,3 +151,31 @@ impl CollectSink {
         })
     }
 }
+
+/// A fake `claude`: `--version` aside, it takes part in the control protocol like the real one (accepts the hook,
+/// reads the user message) and then runs `body` with the prompt text on its stdin. The app's replies to requests the
+/// body writes are read from fd 3.
+#[allow(dead_code)]
+pub fn claude_script(out: &std::path::Path, body: &str) -> String {
+    format!(
+        "#!/bin/sh\nOUT='{}'\nif [ \"$1\" = --version ]; then\n{body}\nexit $?\nfi\nexec 3<&0\nIFS= read -r init\nprintf '%s\\n' '{{\"type\":\"control_response\",\"response\":{{\"subtype\":\"success\",\"request_id\":\"athena-init\",\"response\":{{}}}}}}'\nIFS= read -r msg\nprintf '%s' \"$msg\" | python3 -I -c 'import json,sys; sys.stdout.write(json.loads(sys.stdin.read())[\"message\"][\"content\"][0][\"text\"])' | {{\n{body}\n}}\n",
+        out.display()
+    )
+}
+
+/// Everything a CLI run records into, under `home`.
+#[allow(dead_code)]
+pub fn cli_env(home: &std::path::Path, audit: &std::path::Path, clock: hermes_companion_lib::util::Clock) -> hermes_companion_lib::cli::CliEnv {
+    use hermes_companion_lib::store::{memory::FileMemoryStore, sessions::SqliteSessionStore, skills::FileSkillStore};
+    use std::sync::Arc;
+    hermes_companion_lib::cli::CliEnv {
+        sessions: Arc::new(SqliteSessionStore::new(home.to_path_buf(), clock.clone())),
+        audit: Arc::new(hermes_companion_lib::audit::AuditLog::new(audit)),
+        memory: Arc::new(FileMemoryStore::new(home.to_path_buf(), clock.clone())),
+        skills: Arc::new(FileSkillStore::new(home.to_path_buf(), clock.clone())),
+        session_allow: Default::default(),
+        agent_home: home.to_path_buf(),
+        protected: vec![home.to_path_buf(), audit.to_path_buf()],
+        clock,
+    }
+}

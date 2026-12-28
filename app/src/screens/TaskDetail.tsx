@@ -12,7 +12,7 @@ import { useStickToEnd } from "../hooks/useStickToEnd";
 import { t } from "../i18n/vi";
 import { pendingCallId } from "../state/agent";
 import { baseName } from "../state/composerOptions";
-import { changedFiles, elapsedText, formatTokens, isActive, permissionLabel, reasonText, waitingAction } from "../state/tasks";
+import { changedFiles, elapsedText, formatTokens, isActive, PERMISSION_LABEL, reasonText, waitingAction } from "../state/tasks";
 import { cacheText, taskCacheStats } from "../state/usage";
 
 /** How long a waiting task may miss its card before it is fetched from the record (see below). */
@@ -162,7 +162,7 @@ export function TaskDetail({ task, defaultModel, busy, cli, actions, notice, err
         <li className="badge" title={task.workspace}>{t("tasks.detail.folder", { name: baseName(task.workspace) })}</li>
         {model && <li className="badge">{t("tasks.detail.model", { name: model })}</li>}
         {task.skill && <li className="badge">{t("tasks.detail.skill", { name: task.skill })}</li>}
-        <li className="badge">{t("tasks.detail.permission", { name: t(permissionLabel(task.permission, cli)) })}</li>
+        <li className="badge">{t("tasks.detail.permission", { name: t(PERMISSION_LABEL[task.permission]) })}</li>
         {!cli && <li className="badge">{t("tasks.detail.round", { n: task.rounds, max: limits.maxRounds })}</li>}
         {elapsed && <li className="badge">{t(active ? "tasks.detail.elapsedLive" : "tasks.detail.elapsedEnded", { time: elapsed })}</li>}
         {!cli && <li className="badge">{t("tasks.detail.tokens", { n: formatTokens(task.tokensIn + task.tokensOut), max: formatTokens(limits.maxTokens) })}</li>}

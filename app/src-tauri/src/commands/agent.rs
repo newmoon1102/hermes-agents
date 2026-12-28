@@ -261,12 +261,12 @@ fn start_cli_run(app: &AppHandle, kind: RunKind, req: AgentSendRequest, settings
     let text = req.text;
     let (gate_tx, gate_rx) = tokio::sync::oneshot::channel::<()>();
     let task = {
-        let (app2, sink2, run_id2, session2) = (app.clone(), sink.clone(), run_id.clone(), session_id.clone());
+        let (app2, sink2, run_id2, session2, approvals2) = (app.clone(), sink.clone(), run_id.clone(), session_id.clone(), approvals.clone());
         tauri::async_runtime::spawn(async move {
             let _ = gate_rx.await;
             let st = app2.state::<AppState>();
-            let env = CliEnv { sessions: st.sessions.clone(), audit: st.audit.clone(), memory: st.memory.clone(), clock: st.clock.clone() };
-            let _ = run_cli_recorded(&env, &settings, kind, &session2, &text, model.as_deref(), sink2.as_ref()).await;
+            let env = CliEnv::of(&st);
+            let _ = run_cli_recorded(&env, &settings, kind, &session2, &text, model.as_deref(), sink2.as_ref(), &approvals2).await;
             st.runs.lock().unwrap_or_else(|p| p.into_inner()).remove(&run_id2);
         })
     };

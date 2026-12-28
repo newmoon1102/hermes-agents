@@ -271,8 +271,10 @@ pub fn check_workspace(settings: &AppSettings, workspace: &str) -> CmdResult<()>
 
 /// Whether the current backend can give a task this permission.
 pub fn check_permission(settings: &AppSettings, permission: TaskPermission) -> CmdResult<()> {
-    if settings.backend == Backend::ClaudeCode && permission == TaskPermission::EditAndRun {
-        return Err(err(ErrorCode::EConfig, "a task on the Claude Code CLI backend cannot run commands; choose another permission or the API backend").with_detail(TASK_CLI_NO_SHELL));
+    // The CLI runs commands on the host: not with the shell off or the sandbox on.
+    let no_shell = !settings.shell_enabled || settings.shell_sandbox;
+    if settings.backend == Backend::ClaudeCode && permission == TaskPermission::EditAndRun && no_shell {
+        return Err(err(ErrorCode::EConfig, "a task on the Claude Code CLI backend cannot run commands with the shell off or the sandbox on; choose another permission or the API backend").with_detail(TASK_CLI_NO_SHELL));
     }
     Ok(())
 }

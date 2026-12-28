@@ -102,9 +102,6 @@ export function knownTaskError(e: CommandError): string | null {
 export const PERMISSION_LABEL: Record<TaskPermission, ViKey> = {
   read_only: "tasks.permission.readOnly", edit: "tasks.permission.edit", edit_and_run: "tasks.permission.editAndRun",
 };
-/** The CLI applies edits without asking, so "hỏi từng lần" would be wrong there. */
-export const permissionLabel = (p: TaskPermission, cli: boolean): ViKey =>
-  (cli && p === "edit" ? "tasks.permission.editShort" : PERMISSION_LABEL[p]);
 
 /** The card a waiting task shows, as the event that opened it; null when the backend could not keep it (too large). */
 export function waitingAction(waiting: TaskWaiting | null): AgentEventAction | null {
@@ -231,8 +228,9 @@ export function toDraft(task: TaskRecord | null, roots: string[], presets: reado
 /** Characters as Rust counts them. */
 const length = (s: string) => [...s.trim()].length;
 
-/** With the CLI: no shell, and only the time limit counts (it has no round limit and reports usage at the end). */
-export function validateTask(d: TaskDraft, roots: string[], cli = false, provider: Provider = "anthropic"): TaskFormErrors {
+/** With the CLI only the time limit counts (it has no round limit and reports usage at the end); `noShell`: it
+ * cannot run commands either (shell off or sandbox on). */
+export function validateTask(d: TaskDraft, roots: string[], cli = false, provider: Provider = "anthropic", noShell = false): TaskFormErrors {
   const errors: TaskFormErrors = {};
   if (length(d.title) === 0) errors.title = t("tasks.invalid.title");
   if (length(d.request) === 0) errors.request = t("tasks.invalid.request");
@@ -245,7 +243,7 @@ export function validateTask(d: TaskDraft, roots: string[], cli = false, provide
   if (d.model === OTHER_MODEL && !isModelIdFor(provider, d.customModel.trim())) {
     errors.customModel = t(provider === "fpt" ? "composer.badModelFpt" : "composer.badModel");
   }
-  if (cli && d.permission === "edit_and_run") errors.permission = t("tasks.invalid.cliNoShell");
+  if (cli && noShell && d.permission === "edit_and_run") errors.permission = t("tasks.invalid.cliNoShell");
   for (const k of cli ? (["minutes"] as const) : (["rounds", "minutes", "tokens"] as const)) {
     const { min, max } = RANGES[k];
     const n = Number(d[k]);
