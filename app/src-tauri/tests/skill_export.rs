@@ -127,3 +127,21 @@ fn a_supporting_file_is_saved_with_a_backup_and_its_line_endings() {
     assert!(!tmp.path().join("skills/x/new.txt").exists());
     assert!(s.save_file("x", "scripts/run.bat", &"a".repeat(200 * 1024 + 1)).is_err());
 }
+
+#[test]
+fn no_backup_copy_goes_into_the_package_or_the_file_list() {
+    let tmp = tempfile::tempdir().unwrap();
+    put(tmp.path(), "x/SKILL.md", b"---\ndescription: d\n---\nt\n");
+    put(tmp.path(), "x/scripts/run.py", b"print()");
+    for backup in ["run.py.bak.20261228T101010", "run.py.bak.20261228-101010", "run.py.bak.20261228-101010-2", "run.py.undone.20261228-101010", "run.py.rewound.20261228-101010"] {
+        put(tmp.path(), &format!("x/scripts/{backup}"), b"old");
+    }
+    put(tmp.path(), "x/SKILL.md.bak.20261228-101010", b"old");
+    put(tmp.path(), "x/notes.BAK", b"by hand");
+    let s = store(tmp.path());
+    let export = build_export(&s, "x").unwrap();
+    assert_eq!(export.files, ["SKILL.md", "scripts/run.py"]);
+    // Only the hand-made one is mentioned, and the tree still shows it.
+    assert_eq!(export.warnings.len(), 1, "{:?}", export.warnings);
+    assert_eq!(s.supporting_files("x").unwrap(), ["notes.BAK", "scripts/run.py"]);
+}

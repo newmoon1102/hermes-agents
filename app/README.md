@@ -85,7 +85,7 @@ A click on a skill in the Skills screen opens its folder as a tree under it; a c
 
 ## Exporting skills
 
-"Xuất file .skill" on a skill saves `<name>.skill` (a zip holding `<name>/SKILL.md` and its files, the layout Claude's packager makes) to a place you pick. The package is read back with the app's own importer before it is saved. Only the exported copy is adjusted to Claude's rules: the frontmatter keeps `name`, `description`, `license`, `allowed-tools`, `metadata` and `compatibility`, and `<`/`>` in the description are replaced. Links, app backups, `__pycache__`, `node_modules`, `evals/`, nested `SKILL.md` files and file names outside ASCII are left out, with a warning in the result. The skill on disk is not changed.
+"Xuất file .skill" on a skill saves `<name>.skill` (a zip holding `<name>/SKILL.md` and its files, the layout Claude's packager makes) to a place you pick. The package is read back with the app's own importer before it is saved. Only the exported copy is adjusted to Claude's rules: the frontmatter keeps `name`, `description`, `license`, `allowed-tools`, `metadata` and `compatibility`, and `<`/`>` in the description are replaced. Links, backup copies (the app's, and any `.bak` file), `__pycache__`, `node_modules`, `evals/`, nested `SKILL.md` files and file names outside ASCII are left out, with a warning in the result. The skill on disk is not changed.
 
 Checked on Linux: packages exported from a skill written in the app and from three of Claude's example skills imported into it passed Claude's `package_skill.py` validator; Claude Code listed all four from `.claude/skills/` and used one, including its supporting file, when called as `/name`. Not checked: uploading to claude.ai, the Windows save dialog, the real app window.
 

@@ -85,7 +85,7 @@ fn left_out(rel: &str, is_dir: bool) -> bool {
     if is_dir {
         last == "__pycache__" || last == "node_modules" || rel == "evals"
     } else {
-        last == ".DS_Store" || last.ends_with(".pyc") || (rel != "SKILL.md" && last.eq_ignore_ascii_case("SKILL.md"))
+        last == ".DS_Store" || last.ends_with(".pyc") || last.to_ascii_lowercase().ends_with(".bak") || (rel != "SKILL.md" && last.eq_ignore_ascii_case("SKILL.md"))
     }
 }
 
