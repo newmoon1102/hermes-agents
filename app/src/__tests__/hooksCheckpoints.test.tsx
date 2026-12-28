@@ -48,7 +48,7 @@ describe("hooks in settings", () => {
     fireEvent.click(screen.getByRole("button", { name: "Lưu cài đặt" }));
     await waitFor(() => expect(h.count("settings_save")).toBe(1));
     const saved = (h.last("settings_save")?.args as { settings: { hooks: unknown[] } }).settings;
-    expect(saved.hooks).toEqual([{ name: "", event: "postToolUse", matcher: "write_file|edit_file|multi_edit", command: "npm test", timeoutSecs: 60, enabled: true }]);
+    expect(saved.hooks).toEqual([{ name: "", event: "postToolUse", matcher: "write_file|edit_file|multi_edit|doc_edit|sheet_edit", command: "npm test", timeoutSecs: 60, enabled: true }]);
     fireEvent.click(within(section).getByRole("button", { name: "Bỏ hook khỏi danh sách" }));
     expect(within(section).getByText("Chưa có hook nào.")).toBeInTheDocument();
   });

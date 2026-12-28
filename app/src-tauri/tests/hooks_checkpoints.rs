@@ -380,6 +380,28 @@ async fn a_run_leaves_a_checkpoint_that_rewinds_edits_and_created_files() {
 }
 
 #[tokio::test]
+async fn rewind_puts_back_an_excel_file_changed_by_sheet_edit() {
+    let f = fixture(
+        vec![turn(vec![B::Tool("t1", "sheet_edit", json!({"path":"expenses.xlsx","sheet":"Chi phí","cells":[{"cell":"C2","value":1}]}))], "tool_use"), text_turn("done")],
+        false,
+        |_| {},
+    )
+    .await;
+    let original = std::fs::read("../eval/fixtures/office/expenses.xlsx").unwrap();
+    std::fs::write(f.root.join("expenses.xlsx"), &original).unwrap();
+    run(&f, "change the amount").await.unwrap();
+    assert_ne!(std::fs::read(f.root.join("expenses.xlsx")).unwrap(), original, "{:?}", tool_results(&f));
+
+    use hermes_companion_lib::agent::checkpoint;
+    let cp = checkpoint::list(&f.env.agent_home, SESSION)[0].checkpoint.clone();
+    let roots = vec![f.root.clone()];
+    let clock: hermes_companion_lib::util::Clock = Arc::new(chrono::Local::now);
+    let r = checkpoint::rewind(&rewind_ctx(&f, &roots, &clock), SESSION, &cp.id).unwrap();
+    assert_eq!((r.restored, r.skipped), (1, 0), "{:?}", r.notes);
+    assert_eq!(std::fs::read(f.root.join("expenses.xlsx")).unwrap(), original);
+}
+
+#[tokio::test]
 async fn a_file_edited_after_the_run_is_left_alone() {
     let f = fixture(vec![turn(vec![B::Tool("t1", "write_file", json!({"path":"a.txt","content":"agent"}))], "tool_use"), text_turn("done")], false, |_| {}).await;
     put(&f.root.join("a.txt"), "mine\n");

@@ -34,7 +34,7 @@ export function parseUnifiedDiff(text: string): DiffHunk[] {
   return hunks;
 }
 
-const DIFF_TOOLS = new Set(["write_file", "edit_file", "multi_edit"]);
+const DIFF_TOOLS = new Set(["write_file", "edit_file", "multi_edit", "doc_edit", "sheet_edit"]);
 
 /** The renderer is chosen by tool name, never by sniffing text the model controls. */
 export function showsDiff(name: string, detail: string): boolean {

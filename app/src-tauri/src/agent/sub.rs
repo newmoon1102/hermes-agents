@@ -29,7 +29,7 @@ const NOTE_ERROR_CAP: usize = 500;
 /// redacted first, then line breaks and runs of spaces become single spaces, then it is cut.
 fn work_line(rt: &Rt<'_>, name: &str, input: &Value) -> Option<String> {
     let (arg, max) = match name {
-        "write_file" | "edit_file" | "multi_edit" => (input.get("path").and_then(|p| p.as_str()).unwrap_or("?"), 200),
+        "write_file" | "edit_file" | "multi_edit" | "doc_edit" | "sheet_edit" => (input.get("path").and_then(|p| p.as_str()).unwrap_or("?"), 200),
         "run_command" => (input.get("command").and_then(|c| c.as_str()).unwrap_or("?"), 80),
         _ => return None,
     };

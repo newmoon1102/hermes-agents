@@ -12,6 +12,7 @@ pub mod fpt;
 pub mod fs_guard;
 pub mod library;
 pub mod model;
+pub mod office;
 pub mod proposals;
 pub mod scheduler;
 pub mod secrets;
