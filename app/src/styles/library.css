@@ -46,8 +46,31 @@
 
 .skill-hit { font-size: 0.85rem; overflow-wrap: anywhere; }
 .skill-hit em { font-style: normal; font-weight: 600; }
-.skill-export { margin-top: 1rem; display: flex; flex-direction: column; align-items: flex-start; gap: 0.4rem; }
-.skill-export p { margin: 0; }
-.skill-delete { margin-top: 1rem; padding-top: 0.75rem; border-top: 1px solid var(--border); }
-.skill-delete-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
-.skill-delete-ask p { flex: 1 1 100%; margin: 0; }
+.skill-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+.skill-btn { display: inline-flex; align-items: center; gap: 0.45rem; }
+.skill-icon { flex: none; }
+.skill-clip { display: block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.skill-caret { display: inline-block; flex: none; width: 1rem; color: var(--muted); }
+.skill-item[data-selected="true"] { border: 1px solid var(--accent); border-radius: 8px; background: var(--surface); }
+.skill-item[data-selected="true"] > .list-item { border: 0; box-shadow: none; }
+.skill-tree { display: flex; flex-direction: column; gap: 1px; padding: 0.35rem; border-top: 1px solid var(--border); }
+.skill-node { display: flex; align-items: center; gap: 0.35rem; width: 100%; min-height: 1.9rem; padding: 0 0.5rem; border: 0; border-radius: 6px; background: transparent; color: var(--text); font: inherit; font-size: 0.9rem; text-align: left; cursor: pointer; }
+.skill-node:hover { background: var(--surface-2); }
+.skill-node[aria-current="true"] { background: var(--bubble); font-weight: 600; }
+.skill-folder { font-weight: 600; }
+.skill-node-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.skill-view { display: flex; flex-direction: column; gap: 0.6rem; }
+.skill-delete-ask .btn-danger { background: var(--danger); color: var(--surface); font-weight: 600; }
+.pane-head.skill-head { flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 0.5rem; }
+.skill-head p { margin: 0; }
+.skill-head-row { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.skill-title { flex: 1 1 12rem; min-width: 0; }
+.skill-title h2 { margin: 0; font-size: 1.1rem; overflow-wrap: anywhere; }
+.skill-about { display: flex; align-items: baseline; gap: 0.5rem; }
+.skill-about p { flex: 1 1 0; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.skill-link { flex: none; border: 0; background: none; padding: 0; color: var(--accent); font: inherit; font-size: 0.9rem; cursor: pointer; }
+.skill-pathbar { display: flex; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; margin: 0 -1rem; padding: 0.35rem 1rem; background: var(--bg); border-block: 1px solid var(--border); color: var(--muted); font-size: 0.82rem; overflow-wrap: anywhere; }
+.skill-source { margin: 0; font-family: var(--mono); font-size: 0.88rem; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.skill-noview { text-align: center; padding: 2rem 1rem; }
+.skill-delete-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding: 0.5rem 0.75rem; border-radius: 8px; background: var(--danger-bg); color: var(--danger); }
+.skill-delete-ask p { flex: 1 1 18rem; margin: 0; }

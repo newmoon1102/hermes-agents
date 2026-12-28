@@ -254,6 +254,18 @@ pub async fn skill_import(
         .map_err(|e| err(ErrorCode::EIo, format!("import task failed: {e}")))?
 }
 
+/// The files of a skill, `SKILL.md` first.
+#[tauri::command]
+pub async fn skill_files(state: State<'_, AppState>, name: String) -> Result<Vec<SkillFile>, CommandError> {
+    state.skills.file_list(&name)
+}
+
+/// The text of one file of a skill, as stored. `E_PARSE` for a file that is not text, `E_LIMIT` for a large one.
+#[tauri::command]
+pub async fn skill_file(state: State<'_, AppState>, name: String, path: String) -> Result<String, CommandError> {
+    state.skills.view_file(&name, &path)
+}
+
 /// Saves the skill as `<name>.skill` where the user picks in the native save dialog (opened from Rust, so the
 /// webview needs no dialog or file permission). `None` when the user cancels.
 #[tauri::command]

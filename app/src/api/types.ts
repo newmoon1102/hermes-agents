@@ -168,6 +168,7 @@ export interface SkillImportReport {
   name: string; description: string; files: SkillImportFile[]; totalBytes: number;
   exists: boolean; installed: boolean; warnings: string[];
 }
+export interface SkillFile { path: string; sizeBytes: number; }
 export interface SkillExportReport { path: string; files: string[]; sizeBytes: number; warnings: string[]; }
 export interface SkillDoc { name: string; description: string; body: string; path: string; }
 

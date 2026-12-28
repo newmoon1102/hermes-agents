@@ -91,6 +91,7 @@ describe("SkillsScreen", () => {
     const ipc = installIpc(handler);
     render(<SkillsScreen />);
     fireEvent.click(await screen.findByRole("button", { name: /demo/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Sửa SKILL.md" }));
     const body = await screen.findByLabelText("Nội dung");
     expect(body).toHaveValue("thân");
     fireEvent.change(body, { target: { value: "mới" } });

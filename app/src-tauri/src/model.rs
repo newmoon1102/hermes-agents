@@ -233,6 +233,9 @@ pub struct SkillImportFile { pub path: String, pub size_bytes: u64 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]
 pub struct SkillImportReport { pub name: String, pub description: String, pub files: Vec<SkillImportFile>, pub total_bytes: u64,
   pub exists: bool, pub installed: bool, pub warnings: Vec<String> }
+/// One entry of `skill_files`; `path` is relative to the skill folder, `/`-separated.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]
+pub struct SkillFile { pub path: String, pub size_bytes: u64 }
 /// Result of `skill_export`: where the `.skill` file was saved and what is in it.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)] #[serde(rename_all = "camelCase")]
 pub struct SkillExportReport { pub path: String, pub files: Vec<String>, pub size_bytes: u64, pub warnings: Vec<String> }
