@@ -43,6 +43,7 @@ const table: [string, () => Promise<unknown>, string, Record<string, unknown> | 
   ["skillsList", () => api.skillsList(), "skills_list", undefined],
   ["skillGet", () => api.skillGet("demo"), "skill_get", { name: "demo" }],
   ["skillSave", () => api.skillSave("demo", "d", "b"), "skill_save", { name: "demo", description: "d", body: "b" }],
+  ["skillExport", () => api.skillExport("a"), "skill_export", { name: "a" }],
   ["skillImport", () => api.skillImport("a.md", "QQ==", true, false), "skill_import", { fileName: "a.md", dataBase64: "QQ==", overwrite: true, dryRun: false }],
   ["schedulesList", () => api.schedulesList(), "schedules_list", undefined],
   ["scheduleSave", () => api.scheduleSave(input), "schedule_save", { input }],
@@ -73,11 +74,11 @@ const table: [string, () => Promise<unknown>, string, Record<string, unknown> | 
 ];
 
 describe("commands contract", () => {
-  it("covers_all_59_wrappers", () => {
+  it("covers_all_60_wrappers", () => {
     const wrappers = Object.keys(api).sort();
-    expect(table).toHaveLength(59);
+    expect(table).toHaveLength(60);
     expect(table.map((r) => r[0]).sort()).toEqual(wrappers);
-    expect(new Set(table.map((r) => r[2])).size).toBe(59);
+    expect(new Set(table.map((r) => r[2])).size).toBe(60);
   });
 
   it.each(table)("every_wrapper_invokes_expected_command: %s", async (_name, call, cmd, args) => {

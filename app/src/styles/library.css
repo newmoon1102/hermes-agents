@@ -46,6 +46,8 @@
 
 .skill-hit { font-size: 0.85rem; overflow-wrap: anywhere; }
 .skill-hit em { font-style: normal; font-weight: 600; }
+.skill-export { margin-top: 1rem; display: flex; flex-direction: column; align-items: flex-start; gap: 0.4rem; }
+.skill-export p { margin: 0; }
 .skill-delete { margin-top: 1rem; padding-top: 0.75rem; border-top: 1px solid var(--border); }
 .skill-delete-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 .skill-delete-ask p { flex: 1 1 100%; margin: 0; }
