@@ -57,6 +57,24 @@ describe("Task form with the Claude Code CLI", () => {
     expect(run).toHaveAccessibleDescription(/Không dùng được với Claude Code CLI/);
   });
 
+  it("warns when a task works on its own and no hook guards commands", async () => {
+    const api = defaultSettings();
+    installIpc((cmd) => (cmd === "task_list" || cmd === "skills_list" ? [] : null));
+    function Api({ hooks }: { hooks: typeof api.hooks }) {
+      return <TasksScreen store={useTasks()} settings={{ ...api, shellEnabled: true, hooks }} onSettings={() => undefined} />;
+    }
+    const NONE = /Chưa bật hook preToolUse/;
+    const first = render(<Api hooks={[]} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Giao việc đầu tiên" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Tự làm việc" }));
+    expect(screen.getByText(NONE)).toBeInTheDocument();
+    first.unmount();
+    render(<Api hooks={[{ name: "g", event: "preToolUse", matcher: "run_command", command: "x", timeoutSecs: 10, enabled: true }]} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Giao việc đầu tiên" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Tự làm việc" }));
+    expect(screen.queryByText(NONE)).toBeNull();
+  });
+
   it("locks the limits that do not apply and sends their defaults", async () => {
     const ipc = await openForm(task("n", { skill: "demo", limits: { maxRounds: 50, maxMinutes: 30, maxTokens: 900000 } }));
     for (const [label, value] of [["Số vòng tối đa", "25"], ["Ngân sách token", "500000"]]) {

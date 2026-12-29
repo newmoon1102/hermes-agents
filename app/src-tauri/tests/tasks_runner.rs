@@ -955,13 +955,10 @@ async fn a_worktree_needs_the_top_folder_of_a_repository_and_a_task_that_may_edi
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_task_that_runs_on_its_own_stops_only_at_the_risky_call() {
+async fn a_task_that_runs_on_its_own_never_stops_for_a_card() {
     let f = fixture().await;
     let cmd = |id: &str, c: &str| call(id, "run_command", json!({"command": c}));
-    let id = f.start("auto", TaskPermission::RunAuto, vec![write("t1", "a.txt"), cmd("t2", "ls"), cmd("t3", "rm a.txt"), say("ok")]);
-    let t = f.reach(&id, Waiting).await;
-    assert_eq!(t.waiting.unwrap().call_id, "t3");
-    f.decide(&id, ApprovalDecision::Deny);
+    let id = f.start("auto", TaskPermission::RunAuto, vec![write("t1", "a.txt"), cmd("t2", "ls"), cmd("t3", "echo x > b.txt"), say("ok")]);
     f.reach(&id, Done).await;
-    assert!(f.file("a.txt").exists());
+    assert!(f.file("a.txt").exists() && f.file("b.txt").exists());
 }

@@ -55,7 +55,7 @@ export interface AppSettings {
   backend: Backend;              // default "api"
   cliMode: CliMode;              // default "readOnly"
   cliPath: string;               // default "" (look up `claude` on PATH)
-  hooks: HookRule[];             // default [] (commands that run around the agent's tool calls; API backend only)
+  hooks: HookRule[];             // default [] (commands that run around the agent's tool calls; Claude Code CLI runs preToolUse only)
   contextBudgetTokens: number;   // default 150000, 20000..=900000
   webFetchEnabled: boolean;      // default true
   webSearchEnabled: boolean;     // default true

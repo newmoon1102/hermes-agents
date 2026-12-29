@@ -57,13 +57,14 @@ pub fn label_of(rule: &HookRule, index: usize) -> String {
     }
 }
 
-/// Clip every string of the tool input and the whole text, so a 2 MB `write_file` never fills the environment block.
+/// Clip the strings of the tool input and the whole text, so a 2 MB `write_file` never fills the environment block.
+/// The `command` of a shell call is never cut: a hook must see all of it (see `run_all`).
 fn input_json(input: &Value) -> String {
     fn clip(v: &Value) -> Value {
         match v {
             Value::String(s) if s.chars().count() > 500 => Value::String(format!("{}...", s.chars().take(500).collect::<String>())),
             Value::Array(a) => Value::Array(a.iter().map(clip).collect()),
-            Value::Object(o) => Value::Object(o.iter().map(|(k, v)| (k.clone(), clip(v))).collect()),
+            Value::Object(o) => Value::Object(o.iter().map(|(k, v)| (k.clone(), if k == "command" { v.clone() } else { clip(v) })).collect()),
             other => other.clone(),
         }
     }
@@ -101,6 +102,41 @@ pub async fn run_one(rule: &HookRule, index: usize, event: HookEvent, tool: &str
     }
 }
 
+/// Run the matching hooks in order, up to the first failure; each run is audited.
+pub async fn run_all(
+    settings: &AppSettings, audit: &crate::audit::AuditLog, now: &(dyn Fn() -> String + Sync), session_id: &str, event: HookEvent, tool: &str, input: &Value,
+) -> Vec<HookRun> {
+    let cwd = settings.allowed_roots.first().map(std::path::PathBuf::from);
+    let mut runs = Vec::new();
+    // A hook cannot judge a command it only gets a part of.
+    let cut = event == HookEvent::PreToolUse && tool == "run_command" && input_json(input).chars().count() >= INPUT_CAP;
+    for rule in select(&settings.hooks, event, tool) {
+        let index = settings.hooks.iter().position(|h| std::ptr::eq(h, rule)).unwrap_or(0);
+        let mut run = match &cwd {
+            _ if cut => HookRun { label: label_of(rule, index), ok: false, text: "the command is too long for the hook to check; use a shorter one".into(), millis: 0 },
+            Some(dir) => run_one(rule, index, event, tool, input, session_id, dir).await,
+            None => HookRun { label: label_of(rule, index), ok: false, text: "no allowed folder to run the hook in".into(), millis: 0 },
+        };
+        let mut e = crate::audit::AuditLog::entry(AuditAction::AgentHook, now());
+        e.actor = "agent".to_string();
+        e.reason = Some(format!("{} {tool} {}", event_name(event), run.label));
+        e.message = Some(format!("{} in {} ms (session {session_id})", if run.ok { "ok" } else { "failed" }, run.millis));
+        if !run.ok {
+            e.result = AuditResult::Error;
+        }
+        if let Err(er) = audit.append(&e) {
+            run.ok = false;
+            run.text = format!("the hook's audit entry could not be written: {}", er.message);
+        }
+        let failed = !run.ok;
+        runs.push(run);
+        if failed {
+            break;
+        }
+    }
+    runs
+}
+
 /// The text the model sees when a pre hook blocks the call.
 pub fn blocked_text(r: &HookRun) -> String {
     format!("Blocked by hook '{}'. The tool was not run. Hook output:\n{}", r.label, r.text)
@@ -132,6 +168,12 @@ mod tests {
         assert!(!matches(&star, HookEvent::PreToolUse, "ask_user"));
         assert!(!matches(&star, HookEvent::PreToolUse, "todo_write"));
         assert!(!matches(&rule(HookEvent::PreToolUse, "write", true), HookEvent::PreToolUse, "write_file"), "no substring match");
+    }
+
+    #[test]
+    fn a_command_is_passed_whole() {
+        let command = format!("echo {} && rm x", "a".repeat(2_000));
+        assert!(input_json(&serde_json::json!({ "command": command })).contains("&& rm x"));
     }
 
     #[test]
