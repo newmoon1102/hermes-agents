@@ -222,7 +222,9 @@ pub fn tool_available_with(kind: RunKind, settings: &AppSettings, brave: bool, n
             n => READ_ONLY.contains(&n) || FILE_WRITE.contains(&n) || GIT_WRITE.contains(&n) || matches!(n, "memory_add" | "skill_save"),
         },
         RunKind::Task(permission) => match name {
-            "ask_user" | "propose_change" => true,
+            // An "auto" task is not waited on: it decides by itself.
+            "ask_user" => permission != TaskPermission::RunAuto,
+            "propose_change" => true,
             "run_command" => permission.runs_commands() && settings.shell_enabled,
             n => READ_ONLY.contains(&n) || (permission != TaskPermission::ReadOnly && (FILE_WRITE.contains(&n) || GIT_WRITE.contains(&n))),
         },

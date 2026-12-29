@@ -101,6 +101,38 @@ pub async fn run_one(rule: &HookRule, index: usize, event: HookEvent, tool: &str
     }
 }
 
+/// Run the matching hooks in order, up to the first failure; each run is audited.
+pub async fn run_all(
+    settings: &AppSettings, audit: &crate::audit::AuditLog, now: &(dyn Fn() -> String + Sync), session_id: &str, event: HookEvent, tool: &str, input: &Value,
+) -> Vec<HookRun> {
+    let cwd = settings.allowed_roots.first().map(std::path::PathBuf::from);
+    let mut runs = Vec::new();
+    for rule in select(&settings.hooks, event, tool) {
+        let index = settings.hooks.iter().position(|h| std::ptr::eq(h, rule)).unwrap_or(0);
+        let mut run = match &cwd {
+            Some(dir) => run_one(rule, index, event, tool, input, session_id, dir).await,
+            None => HookRun { label: label_of(rule, index), ok: false, text: "no allowed folder to run the hook in".into(), millis: 0 },
+        };
+        let mut e = crate::audit::AuditLog::entry(AuditAction::AgentHook, now());
+        e.actor = "agent".to_string();
+        e.reason = Some(format!("{} {tool} {}", event_name(event), run.label));
+        e.message = Some(format!("{} in {} ms (session {session_id})", if run.ok { "ok" } else { "failed" }, run.millis));
+        if !run.ok {
+            e.result = AuditResult::Error;
+        }
+        if let Err(er) = audit.append(&e) {
+            run.ok = false;
+            run.text = format!("the hook's audit entry could not be written: {}", er.message);
+        }
+        let failed = !run.ok;
+        runs.push(run);
+        if failed {
+            break;
+        }
+    }
+    runs
+}
+
 /// The text the model sees when a pre hook blocks the call.
 pub fn blocked_text(r: &HookRun) -> String {
     format!("Blocked by hook '{}'. The tool was not run. Hook output:\n{}", r.label, r.text)

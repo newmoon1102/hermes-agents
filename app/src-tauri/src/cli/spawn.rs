@@ -215,7 +215,12 @@ impl Control {
                 let input = &r["input"]["tool_input"];
                 let name = r["input"]["tool_name"].as_str().unwrap_or("");
                 let id = r["tool_use_id"].as_str().or_else(|| r["input"]["tool_use_id"].as_str()).unwrap_or("");
-                match gate.screen(id, name, input) {
+                // Hooks first: a blocked call gets no card and does not run.
+                let screened = match gate.blocked_by_hook(name, input).await {
+                    Some(why) => Screen::Deny(why),
+                    None => gate.screen(id, name, input),
+                };
+                match screened {
                     Screen::Allow => {
                         self.running(id, name, input, sink);
                         self.hook(&request_id, "allow", "");

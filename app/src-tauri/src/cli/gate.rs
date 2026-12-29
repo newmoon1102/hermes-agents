@@ -6,6 +6,7 @@ use super::athena;
 use super::record::CliEnv;
 use crate::agent::risk;
 use crate::agent::approval::Approvals;
+use crate::agent::hooks;
 use crate::agent::checkpoint::Recorder;
 use crate::agent::tools::{self, Call, Prepared, ToolEnv};
 use crate::agent::{truncate, AgentEvent, AgentSink, RunKind, SessionStore, DENIED_TEXT, RESULT_CAP};
@@ -132,6 +133,15 @@ impl<'a> Gate<'a> {
         }
     }
 
+    /// The `preToolUse` hooks of Settings, under the app's tool names. `Some` is why the call is blocked. Reading
+    /// tools of the CLI are not covered.
+    pub async fn blocked_by_hook(&self, name: &str, input: &Value) -> Option<String> {
+        let (app_name, app_input) = self.as_app_call(name, input).ok()?;
+        let now = || crate::util::rfc3339(&(self.env.clock)());
+        let runs = hooks::run_all(self.settings, self.env.audit.as_ref(), &now, self.session_id, HookEvent::PreToolUse, app_name, &app_input).await;
+        runs.iter().find(|r| !r.ok).map(hooks::blocked_text)
+    }
+
     pub fn screen(&self, id: &str, name: &str, input: &Value) -> Screen {
         // Anthropic's own search, as on the API backend without a Brave key: no card.
         if name == "WebSearch" && self.web_tools().contains(&"WebSearch") {
@@ -183,8 +193,7 @@ impl<'a> Gate<'a> {
         let key = tools::session_key(app_name, &app_input);
         let allowable = tools::session_allowable(app_name);
         let allowed = || allowable && self.env.session_allow.is_allowed(self.session_id, &key);
-        let root = self.settings.allowed_roots.first().map(String::as_str).unwrap_or("");
-        let free = risk::without_asking(self.kind, app_name, &app_input, root, self.approvals);
+        let free = risk::without_asking(self.kind, self.approvals);
         if let Some(info) = prepared.approval.as_ref().filter(|_| !allowed() && !free) {
             let rx = self.approvals.register_tool(call_id, app_name);
             sink.emit(AgentEvent::Approval {
@@ -212,7 +221,7 @@ impl<'a> Gate<'a> {
                 ApprovalDecision::Session if allowable => self.env.session_allow.allow(self.session_id, &key),
                 ApprovalDecision::Session | ApprovalDecision::Once => {}
             }
-            risk::allowed_by_user(self.kind, app_name, &app_input, root, self.approvals);
+            risk::allowed_by_user(self.kind, self.approvals);
         }
         // An app tool runs exactly what was on the card (it refuses a file that changed since).
         if athena::app_tool(name).is_some() {

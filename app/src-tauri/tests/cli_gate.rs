@@ -360,23 +360,37 @@ async fn files_and_effort_reach_the_cli_and_the_files_stay_in_the_chat() {
 }
 
 #[tokio::test]
-async fn a_task_on_its_own_asks_only_for_high_risk_calls() {
+async fn a_task_on_its_own_never_asks_and_hooks_still_block() {
     use hermes_companion_lib::tasks::TaskPermission;
     let calls = [
         ("Write", j(serde_json::json!({"file_path": "$WORK/a.txt", "content": "hi"}))),
         ("Bash", j(serde_json::json!({"command": "ls"}))),
         ("Bash", j(serde_json::json!({"command": "rm a.txt"}))),
-        ("Write", j(serde_json::json!({"file_path": "$WORK/.env", "content": "K=1"}))),
     ];
     let f = fx(&calls);
-    let events = f.run(RunKind::Task(TaskPermission::RunAuto), &[ApprovalDecision::Deny]).await;
-    let asked: Vec<String> = cards(&events).into_iter().map(|c| c.0).collect();
-    assert_eq!(asked, ["run_command"], "only the deletion; a protected .env is refused before any card");
-    assert!(f.audit().contains("command: ls"), "what runs without a card is still recorded: {}", f.audit());
+    let events = f.run(RunKind::Task(TaskPermission::RunAuto), &[]).await;
+    assert!(cards(&events).is_empty(), "{:?}", cards(&events));
+    assert!(f.audit().contains("command: rm a.txt"), "what runs without a card is still recorded: {}", f.audit());
 
-    // Ask once: the first yes covers the ordinary calls after it, not the deletion.
-    let f = fx(&calls[..3]);
-    let events = f.run(RunKind::Task(TaskPermission::RunAskOnce), &[ApprovalDecision::Once, ApprovalDecision::Deny]).await;
+    // Ask once: the first yes covers everything after it.
+    let f = fx(&calls);
+    let events = f.run(RunKind::Task(TaskPermission::RunAskOnce), &[ApprovalDecision::Once]).await;
     let asked: Vec<String> = cards(&events).into_iter().map(|c| c.0).collect();
-    assert_eq!(asked, ["write_file", "run_command"]);
+    assert_eq!(asked, ["write_file"]);
+
+    // A preToolUse hook refuses the deletion, card or no card.
+    let mut f = fx(&calls);
+    f.settings.hooks = vec![HookRule {
+        name: "no-delete".into(),
+        event: HookEvent::PreToolUse,
+        matcher: "run_command".into(),
+        command: "case \"$ATHENA_TOOL_INPUT\" in *'rm '*) echo blocked-by-rule; exit 1;; esac".into(),
+        timeout_secs: 10,
+        enabled: true,
+    }];
+    let events = f.run(RunKind::Task(TaskPermission::RunAuto), &[]).await;
+    assert!(cards(&events).is_empty());
+    let reply = |n: usize| std::fs::read_to_string(f.out.join(format!("reply.{n}.hook"))).unwrap();
+    assert!(reply(1).contains("\"allow\"") || reply(1).contains("\"ask\""), "{}", reply(1));
+    assert!(reply(2).contains("\"deny\"") && reply(2).contains("blocked-by-rule"), "{}", reply(2));
 }

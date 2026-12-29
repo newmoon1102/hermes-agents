@@ -454,37 +454,8 @@ pub(crate) struct Rt<'a> {
 impl Rt<'_> {
     /// Run the hooks of `event` for this tool call, in order. Every run is audited. Stops at the first failure.
     async fn run_hooks(&self, event: HookEvent, name: &str, input: &Value) -> Vec<hooks::HookRun> {
-        let rules = hooks::select(&self.env.settings.hooks, event, name);
-        let mut runs = Vec::new();
-        if rules.is_empty() {
-            return runs;
-        }
-        let cwd = self.env.settings.allowed_roots.first().map(PathBuf::from);
-        for rule in rules {
-            let index = self.env.settings.hooks.iter().position(|h| std::ptr::eq(h, rule)).unwrap_or(0);
-            let run = match &cwd {
-                Some(dir) => hooks::run_one(rule, index, event, name, input, &self.p.session_id, dir).await,
-                None => hooks::HookRun { label: hooks::label_of(rule, index), ok: false, text: "no allowed folder to run the hook in".into(), millis: 0 },
-            };
-            let mut e = crate::audit::AuditLog::entry(AuditAction::AgentHook, crate::util::rfc3339(&(self.env.clock)()));
-            e.actor = "agent".to_string();
-            e.reason = Some(format!("{} {} {}", hooks::event_name(event), name, run.label));
-            e.message = Some(format!("{} in {} ms (session {})", if run.ok { "ok" } else { "failed" }, run.millis, self.p.session_id));
-            if !run.ok {
-                e.result = AuditResult::Error;
-            }
-            let mut run = run;
-            if let Err(er) = self.env.audit.append(&e) {
-                run.ok = false;
-                run.text = format!("the hook's audit entry could not be written: {}", er.message);
-            }
-            let failed = !run.ok;
-            runs.push(run);
-            if failed {
-                break;
-            }
-        }
-        runs
+        let now = || crate::util::rfc3339(&(self.env.clock)());
+        hooks::run_all(&self.env.settings, self.env.audit.as_ref(), &now, &self.p.session_id, event, name, input).await
     }
 }
 
@@ -639,8 +610,7 @@ impl Rt<'_> {
             ev(ToolPhase::Error, Some(&t), true);
             return result(t, true);
         }
-        let root = self.env.settings.allowed_roots.first().map(String::as_str).unwrap_or("");
-        let free = risk::without_asking(self.p.kind, &name, &input, root, self.approvals);
+        let free = risk::without_asking(self.p.kind, self.approvals);
         if let Some(info) = prepared.approval.as_ref().filter(|_| !free) {
             let key = tools::session_key(&name, &input);
             let allowable = tools::session_allowable(&name);
@@ -685,7 +655,7 @@ impl Rt<'_> {
                         }
                         ApprovalDecision::Session | ApprovalDecision::Once => {}
                     }
-                    risk::allowed_by_user(self.p.kind, &name, &input, root, self.approvals);
+                    risk::allowed_by_user(self.p.kind, self.approvals);
                 }
             }
         }

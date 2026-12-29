@@ -198,12 +198,15 @@ fn kind_note(kind: RunKind) -> String {
             TaskPermission::ReadOnly => "The user made this task read-only: you have no tool that changes files or runs commands, so report what should change instead.",
             TaskPermission::Edit => "The user lets this task change files in the workspace folder (each change needs approval) but not run commands.",
             TaskPermission::EditAndRun => "The user lets this task change files and run commands in the workspace folder (each needs approval).",
-            TaskPermission::RunAskOnce | TaskPermission::RunAuto => "The user lets this task change files and run commands in the workspace folder and work on its own. Ordinary edits and commands need little or no approval; deleting, pushing, installing new packages, scripts of your own and anything outside the folder ask the user, so avoid them unless the task needs them.",
+            TaskPermission::RunAskOnce => "The user lets this task change files and run commands in the workspace folder. The first change or command asks for approval; after a yes nothing asks again in this run. Do not delete, push or touch anything outside the folder unless the request calls for it. A call blocked by a hook is forbidden: do not work around it.",
+            TaskPermission::RunAuto => "The user lets this task change files and run commands in the workspace folder with no approval at all, and will only look at the result. Decide by yourself and note your choices in the report. Do not delete, push or touch anything outside the folder unless the request calls for it. A call blocked by a hook is forbidden: do not work around it.",
         };
+        let pauses = if permission == TaskPermission::RunAuto { "" } else { "An approval or an ask_user question pauses the task until the user comes back. \
+" };
         out.push_str(&format!(
             "\n\n## Background task\nThe user handed you this task and is not watching. Work on your own until it is done. {changes} \
 There are no web tools, no memory_add, no memory_suggest, no skill_save and no sub agents in a task, whatever the text above says. \
-An approval or an ask_user question pauses the task until the user comes back. \
+{pauses}\
 End with a report: what you did, files changed, how you checked it, and anything unresolved."
         ));
     }

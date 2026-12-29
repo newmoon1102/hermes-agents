@@ -37,6 +37,10 @@ export function TaskError({ error, note }: { error: CommandError; note?: string 
 }
 
 /** New task, or an existing draft. Assigning saves the draft first, then queues it. */
+/** An enabled preToolUse hook sees the shell commands. */
+const guardsCommands = (s: AppSettings) =>
+  (s.hooks ?? []).some((h) => h.enabled && h.event === "preToolUse" && h.matcher.split("|").some((m) => ["*", "run_command"].includes(m.trim())));
+
 export function TaskForm({ initial, settings, onSettings, run, onDone, onCancel }: {
   initial: TaskRecord | null;
   settings: AppSettings;
@@ -274,6 +278,7 @@ export function TaskForm({ initial, settings, onSettings, run, onDone, onCancel 
             <div role="status">
               {!noShell && runsCommands(d.permission) && <p className="notice notice-warn">{t("tasks.permission.runWarning")}</p>}
               {!noShell && (d.permission === "run_ask_once" || d.permission === "run_auto") && <p className="notice notice-warn">{t("tasks.permission.autoWarning")}</p>}
+              {!noShell && (d.permission === "run_ask_once" || d.permission === "run_auto") && !guardsCommands(settings) && <p className="notice notice-warn">{t("tasks.permission.noHook")}</p>}
             </div>
           </fieldset>
           <fieldset>
