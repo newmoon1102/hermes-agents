@@ -332,7 +332,7 @@ fn find_on_path() -> Option<PathBuf> {
     std::env::split_paths(&path).find_map(|d| names.iter().map(|n| d.join(n)).find(|c| c.is_file()))
 }
 
-fn program(settings: &AppSettings) -> Result<PathBuf, CommandError> {
+pub(crate) fn program(settings: &AppSettings) -> Result<PathBuf, CommandError> {
     if settings.cli_path.trim().is_empty() {
         // Plain `claude` is resolved by the OS; if PATH has it we use the full path.
         Ok(find_on_path().unwrap_or_else(|| PathBuf::from("claude")))
@@ -341,11 +341,11 @@ fn program(settings: &AppSettings) -> Result<PathBuf, CommandError> {
     }
 }
 
-fn not_found_error() -> CommandError {
+pub(crate) fn not_found_error() -> CommandError {
     err(ErrorCode::EConfig, "Claude Code CLI (`claude`) was not found. Install it, or set the full path in Settings > Backend.")
 }
 
-fn base_command(prog: &Path) -> Command {
+pub(crate) fn base_command(prog: &Path) -> Command {
     let mut c = Command::new(prog);
     c.env_clear().envs(build_env(std::env::vars())).kill_on_drop(true);
     #[cfg(windows)]
@@ -355,7 +355,7 @@ fn base_command(prog: &Path) -> Command {
     c
 }
 
-struct GroupKill(Option<u32>);
+pub(crate) struct GroupKill(pub(crate) Option<u32>);
 
 impl GroupKill {
     fn kill_now(&mut self) {
@@ -365,6 +365,10 @@ impl GroupKill {
     }
     fn disarm(&mut self) {
         self.0 = None;
+    }
+    /// The process ended by itself: nothing to kill.
+    pub(crate) fn done(mut self) {
+        self.disarm();
     }
 }
 

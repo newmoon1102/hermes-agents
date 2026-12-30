@@ -73,7 +73,7 @@ fn cap(s: &str, max: usize) -> String {
 
 fn looks_like_auth(text: &str) -> bool {
     let t = text.to_ascii_lowercase();
-    ["authentication", "not logged in", "/login", "invalid api key", "oauth token", "unauthorized"].iter().any(|w| t.contains(w))
+    ["authentication", "not logged in", "/login", "invalid api key", "oauth token", "unauthorized", "failed to authenticate", "access token has expired"].iter().any(|w| t.contains(w))
 }
 
 /// An error `result` without text: say what stderr said (the last lines), else what the `subtype` means.

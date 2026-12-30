@@ -13,7 +13,7 @@ import { splitUsed } from "../state/usedNotes";
 import { QuestionCard } from "./QuestionCard";
 import { TodoPanel } from "./TodoPanel";
 
-export interface ErrorView { text: string; detail: string | null }
+export interface ErrorView { text: string; detail: string | null; extra?: ReactNode }
 
 export interface RunTimelineProps {
   /** The part of the agent state (useAgent) that the transcript shows. */
@@ -107,6 +107,7 @@ export function RunTimeline({ run, onApprove, onAnswer, emptyContent, endContent
         <div className="msg bubble-error" role="alert">
           <p>{error.text}</p>
           {error.detail && <p className="error-detail" data-testid="error-detail">{error.detail}</p>}
+          {error.extra}
         </div>
       )}
       {endContent}

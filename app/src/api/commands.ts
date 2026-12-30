@@ -123,4 +123,6 @@ export const taskNotifyCheck = (): Promise<TaskNotifyCheck> => invoke<TaskNotify
 export const taskGit = (id: string): Promise<GitOverview> => invoke<GitOverview>("task_git", { id });
 
 export const cliCheck = (): Promise<CliCheck> => invoke<CliCheck>("cli_check");
+export const cliLogin = (): Promise<void> => invoke<void>("cli_login");
+export const cliLoginCancel = (): Promise<void> => invoke<void>("cli_login_cancel");
 export const cliQuota = (): Promise<CliQuota | null> => invoke<CliQuota | null>("cli_quota");

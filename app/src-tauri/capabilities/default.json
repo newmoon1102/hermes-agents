@@ -59,7 +59,7 @@
     "allow-schedule-runs",
     "allow-schedule-run-read",
     "allow-cli-check",
-    "allow-cli-quota",
+    "allow-cli-quota", "allow-cli-login", "allow-cli-login-cancel",
     "allow-task-list",
     "allow-task-get",
     "allow-task-save",

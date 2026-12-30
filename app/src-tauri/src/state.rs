@@ -36,6 +36,8 @@ pub struct AppState {
     pub tasks: Arc<TaskStore>,
     /// The task runner's hooks, installed once at startup (see `TaskControl`).
     pub task_control: OnceLock<Arc<dyn TaskControl>>,
+    /// Cancels the Claude Code sign-in that is waiting, if one is.
+    pub cli_login: std::sync::Mutex<Option<Arc<tokio::sync::Notify>>>,
     /// At most one scheduled run at a time (loop and run-now share it).
     pub scheduler_gate: Arc<SchedulerGate>,
     /// "Allow for this session" choices, per session id (memory only, never persisted).
@@ -70,6 +72,7 @@ impl AppState {
             schedules: Arc::new(ScheduleStore::new(agent_home.clone(), clock.clone())),
             tasks,
             task_control: OnceLock::new(),
+            cli_login: Default::default(),
             scheduler_gate: SchedulerGate::new(),
             session_allow: Arc::new(SessionAllow::new()),
             clock,

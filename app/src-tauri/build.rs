@@ -55,6 +55,8 @@ fn main() {
             "schedule_run_read",
             "cli_check",
             "cli_quota",
+            "cli_login",
+            "cli_login_cancel",
             "task_list",
             "task_get",
             "task_save",

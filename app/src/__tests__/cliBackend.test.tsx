@@ -112,7 +112,8 @@ describe("Chat CLI banner", () => {
     fireEvent.click(screen.getByRole("button", { name: "Gửi" }));
     await screen.findByRole("button", { name: "Dừng" });
     await fire("agent:error", { runId: "r1", error: { code: "E_AUTH", message: "not logged in", detail: null } });
-    expect(await screen.findByText(/chạy lệnh `claude` trong terminal/)).toBeInTheDocument();
+    expect(await screen.findByText(/chưa đăng nhập hoặc phiên đăng nhập đã hết hạn/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Đăng nhập Claude Code" })).toBeInTheDocument();
     expect(screen.queryByText(/Chưa có khóa API/)).toBeNull();
   });
 

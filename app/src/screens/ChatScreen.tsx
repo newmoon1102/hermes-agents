@@ -12,6 +12,7 @@ import { LIMIT_PREFIX, resetTime } from "../state/quota";
 import { SkillSlashMenu, slashOptionId } from "../components/SkillSlashMenu";
 import { StatusIndicator } from "../components/StatusIndicator";
 import { useAgent } from "../hooks/useAgent";
+import { CliLogin } from "../components/CliLogin";
 import { useComposerOptions } from "../hooks/useComposerOptions";
 import { useLoad } from "../hooks/useLoad";
 import { useStickToEnd } from "../hooks/useStickToEnd";
@@ -127,6 +128,8 @@ export function ChatScreen(
   draftRef.current = draft;
   /** Slash-looking text whose send-time skill refresh failed; sending the same text again goes out as plain text. */
   const failedText = useRef<string | null>(null);
+  /** What the last send carried, to send it again after signing in. */
+  const lastSent = useRef<{ text: string; skill: string | undefined; options: Parameters<ReturnType<typeof useAgent>["send"]>[3] } | null>(null);
 
   useEffect(() => {
     mounted.current = true;
@@ -333,6 +336,7 @@ export function ChatScreen(
       setAttachError(null);
     }
     const inv = !plainRetry ? parseInvocation(text, known) : null;
+    lastSent.current = { text, skill: inv ? inv.name : undefined, options };
     void agent.send(text, inv ? inv.name : undefined, sessionId, options);
   };
 
@@ -456,6 +460,9 @@ export function ChatScreen(
             describeError={(e) => ({
               text: errorText(e, backend, modelProvider(settings)),
               detail: e.detail && e.detail !== WORKSPACE_NOT_ALLOWED ? e.detail : null,
+              extra: e.code === "E_AUTH" && backend === "claudeCode"
+                ? <CliLogin onResend={lastSent.current ? () => { const l = lastSent.current!; void agent.send(l.text, l.skill, state.sessionId, l.options); } : undefined} />
+                : null,
             })}
           />
         </div>
