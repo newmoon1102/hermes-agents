@@ -47,7 +47,7 @@ pub fn run() {
             proposals_import, proposals_list, proposal_doc_get, proposal_preview, proposal_approve,
             proposal_reject, apply_undo, audit_list, agent_send, agent_stop, agent_approve, agent_answer,
             sessions_list, session_get, session_rename, session_archive, memory_get, memory_save, memory_notes, memory_note_save, memory_note_archive, memory_decide, memory_suggestion, memory_tidy, memory_tidy_dismiss, skills_list, skill_get, skills_search, skill_archive, skill_save, skill_import, skill_export, skill_files, skill_file, skill_file_save,
-            schedules_list, schedule_save, schedule_archive, schedule_run_now, schedule_runs, schedule_run_read, cli_check, cli_quota,
+            schedules_list, schedule_save, schedule_archive, schedule_run_now, schedule_runs, schedule_run_read, cli_check, cli_quota, cli_login, cli_login_cancel,
             task_list, task_get, task_save, task_submit, task_stop, task_stop_all, task_archive, task_notify_check, task_git
         ])
         .run(tauri::generate_context!())

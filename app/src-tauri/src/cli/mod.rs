@@ -5,6 +5,7 @@
 pub mod athena;
 pub mod quota;
 pub mod gate;
+pub mod login;
 pub mod record;
 pub mod spawn;
 pub mod stream;

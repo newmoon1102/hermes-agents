@@ -304,3 +304,5 @@
 .ref-chip:hover, .ref-chip:focus-visible { background: color-mix(in srgb, currentColor 12%, transparent); }
 .result-raw { margin-top: 0.4rem; }
 .result-raw summary { cursor: pointer; font-size: 0.85rem; color: var(--muted); }
+.login-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 0.6rem; }
+.notice-ok { border-left-color: var(--ok); }

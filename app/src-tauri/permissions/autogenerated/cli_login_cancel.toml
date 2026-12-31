@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-cli-login-cancel"
+description = "Enables the cli_login_cancel command without any pre-configured scope."
+commands.allow = ["cli_login_cancel"]
+
+[[permission]]
+identifier = "deny-cli-login-cancel"
+description = "Denies the cli_login_cancel command without any pre-configured scope."
+commands.deny = ["cli_login_cancel"]
